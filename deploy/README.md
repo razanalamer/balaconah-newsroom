@@ -36,6 +36,7 @@ Schedule: `0 3 * * 0-4` (UTC) = Sunday–Thursday 06:00 Riyadh.
 
 - A dry run (posts to `#newsroom-test`): cron job → **Shell** → `newsroom run --dry-run`, or change the job's command temporarily.
 - Check feeds: `newsroom sources check`.
+- Check Slack: `newsroom slack check --post` posts a test message to each channel and explains any error (e.g. `not_in_channel`).
 - Every run's stages, counts and cost are in the `runs` table and the job logs; failures and cost overruns are posted to `#newsroom-ops`.
 
 ## Local
