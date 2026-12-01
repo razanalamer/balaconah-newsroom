@@ -1,0 +1,197 @@
+-- Balaconah Agentic Newsroom: draft schema (PostgreSQL 16)
+-- Becomes the first Alembic migration in Phase 1. Keep in sync with docs/database.md.
+
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS pgcrypto;          -- gen_random_uuid()
+-- CREATE EXTENSION IF NOT EXISTS vector;         -- Phase 3, optional semantic dedupe
+
+-- ── Enums ────────────────────────────────────────────────────────────────
+CREATE TYPE run_status    AS ENUM ('planning','collecting','triaging','analysing','evaluating','recommending','assembling','published','partial','failed');
+CREATE TYPE source_kind   AS ENUM ('rss','news_api','x','extend','web_page','balaconah_site','manual');
+CREATE TYPE market        AS ENUM ('ksa','gcc','mena','global');
+CREATE TYPE trend_label   AS ENUM ('emerging','hot','sustained','fading','one_off');
+CREATE TYPE verification  AS ENUM ('verified','single_source','unverified','disputed');
+CREATE TYPE urgency       AS ENUM ('today','this_week','evergreen');
+
+-- ── Runs ─────────────────────────────────────────────────────────────────
+CREATE TABLE runs (
+  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  run_date        date NOT NULL,                       -- Riyadh calendar date
+  status          run_status NOT NULL DEFAULT 'planning',
+  window_start    timestamptz NOT NULL,
+  window_end      timestamptz NOT NULL,
+  plan            jsonb,                               -- EIC coverage plan
+  stage_log       jsonb NOT NULL DEFAULT '[]',         -- [{stage, started_at, ended_at, status, counts, error}]
+  cost_usd        numeric(10,4) NOT NULL DEFAULT 0,
+  is_dry_run      boolean NOT NULL DEFAULT false,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  finished_at     timestamptz
+);
+CREATE UNIQUE INDEX runs_one_prod_per_day ON runs(run_date) WHERE NOT is_dry_run;
+
+-- ── Sources ──────────────────────────────────────────────────────────────
+CREATE TABLE sources (
+  id              serial PRIMARY KEY,
+  key             text UNIQUE NOT NULL,                -- e.g. 'campaign_me_rss'
+  name            text NOT NULL,
+  kind            source_kind NOT NULL,
+  market          market NOT NULL,
+  language        text NOT NULL,                       -- 'ar' | 'en' | 'mixed'
+  config          jsonb NOT NULL DEFAULT '{}',         -- url, query, handles, brand id …
+  credibility     smallint NOT NULL DEFAULT 3 CHECK (credibility BETWEEN 1 AND 5),
+  is_active       boolean NOT NULL DEFAULT true,
+  last_success_at timestamptz,
+  last_error      text
+);
+
+-- ── Raw items (collector output, append-only) ────────────────────────────
+CREATE TABLE raw_items (
+  id              bigserial PRIMARY KEY,
+  source_id       int NOT NULL REFERENCES sources(id),
+  run_id          uuid NOT NULL REFERENCES runs(id),
+  external_id     text,                                -- post id / guid
+  url             text,
+  url_hash        text GENERATED ALWAYS AS (md5(coalesce(url,''))) STORED,
+  title           text,
+  body            text,
+  author          text,
+  published_at    timestamptz,
+  engagement      jsonb,                               -- likes, reposts, replies, views
+  language        text,
+  payload         jsonb,                               -- original response (purged after N days)
+  fetched_at      timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (source_id, external_id)
+);
+CREATE INDEX raw_items_url_hash ON raw_items(url_hash);
+CREATE INDEX raw_items_title_trgm ON raw_items USING gin (title gin_trgm_ops);
+
+-- ── Items (Reporter output: relevant, triaged) ───────────────────────────
+CREATE TABLE items (
+  id              bigserial PRIMARY KEY,
+  raw_item_id     bigint UNIQUE NOT NULL REFERENCES raw_items(id),
+  run_id          uuid NOT NULL REFERENCES runs(id),
+  relevance       smallint NOT NULL CHECK (relevance BETWEEN 0 AND 100),
+  market          market NOT NULL,
+  section         text NOT NULL,                       -- key from editorial_profile.sections
+  item_type       text NOT NULL,                       -- announcement, campaign, appointment, identity, report, opinion, social_conversation, event …
+  summary_ar      text NOT NULL,
+  summary_en      text,
+  entities        jsonb NOT NULL DEFAULT '[]',         -- [{name, type: brand|agency|person|org|event}]
+  keywords        text[] NOT NULL DEFAULT '{}',
+  created_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX items_run ON items(run_id);
+CREATE INDEX items_created ON items(created_at);
+
+-- ── Stories (Trend Analyst output: clusters of items) ────────────────────
+CREATE TABLE stories (
+  id              bigserial PRIMARY KEY,
+  run_id          uuid NOT NULL REFERENCES runs(id),
+  parent_story_id bigint REFERENCES stories(id),       -- links a continuing story across days
+  title_ar        text NOT NULL,
+  title_en        text,
+  synopsis_ar     text NOT NULL,
+  markets         market[] NOT NULL,
+  section         text NOT NULL,
+  created_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE story_items (
+  story_id        bigint REFERENCES stories(id) ON DELETE CASCADE,
+  item_id         bigint REFERENCES items(id),
+  PRIMARY KEY (story_id, item_id)
+);
+
+CREATE TABLE trend_signals (
+  story_id        bigint PRIMARY KEY REFERENCES stories(id) ON DELETE CASCADE,
+  label           trend_label NOT NULL,
+  item_count      int NOT NULL,
+  source_count    int NOT NULL,
+  social_volume   int NOT NULL DEFAULT 0,
+  engagement_sum  bigint NOT NULL DEFAULT 0,
+  velocity        numeric(8,3),                        -- today's volume / 7-day daily mean
+  momentum_score  smallint NOT NULL CHECK (momentum_score BETWEEN 0 AND 100),
+  rationale       text NOT NULL
+);
+
+-- ── Evaluations (Editor output) ──────────────────────────────────────────
+CREATE TABLE evaluations (
+  story_id        bigint PRIMARY KEY REFERENCES stories(id) ON DELETE CASCADE,
+  run_id          uuid NOT NULL REFERENCES runs(id),
+  score           smallint NOT NULL CHECK (score BETWEEN 0 AND 100),
+  criteria        jsonb NOT NULL,                      -- {impact: 0-5, audience_relevance: …, novelty: …, …}
+  verification    verification NOT NULL,
+  already_covered_url text,                            -- Balaconah piece if any
+  risk_flags      text[] NOT NULL DEFAULT '{}',        -- legal, sensitive, rumour, paid_content …
+  editor_note     text NOT NULL,
+  rank            smallint
+);
+
+-- ── Recommendations (Content Strategist output) ──────────────────────────
+CREATE TABLE recommendations (
+  id              bigserial PRIMARY KEY,
+  run_id          uuid NOT NULL REFERENCES runs(id),
+  story_id        bigint NOT NULL REFERENCES stories(id),
+  format          text NOT NULL,                       -- news_brief, article, opinion, live_report, appointment, identity, ads_library, x_thread, ig_carousel, tiktok, linkedin_post, newsletter_item
+  channel         text NOT NULL,                       -- website, x, instagram, tiktok, linkedin, community:pov|moassasy|101
+  headline_ar     text NOT NULL,
+  angle_ar        text NOT NULL,
+  key_points      jsonb NOT NULL DEFAULT '[]',
+  sources         jsonb NOT NULL DEFAULT '[]',         -- [{title, url}]
+  urgency         urgency NOT NULL,
+  priority        smallint NOT NULL CHECK (priority BETWEEN 1 AND 5),
+  created_at      timestamptz NOT NULL DEFAULT now()
+);
+
+-- ── Briefings ────────────────────────────────────────────────────────────
+CREATE TABLE briefings (
+  id              bigserial PRIMARY KEY,
+  run_id          uuid UNIQUE NOT NULL REFERENCES runs(id),
+  headline_ar     text NOT NULL,
+  body_markdown   text NOT NULL,
+  blocks          jsonb NOT NULL,                      -- Slack Block Kit
+  slack_channel   text,
+  slack_ts        text,
+  published_at    timestamptz
+);
+
+-- ── Balaconah archive (for "already covered?" and voice examples) ────────
+CREATE TABLE balaconah_archive (
+  id              bigserial PRIMARY KEY,
+  url             text UNIQUE NOT NULL,
+  title           text NOT NULL,
+  section         text,
+  category        text,
+  author          text,
+  published_at    timestamptz,
+  excerpt         text,
+  channel         text NOT NULL DEFAULT 'website'      -- website, x, instagram, linkedin, tiktok
+);
+CREATE INDEX archive_title_trgm ON balaconah_archive USING gin (title gin_trgm_ops);
+
+-- ── Agent calls (audit + cost) ───────────────────────────────────────────
+CREATE TABLE agent_calls (
+  id              bigserial PRIMARY KEY,
+  run_id          uuid REFERENCES runs(id),
+  agent           text NOT NULL,
+  model           text NOT NULL,
+  request_id      text,
+  input_tokens    int, output_tokens int,
+  cache_read_tokens int, cache_write_tokens int,
+  web_searches    int NOT NULL DEFAULT 0,
+  cost_usd        numeric(10,5),
+  latency_ms      int,
+  stop_reason     text,
+  error           text,
+  created_at      timestamptz NOT NULL DEFAULT now()
+);
+
+-- ── Feedback (Phase 3: Slack reactions / buttons) ────────────────────────
+CREATE TABLE feedback (
+  id              bigserial PRIMARY KEY,
+  recommendation_id bigint REFERENCES recommendations(id),
+  story_id        bigint REFERENCES stories(id),
+  slack_user      text,
+  signal          text NOT NULL,                       -- useful, not_relevant, assigned, published, duplicate
+  note            text,
+  created_at      timestamptz NOT NULL DEFAULT now()
+);

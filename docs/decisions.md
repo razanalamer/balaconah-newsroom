@@ -1,0 +1,28 @@
+# Decision log
+
+## Settled
+
+| # | Decision | Rationale |
+|---|---|---|
+| A1 | Python 3.12 runtime | Requested; best ecosystem for feeds, NLP and the Anthropic SDK |
+| A2 | Anthropic API (Messages API) for all agents, official `anthropic` SDK | Requested; structured outputs, caching, batches, web search |
+| A3 | PostgreSQL as the single shared database and the only channel between agents | Requested; auditable, resumable, no extra queue to run |
+| A4 | Slack as the only publishing surface | Requested |
+| A5 | Code-controlled pipeline (EIC as Python orchestrator) rather than free-roaming autonomous agents | Fixed daily workflow; cheaper, predictable, testable |
+| A6 | Deterministic work in code, judgement in Claude | Lower cost, fewer errors |
+| A7 | Arabic-first output; Saudi market weighted highest | Balaconah's audience |
+| A8 | Recommended cost package (~$250–280/mo): Opus 5.5 for all agents with batch triage, X API capped at 1,000 posts/day, managed cloud hosting, extend sector monitor if available. Approved by Razan 2026-12-01 | Resolves D2, D3; D1 narrowed to GCP or Render; D4 = free sources first |
+| A9 | Briefing posts to the existing Slack channel `#balaconah_newsroom` (ops alerts and tests in separate channels). Approved 2026-12-01 | Razan's choice |
+| A10 | Code lives in a private GitHub repo `balaconah-newsroom` under Razan's account. Approved 2026-12-01 | Razan's choice |
+
+## Open (need Razan's approval)
+
+| # | Question | Recommendation | Alternatives |
+|---|---|---|---|
+| D1 | Hosting | Google Cloud (Cloud Run Job + Cloud SQL) if extend has a GCP project, otherwise Render | AWS, GitHub Actions + Neon, Managed Agents |
+| D2 | Model tier | Opus 5.5 for all agents with batch triage (≈ $95–130/mo); test Haiku 5.5 for triage in Phase 2 | Haiku 5.5 triage from day one (≈ $60–70/mo) |
+| D3 | X API budget | Pay-per-use, capped at 1,000 posts/day (≈ $110/mo) | 500/day (≈ $55), none (rely on extend) |
+| D4 | News search | Free sources first (RSS, Google News RSS, GDELT) + capped Claude web search; review a paid news API after Phase 2 | Paid news API from the start (≈ $100–400/mo) |
+| D5 | extend social listening | Ask extend for a sector keyword monitor and a service API key | Skip; X API only |
+| D6 | Working week and time | Sunday–Thursday, run 06:00, briefing by ~06:30 Riyadh | Monday–Friday; different time |
+| D7 | Briefing language | Arabic, with English proper nouns and source titles as published | Bilingual; English |

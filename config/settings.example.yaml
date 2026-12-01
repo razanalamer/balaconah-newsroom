@@ -1,0 +1,45 @@
+# Runtime settings. Copy to config/settings.yaml. Secrets are NOT stored here (see .env.example).
+
+timezone: Asia/Riyadh
+briefing_language: ar             # ar | en | bilingual
+
+schedule:
+  working_days: [sun, mon, tue, wed, thu]   # PENDING DECISION: Saudi week (Sun–Thu) vs Mon–Fri
+  run_at: "06:00"                           # Riyadh time; briefing lands ~06:30
+  holidays: []                              # ISO dates to skip, e.g. Eid, National Day
+
+models:                                     # change a model here, never in code
+  editor_in_chief:    {model: claude-opus-5-5, effort: high,   max_tokens: 32000}
+  reporter_triage:    {model: claude-opus-5-5, effort: low,    max_tokens: 16000}   # option: claude-haiku-5-5
+  trend_analyst:      {model: claude-opus-5-5, effort: medium, max_tokens: 32000}
+  editor:             {model: claude-opus-5-5, effort: high,   max_tokens: 32000}
+  content_strategist: {model: claude-opus-5-5, effort: high,   max_tokens: 32000}
+  refusal_fallbacks: default                # server-side fallbacks
+
+anthropic:
+  use_batch_api_for_triage: true           # 50% cheaper; adds latency (usually < 1 h)
+  prompt_caching: true
+  web_search_max_uses_per_call: 3
+
+thresholds:
+  relevance_min: 40
+  top_stories: 5
+  max_recommendations: 12
+  dedupe_title_similarity: 0.6
+  dedupe_window_hours: 72
+
+limits:
+  run_cost_ceiling_usd: 15
+  monthly_budget_usd: 300
+  max_raw_items_per_run: 2000
+  run_timeout_minutes: 90
+
+slack:
+  briefing_channel: "#balaconah_newsroom"   # approved 2026-12-01
+  test_channel: "#newsroom-test"
+  ops_channel: "#newsroom-ops"
+  thread_details: true
+
+retention:
+  raw_payload_days: 90
+  unpromoted_raw_items_days: 30

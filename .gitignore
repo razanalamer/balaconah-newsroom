@@ -1,0 +1,9 @@
+.env
+config/settings.yaml
+__pycache__/
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/

@@ -1,0 +1,19 @@
+# Editor rubric. Each criterion is scored 0–5 by the Editor; the weighted score (0–100) is computed in code.
+criteria:
+  impact:             {weight: 0.20, description: "Effect on the Saudi/MENA marketing & communication industry (budgets, jobs, regulation, big brands, big agencies)."}
+  audience_relevance: {weight: 0.20, description: "How much Balaconah's readers (practitioners, agency people, corporate comms, students) care."}
+  novelty:            {weight: 0.15, description: "New information; not already covered by Balaconah in the last 30 days."}
+  timeliness:         {weight: 0.10, description: "Needs coverage today or this week."}
+  momentum:           {weight: 0.15, description: "Taken from Trend Analyst momentum_score (0–100 mapped to 0–5)."}
+  source_credibility: {weight: 0.10, description: "Quality and independence of the sources."}
+  balaconah_angle:    {weight: 0.10, description: "Balaconah can add Saudi context, practitioner voice, data or an explainer."}
+
+market_multiplier: {ksa: 1.15, gcc: 1.05, mena: 1.0, global: 0.9}
+
+trend_rules:
+  hot:       {min_velocity: 3.0, min_sources: 3, or_social_volume_top_pct: 10}
+  emerging:  {max_age_hours: 48, min_velocity: 2.0, max_sources: 2}
+  sustained: {min_runs_present_of_last_5: 3}
+  fading:    {max_velocity: 0.5}
+
+risk_flags: [legal, sensitive, rumour, sponsored, conflict_of_interest, personal_data]

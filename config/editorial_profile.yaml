@@ -1,0 +1,95 @@
+# Balaconah editorial profile: the single reference every agent reads.
+# Drafted from balaconah.com and Balaconah's public social profiles (1 Dec 2026). Editorial team to review.
+
+brand:
+  name_ar: بلكونة
+  name_en: Balaconah
+  tagline_ar: "الصحافة المتخصصة في التسويق والتواصل، كما يجب أن تكون"
+  base: Riyadh, Saudi Arabia
+  mission_ar: "من شُرفة «بلكونة» نُطِل على عالم التسويق والدعاية والإعلان في المملكة العربية السعودية"
+  description_ar: "«بلكونة» تجمع كل ما يحدث في التسويق والتواصل؛ نرصد الميديا والهويات، ونتابع إعلانات العلامات التجارية، ونكتب عن التواصل المؤسسي وصناعة المحتوى."
+
+audience:
+  - Marketing and communication practitioners in Saudi Arabia and the GCC
+  - Agency professionals (creative, media, PR, content, influencer)
+  - Corporate and government communication teams
+  - Students and early-career marketers
+  - Brand and marketing leaders
+
+markets_priority: [ksa, gcc, mena, global]
+
+beat:                     # what is in scope
+  - advertising campaigns and brand activity
+  - brand identities and rebrands
+  - appointments and leadership moves in marketing/communication
+  - agencies: wins, launches, mergers, layoffs, work culture
+  - corporate and government communication
+  - media industry and publishing
+  - content creation, creators and influencer marketing
+  - awards, festivals and events (Cannes Lions, Dubai Lynx, Saudi Media Forum …)
+  - martech, AI in marketing, platforms (X, Snapchat, TikTok, Meta, Google) and their policy changes
+  - regulation (GCAM, Mawthooq licensing, advertising rules)
+  - industry research, ad spend and market reports
+out_of_scope:
+  - general business news without a marketing/communication angle
+  - consumer product reviews
+  - politics, except government communication practice
+
+sections:                 # keys used by agents → Balaconah site sections
+  news:          {ar: أخبار, url: /news}
+  articles:      {ar: مقالات, url: /articles}
+  opinion:       {ar: رأي, url: /opinion}
+  appointments:  {ar: تعيينات, url: /appointment}
+  identities:    {ar: هويات, url: /news/identities}
+  ads_library:   {ar: مكتبة الإعلانات, url: /ads}
+  live_reports:  {ar: تقارير حية, url: /live-reports}
+  coverage:      {ar: تغطيات, url: /coverage}
+  events:        {ar: فعاليات, url: /events}
+  jobs:          {ar: وظائف, url: /jobs}
+
+categories:
+  gov-comm:     التواصل المؤسسي
+  Ads:          إعلانات وظواهر
+  Awards:       جوائز وفعاليات
+  Work-Culture: الثقافة المهنية
+  news:         أخبار وتقارير
+
+communities:
+  pov:       {ar: "مجتمع POV", for: "content writers in communication, media and marketing agencies"}
+  moassasy:  {ar: "مؤسسي", for: "corporate communication practitioners"}
+  "101":     {ar: "101", for: "marketing students and juniors"}
+
+channels:
+  website:   https://www.balaconah.com
+  x:         https://x.com/Balaconah_sa
+  instagram: https://www.instagram.com/balaconah_sa
+  linkedin:  https://www.linkedin.com/company/balaconah
+  tiktok:    https://www.tiktok.com/@balaconah
+
+formats: [news_brief, article, opinion, live_report, appointment, identity, ads_library, coverage, x_thread, ig_carousel, tiktok, linkedin_post, community_prompt, newsletter_item]
+
+voice:
+  language: Modern Standard Arabic, professional and accessible; Saudi context first
+  do:
+    - lead with what happened and why it matters to practitioners
+    - keep brand, agency and person names exactly as written, using «» for names as Balaconah does
+    - be precise with numbers and sources
+    - allow light wit in headlines and social copy
+  dont:
+    - clickbait or exaggeration
+    - unverified claims stated as fact
+    - promotional tone for brands or agencies
+  headline_examples:
+    - "تعـيين «طارق جاسر» مديرًا للتسويق للسوق السعودي في «هيونداي»"
+    - "هوية «ماكلارين»"
+    - "ماذا حدث في مهرجان كان ليونز 2026 | ملخص عام"
+    - "ما الأزمة التي يمر بها قطاع التسويق والتواصل؟"
+    - "كيف بنى خالد عبدالرحمن برانده الشخصي؟"
+
+calendar:                 # recurring industry events (agents raise relevance around these dates)
+  - {name: Cannes Lions, month: 6}
+  - {name: Dubai Lynx, month: 4}
+  - {name: Saudi Media Forum, month: 2}
+  - {name: Saudi National Day, date: "09-23"}
+  - {name: Saudi Founding Day, date: "02-22"}
+  - {name: Ramadan advertising season, note: "lunar calendar; campaigns peak"}
