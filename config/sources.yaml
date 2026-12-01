@@ -17,6 +17,8 @@ rss_news:                        # free. `url:` = the outlet's own feed; `site:`
     - {key: saudi_gazette,     url: https://saudigazette.com.sa/rssFeed/74, name: Saudi Gazette,          language: en, credibility: 4}
     - {key: aleqtisadiah,      site: aleqt.com, name: الاقتصادية,              language: ar, credibility: 4}
     - {key: adssplus,          site: adssplus.com, name: AdssPlus,               language: ar, credibility: 4}
+    - {key: aawsat_marketing,  site: aawsat.com, topic: تسويق, name: الشرق الأوسط (تسويق), language: ar, credibility: 4}
+    - {key: alarabiya_ads,     site: alarabiya.net, topic: إعلان, name: العربية (إعلان), language: ar, credibility: 4}
   gcc_mena:
     - {key: campaign_me,       url: https://campaignme.com/feed/, name: Campaign Middle East,   language: en, credibility: 4}
     - {key: campaign_me_ar,    url: https://campaignme.com/ar/feed/, name: Campaign Middle East (عربي), language: ar, credibility: 4}
@@ -40,11 +42,21 @@ rss_news:                        # free. `url:` = the outlet's own feed; `site:`
     - {key: marketing_week,    site: marketingweek.com, name: Marketing Week,         language: en, credibility: 4}
     - {key: prweek,            url: https://www.prweek.com/rss/, name: PRWeek,                 language: en, credibility: 4}
     - {key: digiday,           url: https://digiday.com/feed/, name: Digiday,                language: en, credibility: 4}
+    - {key: marketing_dive,    site: marketingdive.com, name: Marketing Dive,         language: en, credibility: 4}
+    - {key: ads_of_the_world,  site: adsoftheworld.com, name: Ads of the World,       language: en, credibility: 3}
+    - {key: mediapost,         site: mediapost.com, name: MediaPost,              language: en, credibility: 3}
     - {key: brand_new,         url: https://www.underconsideration.com/brandnew/feed/, name: Brand New (identities), language: en, credibility: 4}
 
-news_search:                     # PENDING DECISION: paid news API vs Google News RSS vs GDELT
-  queries_ar: ["حملة إعلانية", "هوية بصرية جديدة", "تعيين مدير تسويق", "وكالة تسويق", "التواصل المؤسسي", "صناع المحتوى", "الهيئة العامة لتنظيم الإعلام"]
-  queries_en: ["Saudi advertising campaign", "rebrand Saudi", "agency appointment MENA", "CMO appointment Saudi", "Saudi influencer marketing"]
+news_search:                     # Google News searches across ALL outlets (not only the ones listed above). Free.
+  queries_ar: ["حملة إعلانية", "هوية بصرية جديدة", "تعيين مدير تسويق", "وكالة تسويق", "التواصل المؤسسي",
+               "صناع المحتوى", "الهيئة العامة لتنظيم الإعلام", "إطلاق هوية جديدة", "علامة تجارية سعودية",
+               "التسويق الرقمي السعودية", "العلاقات العامة السعودية", "وكالة إعلانية", "رئيس تنفيذي للتسويق",
+               "المؤثرين السعودية", "سوق الإعلان السعودي", "رعاية إعلانية"]
+  queries_en: ["Saudi advertising campaign", "rebrand Saudi", "agency appointment MENA", "CMO appointment Saudi",
+               "Saudi influencer marketing", "GCC marketing", "MENA advertising agency", "Middle East rebrand",
+               "Saudi PR agency", "Saudi brand launch", "UAE advertising campaign", "agency of record Middle East",
+               "advertising industry", "chief marketing officer appointed", "brand identity redesign",
+               "TikTok Snapchat advertisers Middle East"]
 
 x:                               # PENDING DECISION: X API pay-per-use budget
   keywords_ar: ["#تسويق", "#إعلان", "#التواصل_المؤسسي", "#هوية_بصرية", "#صناع_المحتوى", "حملة إعلانية"]
