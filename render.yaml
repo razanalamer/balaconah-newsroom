@@ -1,0 +1,38 @@
+# Render Blueprint: one weekday cron job + one Postgres database.
+# Deploy: Render dashboard → New → Blueprint → pick this repo. See deploy/README.md.
+#
+# Render evaluates cron schedules in UTC. 03:00 UTC = 06:00 Asia/Riyadh (no DST in KSA).
+# Days 0-4 = Sunday–Thursday, the Saudi working week.
+
+services:
+  - type: cron
+    name: balaconah-newsroom
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    schedule: "0 3 * * 0-4"
+    plan: 0.5c-512mb            # billed per second while running (~$0.00016/min)
+    region: frankfurt           # closest Render region to Riyadh
+    branch: main
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: balaconah-newsroom-db
+          property: connectionString
+      - key: NEWSROOM_ENV
+        value: prod
+      - key: LOG_LEVEL
+        value: INFO
+      - key: ANTHROPIC_API_KEY
+        sync: false             # entered in the dashboard, never committed
+      - key: SLACK_BOT_TOKEN
+        sync: false
+
+databases:
+  - name: balaconah-newsroom-db
+    databaseName: newsroom
+    user: newsroom
+    plan: basic-256mb           # ~$6/month + $0.30/GB storage
+    postgresMajorVersion: "16"
+    region: frankfurt
+    ipAllowList: []             # only Render services in this workspace can connect

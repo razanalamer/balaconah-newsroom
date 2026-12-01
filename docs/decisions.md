@@ -13,13 +13,13 @@
 | A7 | Arabic-first output; Saudi market weighted highest | Balaconah's audience |
 | A8 | Recommended cost package (~$250–280/mo): Opus 5.5 for all agents with batch triage, X API capped at 1,000 posts/day, managed cloud hosting, extend sector monitor if available. Approved by Razan 2026-12-01 | Resolves D2, D3; D1 narrowed to GCP or Render; D4 = free sources first |
 | A9 | Briefing posts to the existing Slack channel `#balaconah_newsroom` (ops alerts and tests in separate channels). Approved 2026-12-01 | Razan's choice |
+| A11 | Hosting on Render (Blueprint in `render.yaml`): weekday cron job + Postgres 16 in Frankfurt, ≈ $7/month. Chosen 2026-12-01 because extend's Google Cloud access is unknown | Simplest managed option; can move to GCP later with the same image |
 | A10 | Code lives in a private GitHub repo `balaconah-newsroom` under Razan's account. Approved 2026-12-01 | Razan's choice |
 
 ## Open (need Razan's approval)
 
 | # | Question | Recommendation | Alternatives |
 |---|---|---|---|
-| D1 | Hosting | Google Cloud (Cloud Run Job + Cloud SQL) if extend has a GCP project, otherwise Render | AWS, GitHub Actions + Neon, Managed Agents |
 | D2 | Model tier | Opus 5.5 for all agents with batch triage (≈ $95–130/mo); test Haiku 5.5 for triage in Phase 2 | Haiku 5.5 triage from day one (≈ $60–70/mo) |
 | D3 | X API budget | Pay-per-use, capped at 1,000 posts/day (≈ $110/mo) | 500/day (≈ $55), none (rely on extend) |
 | D4 | News search | Free sources first (RSS, Google News RSS, GDELT) + capped Claude web search; review a paid news API after Phase 2 | Paid news API from the start (≈ $100–400/mo) |

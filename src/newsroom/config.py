@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from newsroom.schemas import Market
@@ -34,6 +34,15 @@ class Env(BaseSettings):
     newsroom_env: Literal["dev", "prod"] = "dev"
     newsroom_config: Path = CONFIG_DIR / "settings.yaml"
     log_level: str = "INFO"
+
+    @field_validator("database_url")
+    @classmethod
+    def _use_psycopg_driver(cls, v: str) -> str:
+        """Hosts (e.g. Render) hand out ``postgres://`` URLs; SQLAlchemy needs the driver name."""
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix) :]
+        return v
 
 
 class AgentModel(BaseModel):
