@@ -43,3 +43,11 @@ def test_slack_channel_env_override() -> None:
     s = load_config(env=env).settings.slack
     assert s.briefing_channel == "C0123ABCD"
     assert s.ops_channel == "#newsroom-ops"
+
+
+def test_site_topic_and_new_sources() -> None:
+    by_key = {s.key: s for s in load_config().sources}
+    assert "site%3Agulfbusiness.com+marketing+when%3A2d" in (by_key["gulf_business"].url or "")
+    assert by_key["campaign_me_ar"].language == "ar"
+    assert by_key["adssplus"].market == "ksa"
+    assert len({s.key for s in load_config().sources}) == len(load_config().sources)

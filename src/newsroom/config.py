@@ -169,7 +169,8 @@ def _flatten_sources(raw: dict[str, Any]) -> list[SourceDef]:
         for e in entries:
             url = e.get("url")
             if e.get("site"):
-                url = google_news_url(f"site:{e['site']} when:2d", e.get("language", "en"))
+                query = " ".join(x for x in (f"site:{e['site']}", e.get("topic"), "when:2d") if x)
+                url = google_news_url(query, e.get("language", "en"))
             out.append(
                 SourceDef(
                     key=e["key"],
