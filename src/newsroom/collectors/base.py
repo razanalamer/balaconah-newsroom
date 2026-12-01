@@ -15,11 +15,20 @@ from newsroom.schemas import RawItemIn
 
 log = structlog.get_logger()
 
-USER_AGENT = "BalaconahNewsroom/0.1 (+https://www.balaconah.com)"
+# Several publishers (Arab News, Ad Age, Marketing Week...) return 403 to non-browser user agents.
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0 Safari/537.36 BalaconahNewsroom/0.1"
+)
+HEADERS = {
+    "User-Agent": USER_AGENT,
+    "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.8",
+    "Accept-Language": "ar,en;q=0.8",
+}
 
 
 def http_client(timeout: float = 20.0) -> httpx.Client:
-    return httpx.Client(timeout=timeout, follow_redirects=True, headers={"User-Agent": USER_AGENT})
+    return httpx.Client(timeout=timeout, follow_redirects=True, headers=HEADERS)
 
 
 class Collector(Protocol):

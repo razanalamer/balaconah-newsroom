@@ -37,7 +37,7 @@ Goal: the complete pipeline runs automatically every working day in production.
 6. Ops alerts to `#newsroom-ops`; cost ceiling and monthly budget alert.
 7. Build a 100-item labelled triage set from real runs (for the Haiku comparison in D2).
 
-**Gate:** one week of production briefings in `#balaconah_newsroom` with the team's sign-off.
+**Gate:** one week of production briefings in `#balaconah-newsroom` with the team's sign-off.
 
 ## Phase 3: Social signals and feedback loop (≈ 2 weeks)
 

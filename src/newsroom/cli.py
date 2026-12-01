@@ -43,7 +43,7 @@ def run(
 ) -> None:
     """Run the daily pipeline once."""
     _configure_logging()
-    config = load_config()
+    config = load_config(env=get_env())
     env = get_env()
     missing = [
         name
@@ -84,7 +84,7 @@ def run(
 @sources_app.command("check")
 def sources_check(hours: int = typer.Option(72, help="Count items newer than this.")) -> None:
     """Fetch every configured feed once and print how many recent items each returns."""
-    config = load_config()
+    config = load_config(env=get_env())
     since = datetime.now(UTC) - timedelta(hours=hours)
     bad = 0
     for c in build_collectors(config):
@@ -122,7 +122,7 @@ def slack_check(
         raise typer.Exit(code=1) from exc
     if not post:
         return
-    s = load_config().settings.slack
+    s = load_config(env=get_env()).settings.slack
     bad = 0
     for channel in (s.briefing_channel, s.test_channel, s.ops_channel):
         try:

@@ -131,7 +131,7 @@ def test_full_run(session: Session, config: Config, tmp_path: Path) -> None:
     assert session.query(BalaconahArchive).count() == 1
 
     row = session.query(BriefingRow).one()
-    assert row.slack_channel == "#balaconah_newsroom"
+    assert row.slack_channel == "#balaconah-newsroom"
     assert "قصة بلا مصدر" not in row.body_markdown  # quality gate dropped the unsourced story
     assert "campaignme.com/mccann" in row.body_markdown
     assert len(list(tmp_path.iterdir())) == 1

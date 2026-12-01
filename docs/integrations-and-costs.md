@@ -73,9 +73,9 @@ Cost controls built in: prompt caching of the stable system prompt, batch triage
 | Item | Cost |
 |---|---|
 | Slack app "Balaconah Newsroom" with bot token (`chat:write`; later `reactions:read`, interactivity) | Free on any Slack plan |
-| Channels: `#balaconah_newsroom` (audience, exists), `#newsroom-ops` (alerts), `#newsroom-test` | Free |
+| Channels: `#balaconah-newsroom` (audience, exists), `#newsroom-ops` (alerts), `#newsroom-test` | Free |
 
-Needs a Slack workspace admin to install the app and invite it to `#balaconah_newsroom` (decision A9).
+Needs a Slack workspace admin to install the app and invite it to `#balaconah-newsroom` (decision A9).
 
 ## 7. Engineering tools
 

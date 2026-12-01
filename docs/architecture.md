@@ -41,7 +41,7 @@
 │                                                                                    Slack     │
 └────────────────────────────────────────────────────────────────────────────── publisher ──────┘
                                                                                      │
-                                                                Slack #balaconah_newsroom (+ #newsroom-ops alerts) 
+                                                                Slack #balaconah-newsroom (+ #newsroom-ops alerts) 
                                                                                      │
                                                                reactions / buttons ──► feedback (Phase 3)
 ```
