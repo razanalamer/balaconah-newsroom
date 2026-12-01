@@ -9,7 +9,7 @@ Estimated durations assume one developer (Claude Code) with Razan reviewing at e
 - Project structure, CLAUDE.md, README, agent specs, config templates ✓
 - **Gate:** Razan approves the architecture and the open decisions in `decisions.md`.
 
-## Phase 1: Walking skeleton (≈ 1–2 weeks)
+## Phase 1: Walking skeleton (≈ 1–2 weeks) — code complete, awaiting first live run
 
 Goal: a real briefing of triaged news lands in a Slack test channel, run by hand.
 

@@ -11,7 +11,7 @@ Every working day it:
 5. Produces editorial and content recommendations in Balaconah's formats and voice.
 6. Publishes a daily editorial briefing to Slack.
 
-> **Status:** Phase 0 (architecture and scaffolding). No runtime code yet. See [docs/implementation-plan.md](docs/implementation-plan.md).
+> **Status:** Phase 1 (walking skeleton): collect → Reporter triage → Editor-in-Chief briefing → Slack. Trend Analyst, Editor and Content Strategist arrive in Phase 2. See [docs/implementation-plan.md](docs/implementation-plan.md).
 
 ## How it works (one paragraph)
 
@@ -53,17 +53,31 @@ docs/
   integrations-and-costs.md   External services, trade-offs, monthly estimates
   implementation-plan.md      Phased delivery plan
   decisions.md                Architecture decision log (open and closed)
-src/newsroom/                 Package skeleton (empty modules, Phase 1)
-deploy/                       Dockerfile and scheduler config (Phase 1)
+migrations/                   Alembic migrations (0001 = baseline from db/schema.sql)
+src/newsroom/                 Application package
+deploy/                       Dockerfile and deployment notes
 tests/
 ```
 
-## Running locally (from Phase 1)
+## Running locally
 
 ```bash
-cp .env.example .env               # fill in keys
-cp config/settings.example.yaml config/settings.yaml
+cp .env.example .env               # ANTHROPIC_API_KEY required; SLACK_BOT_TOKEN optional
 uv sync
+docker compose up -d db            # or point DATABASE_URL at any Postgres 16
 uv run alembic upgrade head
-uv run newsroom run --dry-run      # full pipeline, posts to the test Slack channel
+uv run newsroom sources check      # which feeds respond
+uv run newsroom run --dry-run      # full pipeline; Slack test channel, or outbox/ without a token
 ```
+
+`config/settings.yaml` is optional; without it `settings.example.yaml` is used.
+
+## Tests
+
+```bash
+export TEST_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/newsroom_test  # disposable DB
+uv run ruff check . && uv run mypy src && uv run pytest
+```
+
+Database tests are skipped when `TEST_DATABASE_URL` is unset. The pipeline test runs the whole
+flow offline with fixture feeds and a fake LLM.

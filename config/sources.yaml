@@ -5,29 +5,29 @@ balaconah:                       # reference + "already covered?" check (always 
   - {key: balaconah_site,     kind: balaconah_site, url: https://www.balaconah.com, method: sitemap_or_contentful}
   - {key: balaconah_x,        kind: x, handles: [Balaconah_sa]}
 
-rss_news:                        # free; URLs verified in Phase 1
+rss_news:                        # free. campaign_me verified 2026-12-01; run `newsroom sources check` to verify the rest
   ksa:
-    - {key: spa,               name: Saudi Press Agency,     language: ar, credibility: 5}
-    - {key: argaam,            name: Argaam,                 language: ar, credibility: 4}
-    - {key: arab_news,         name: Arab News (business/media), language: en, credibility: 4}
-    - {key: saudi_gazette,     name: Saudi Gazette,          language: en, credibility: 4}
-    - {key: aleqtisadiah,      name: الاقتصادية,              language: ar, credibility: 4}
-    - {key: gcam,              name: GCAM (media regulator) news, language: ar, credibility: 5}
+    - {key: spa,               url: https://www.spa.gov.sa/rss, name: Saudi Press Agency,     language: ar, credibility: 5}
+    - {key: argaam,            url: https://www.argaam.com/ar/rss, name: Argaam,                 language: ar, credibility: 4}
+    - {key: arab_news,         url: https://www.arabnews.com/cat/3/rss.xml, name: Arab News (business/media), language: en, credibility: 4}
+    - {key: saudi_gazette,     url: https://saudigazette.com.sa/rssFeed/74, name: Saudi Gazette,          language: en, credibility: 4}
+    - {key: aleqtisadiah,      url: https://www.aleqt.com/rss, name: الاقتصادية,              language: ar, credibility: 4}
+    - {key: gcam,              url: https://www.gcam.gov.sa/rss, name: GCAM (media regulator) news, language: ar, credibility: 5}
   gcc_mena:
-    - {key: campaign_me,       name: Campaign Middle East,   language: en, credibility: 4}
-    - {key: communicate_me,    name: Communicate,            language: en, credibility: 4}
-    - {key: arabian_business,  name: Arabian Business,        language: en, credibility: 3}
-    - {key: zawya,             name: Zawya (press releases), language: en, credibility: 3}
-    - {key: wamda,             name: Wamda,                  language: en, credibility: 3}
+    - {key: campaign_me,       url: https://campaignme.com/feed/, name: Campaign Middle East,   language: en, credibility: 4}
+    - {key: communicate_me,    url: https://www.communicateonline.me/feed, name: Communicate,            language: en, credibility: 4}
+    - {key: arabian_business,  url: https://www.arabianbusiness.com/feed, name: Arabian Business,        language: en, credibility: 3}
+    - {key: zawya,             url: https://www.zawya.com/en/rss, name: Zawya (press releases), language: en, credibility: 3}
+    - {key: wamda,             url: https://www.wamda.com/feed, name: Wamda,                  language: en, credibility: 3}
   global:
-    - {key: adage,             name: Ad Age,                 language: en, credibility: 4}
-    - {key: adweek,            name: Adweek,                 language: en, credibility: 4}
-    - {key: campaign_uk,       name: Campaign,               language: en, credibility: 4}
-    - {key: the_drum,          name: The Drum,               language: en, credibility: 4}
-    - {key: marketing_week,    name: Marketing Week,         language: en, credibility: 4}
-    - {key: prweek,            name: PRWeek,                 language: en, credibility: 4}
-    - {key: digiday,           name: Digiday,                language: en, credibility: 4}
-    - {key: brand_new,         name: Brand New (identities), language: en, credibility: 4}
+    - {key: adage,             url: https://adage.com/rss.xml, name: Ad Age,                 language: en, credibility: 4}
+    - {key: adweek,            url: https://www.adweek.com/feed/, name: Adweek,                 language: en, credibility: 4}
+    - {key: campaign_uk,       url: https://www.campaignlive.co.uk/rss/news, name: Campaign,               language: en, credibility: 4}
+    - {key: the_drum,          url: https://www.thedrum.com/feeds/all, name: The Drum,               language: en, credibility: 4}
+    - {key: marketing_week,    url: https://www.marketingweek.com/feed/, name: Marketing Week,         language: en, credibility: 4}
+    - {key: prweek,            url: https://www.prweek.com/rss/, name: PRWeek,                 language: en, credibility: 4}
+    - {key: digiday,           url: https://digiday.com/feed/, name: Digiday,                language: en, credibility: 4}
+    - {key: brand_new,         url: https://www.underconsideration.com/brandnew/feed/, name: Brand New (identities), language: en, credibility: 4}
 
 news_search:                     # PENDING DECISION: paid news API vs Google News RSS vs GDELT
   queries_ar: ["حملة إعلانية", "هوية بصرية جديدة", "تعيين مدير تسويق", "وكالة تسويق", "التواصل المؤسسي", "صناع المحتوى", "الهيئة العامة لتنظيم الإعلام"]

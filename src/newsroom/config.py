@@ -1,3 +1,198 @@
 """Load and validate settings.yaml, sources.yaml, editorial_profile.yaml and scoring.yaml.
 
-Phase 1 placeholder. See docs/architecture.md."""
+Secrets come from the environment (see .env.example); everything else from YAML in config/.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from newsroom.schemas import Market
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CONFIG_DIR = REPO_ROOT / "config"
+
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+AgentKey = Literal["editor_in_chief", "reporter_triage", "trend_analyst", "editor", "content_strategist"]
+
+
+class Env(BaseSettings):
+    """Secrets and environment-specific values."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    anthropic_api_key: str | None = None
+    database_url: str = "postgresql+psycopg://newsroom:newsroom@localhost:5432/newsroom"
+    slack_bot_token: str | None = None
+    x_api_bearer_token: str | None = None
+    newsroom_env: Literal["dev", "prod"] = "dev"
+    newsroom_config: Path = CONFIG_DIR / "settings.yaml"
+    log_level: str = "INFO"
+
+    @field_validator("database_url")
+    @classmethod
+    def _use_psycopg_driver(cls, v: str) -> str:
+        """Hosts (e.g. Render) hand out ``postgres://`` URLs; SQLAlchemy needs the driver name."""
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix) :]
+        return v
+
+
+class AgentModel(BaseModel):
+    model: str
+    effort: Effort = "medium"
+    max_tokens: int = 16000
+
+
+class Schedule(BaseModel):
+    working_days: list[str]
+    run_at: str
+    holidays: list[str] = Field(default_factory=list)
+
+
+class AnthropicOpts(BaseModel):
+    use_batch_api_for_triage: bool = False
+    prompt_caching: bool = True
+    web_search_max_uses_per_call: int = 3
+
+
+class Thresholds(BaseModel):
+    relevance_min: int = 40
+    top_stories: int = 5
+    max_recommendations: int = 12
+    dedupe_title_similarity: float = 0.6
+    dedupe_window_hours: int = 72
+
+
+class Limits(BaseModel):
+    run_cost_ceiling_usd: float = 15
+    monthly_budget_usd: float = 300
+    max_raw_items_per_run: int = 2000
+    run_timeout_minutes: int = 90
+
+
+class SlackOpts(BaseModel):
+    briefing_channel: str
+    test_channel: str
+    ops_channel: str
+    thread_details: bool = True
+
+
+class Retention(BaseModel):
+    raw_payload_days: int = 90
+    unpromoted_raw_items_days: int = 30
+
+
+class Settings(BaseModel):
+    timezone: str = "Asia/Riyadh"
+    briefing_language: Literal["ar", "en", "bilingual"] = "ar"
+    schedule: Schedule
+    models: dict[str, Any]
+    anthropic: AnthropicOpts = AnthropicOpts()
+    thresholds: Thresholds = Thresholds()
+    limits: Limits = Limits()
+    slack: SlackOpts
+    retention: Retention = Retention()
+    pricing: dict[str, dict[str, float]] = Field(default_factory=dict)
+
+    def agent_model(self, agent: AgentKey) -> AgentModel:
+        return AgentModel.model_validate(self.models[agent])
+
+    @property
+    def refusal_fallbacks(self) -> str | None:
+        value = self.models.get("refusal_fallbacks")
+        return str(value) if value else None
+
+
+class SourceDef(BaseModel):
+    key: str
+    name: str
+    kind: Literal["rss", "news_api", "x", "extend", "web_page", "balaconah_site", "manual"]
+    market: Market
+    language: str = "en"
+    credibility: int = 3
+    url: str | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class Config(BaseModel):
+    settings: Settings
+    sources: list[SourceDef]
+    news_queries_ar: list[str]
+    news_queries_en: list[str]
+    editorial_profile: dict[str, Any]
+    scoring: dict[str, Any]
+
+    @property
+    def section_keys(self) -> list[str]:
+        return list(self.editorial_profile["sections"].keys())
+
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    with path.open(encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must contain a mapping")
+    return data
+
+
+def _flatten_sources(raw: dict[str, Any]) -> list[SourceDef]:
+    out: list[SourceDef] = []
+    for entry in raw.get("balaconah", []):
+        if entry["kind"] == "balaconah_site":
+            out.append(
+                SourceDef(
+                    key=entry["key"],
+                    name="Balaconah website",
+                    kind="balaconah_site",
+                    market="ksa",
+                    language="ar",
+                    credibility=5,
+                    url=entry["url"],
+                )
+            )
+    for market, entries in (raw.get("rss_news") or {}).items():
+        mkt: Market = "gcc" if market == "gcc_mena" else market
+        for e in entries:
+            out.append(
+                SourceDef(
+                    key=e["key"],
+                    name=e["name"],
+                    kind="rss",
+                    market=mkt,
+                    language=e.get("language", "en"),
+                    credibility=e.get("credibility", 3),
+                    url=e.get("url"),
+                )
+            )
+    return out
+
+
+def load_config(settings_path: Path | None = None, config_dir: Path = CONFIG_DIR) -> Config:
+    """Load all YAML config. Falls back to settings.example.yaml when settings.yaml is absent."""
+    if settings_path is None:
+        settings_path = config_dir / "settings.yaml"
+        if not settings_path.exists():
+            settings_path = config_dir / "settings.example.yaml"
+    sources_raw = _load_yaml(config_dir / "sources.yaml")
+    news = sources_raw.get("news_search") or {}
+    return Config(
+        settings=Settings.model_validate(_load_yaml(settings_path)),
+        sources=_flatten_sources(sources_raw),
+        news_queries_ar=list(news.get("queries_ar", [])),
+        news_queries_en=list(news.get("queries_en", [])),
+        editorial_profile=_load_yaml(config_dir / "editorial_profile.yaml"),
+        scoring=_load_yaml(config_dir / "scoring.yaml"),
+    )
+
+
+@lru_cache(maxsize=1)
+def get_env() -> Env:
+    return Env()

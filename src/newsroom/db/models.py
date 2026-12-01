@@ -1,3 +1,168 @@
 """SQLAlchemy ORM models mirroring db/schema.sql.
 
-Phase 1 placeholder. See docs/architecture.md."""
+The schema itself is created by Alembic (migrations/); these models never call create_all in
+production. Postgres enum types are declared with ``create_type=False`` for that reason.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    ForeignKey,
+    Integer,
+    Numeric,
+    SmallInteger,
+    Text,
+    func,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, ENUM, JSONB, UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.types import TIMESTAMP
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+TZ = TIMESTAMP(timezone=True)
+
+RunStatus = ENUM(
+    "planning",
+    "collecting",
+    "triaging",
+    "analysing",
+    "evaluating",
+    "recommending",
+    "assembling",
+    "published",
+    "partial",
+    "failed",
+    name="run_status",
+    create_type=False,
+)
+SourceKind = ENUM(
+    "rss",
+    "news_api",
+    "x",
+    "extend",
+    "web_page",
+    "balaconah_site",
+    "manual",
+    name="source_kind",
+    create_type=False,
+)
+MarketEnum = ENUM("ksa", "gcc", "mena", "global", name="market", create_type=False)
+
+
+class Run(Base):
+    __tablename__ = "runs"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    run_date: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(RunStatus, default="planning")
+    window_start: Mapped[datetime] = mapped_column(TZ)
+    window_end: Mapped[datetime] = mapped_column(TZ)
+    plan: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    stage_log: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(10, 4), default=Decimal(0))
+    is_dry_run: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(TZ)
+
+
+class Source(Base):
+    __tablename__ = "sources"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(Text, unique=True)
+    name: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(SourceKind)
+    market: Mapped[str] = mapped_column(MarketEnum)
+    language: Mapped[str] = mapped_column(Text)
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    credibility: Mapped[int] = mapped_column(SmallInteger, default=3)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(TZ)
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class RawItem(Base):
+    __tablename__ = "raw_items"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id"))
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
+    external_id: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(Text)
+    title: Mapped[str | None] = mapped_column(Text)
+    body: Mapped[str | None] = mapped_column(Text)
+    author: Mapped[str | None] = mapped_column(Text)
+    published_at: Mapped[datetime | None] = mapped_column(TZ)
+    engagement: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    language: Mapped[str | None] = mapped_column(Text)
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    fetched_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
+class Item(Base):
+    __tablename__ = "items"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    raw_item_id: Mapped[int] = mapped_column(ForeignKey("raw_items.id"), unique=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
+    relevance: Mapped[int] = mapped_column(SmallInteger)
+    market: Mapped[str] = mapped_column(MarketEnum)
+    section: Mapped[str] = mapped_column(Text)
+    item_type: Mapped[str] = mapped_column(Text)
+    summary_ar: Mapped[str] = mapped_column(Text)
+    summary_en: Mapped[str | None] = mapped_column(Text)
+    entities: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    keywords: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
+class Briefing(Base):
+    __tablename__ = "briefings"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"), unique=True)
+    headline_ar: Mapped[str] = mapped_column(Text)
+    body_markdown: Mapped[str] = mapped_column(Text)
+    blocks: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    slack_channel: Mapped[str | None] = mapped_column(Text)
+    slack_ts: Mapped[str | None] = mapped_column(Text)
+    published_at: Mapped[datetime | None] = mapped_column(TZ)
+
+
+class BalaconahArchive(Base):
+    __tablename__ = "balaconah_archive"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    url: Mapped[str] = mapped_column(Text, unique=True)
+    title: Mapped[str] = mapped_column(Text)
+    section: Mapped[str | None] = mapped_column(Text)
+    category: Mapped[str | None] = mapped_column(Text)
+    author: Mapped[str | None] = mapped_column(Text)
+    published_at: Mapped[datetime | None] = mapped_column(TZ)
+    excerpt: Mapped[str | None] = mapped_column(Text)
+    channel: Mapped[str] = mapped_column(Text, default="website")
+
+
+class AgentCall(Base):
+    __tablename__ = "agent_calls"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id"))
+    agent: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    request_id: Mapped[str | None] = mapped_column(Text)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    cache_read_tokens: Mapped[int | None] = mapped_column(Integer)
+    cache_write_tokens: Mapped[int | None] = mapped_column(Integer)
+    web_searches: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 5))
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    stop_reason: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())

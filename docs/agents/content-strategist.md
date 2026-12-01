@@ -28,7 +28,7 @@ class Recommendation(BaseModel):
     channel: ChannelKey
     headline_ar: str
     angle_ar: str
-    key_points: list[str]     # Arabic, 3–5
+    key_points: list[str]  # Arabic, 3–5
     sources: list[SourceRef]  # only URLs present in the story's items
     urgency: Literal["today", "this_week", "evergreen"]
     priority: conint(ge=1, le=5)

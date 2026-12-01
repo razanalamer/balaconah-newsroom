@@ -1,0 +1,150 @@
+"""Offline end-to-end run: fake collectors, fake LLM, real Postgres, Slack outbox."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TypeVar
+
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from newsroom.collectors.balaconah_site import ArchiveEntry
+from newsroom.collectors.rss import parse_feed
+from newsroom.config import Config
+from newsroom.db.models import BalaconahArchive, Item, RawItem, Run
+from newsroom.db.models import Briefing as BriefingRow
+from newsroom.orchestration.editor_in_chief import EditorInChief, RunDeps
+from newsroom.publishing.slack import SlackPublisher
+from newsroom.schemas import (
+    Briefing,
+    BriefingStory,
+    Entity,
+    RawItemIn,
+    TriageBatch,
+    TriageResult,
+)
+
+from .conftest import FIXTURES
+
+T = TypeVar("T", bound=BaseModel)
+NOW = datetime(2026, 12, 1, 3, 0, tzinfo=UTC)  # 06:00 Riyadh
+
+
+class FakeLLM:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def parse(
+        self,
+        *,
+        agent: str,
+        system: list[str],
+        user: str,
+        output_model: type[T],
+        session: Session,
+        run_id: uuid.UUID | None,
+    ) -> T:
+        self.calls.append(agent)
+        if output_model is TriageBatch:
+            items = json.loads(user[user.rindex("\n\n") + 2 :])
+            results = [
+                TriageResult(
+                    ref=i["ref"],
+                    relevance=10 if "hotel" in i["title"] else 85,
+                    market="gcc",
+                    section="appointments",
+                    item_type="appointment",
+                    summary_ar="ملخص",
+                    entities=[Entity(name="McCANN", type="agency")],
+                    keywords=["appointment"],
+                )
+                for i in items
+            ]
+            return TriageBatch(results=results)  # type: ignore[return-value]
+        assert output_model is Briefing
+        assert "هوية «ماكلارين»" in user  # archive titles are passed to the EIC
+        return Briefing(  # type: ignore[return-value]
+            headline_ar="عنوان اليوم",
+            at_a_glance_ar=["١", "٢", "٣"],
+            top_stories=[
+                BriefingStory(
+                    item_refs=[0, 1],
+                    title_ar="قصة",
+                    why_it_matters_ar="لأن",
+                    market="gcc",
+                    suggested_format="appointment",
+                ),
+                BriefingStory(
+                    item_refs=[99],
+                    title_ar="قصة بلا مصدر",
+                    why_it_matters_ar="-",
+                    market="ksa",
+                    suggested_format="news_brief",
+                ),
+            ],
+            watch_list_ar=[],
+        )
+
+
+class FixtureCollector:
+    key = "campaign_me"
+
+    def collect(self, since: datetime) -> list[RawItemIn]:
+        items = parse_feed((FIXTURES / "campaignme_feed.xml").read_bytes(), self.key, "en")
+        dup = items[0].model_copy(update={"external_id": "dup-1", "url": "https://other.example/x"})
+        return [*items, dup]  # near-identical title from a different URL
+
+
+def _deps(llm: FakeLLM, outbox: Path) -> RunDeps:
+    archive = [
+        ArchiveEntry(
+            "https://www.balaconah.com/news/identities/mclaren",
+            "هوية «ماكلارين»",
+            "identities",
+            datetime(2026, 11, 28, tzinfo=UTC),
+        )
+    ]
+    return RunDeps(
+        llm=llm,
+        publisher=SlackPublisher(None, outbox=outbox),
+        collectors=[FixtureCollector()],
+        archive_fetcher=lambda: archive,
+        now=lambda: NOW,
+    )
+
+
+def test_full_run(session: Session, config: Config, tmp_path: Path) -> None:
+    llm = FakeLLM()
+    outcome = EditorInChief(session, config, _deps(llm, tmp_path)).run(dry_run=False)
+
+    assert outcome.status == "published", outcome.stages
+    stages = {s.stage: s for s in outcome.stages}
+    # 4 fetched and stored; the near-duplicate title is dropped before triage
+    assert stages["collect"].counts["fetched"] == 4
+    assert stages["collect"].counts["unique"] == 3
+    assert session.query(RawItem).count() == 4
+    # the off-beat hotel story is triaged below the relevance threshold
+    assert session.query(Item).count() == 2
+    assert session.query(BalaconahArchive).count() == 1
+
+    row = session.query(BriefingRow).one()
+    assert row.slack_channel == "#balaconah_newsroom"
+    assert "قصة بلا مصدر" not in row.body_markdown  # quality gate dropped the unsourced story
+    assert "campaignme.com/mccann" in row.body_markdown
+    assert len(list(tmp_path.iterdir())) == 1
+    assert llm.calls == ["reporter_triage", "editor_in_chief"]
+
+    # Same day again: the run is already published, nothing happens.
+    again = EditorInChief(session, config, _deps(llm, tmp_path)).run(dry_run=False)
+    assert again.run_id == outcome.run_id and again.status == "published"
+    assert llm.calls == ["reporter_triage", "editor_in_chief"]
+    assert session.query(Run).count() == 1
+
+
+def test_dry_run_goes_to_test_channel(session: Session, config: Config, tmp_path: Path) -> None:
+    outcome = EditorInChief(session, config, _deps(FakeLLM(), tmp_path)).run(dry_run=True)
+    assert outcome.status == "published"
+    assert session.query(BriefingRow).one().slack_channel == "#newsroom-test"

@@ -66,7 +66,21 @@ channels:
   linkedin:  https://www.linkedin.com/company/balaconah
   tiktok:    https://www.tiktok.com/@balaconah
 
-formats: [news_brief, article, opinion, live_report, appointment, identity, ads_library, coverage, x_thread, ig_carousel, tiktok, linkedin_post, community_prompt, newsletter_item]
+formats:                  # key -> Arabic name shown in the briefing
+  news_brief: خبر قصير
+  article: مقال
+  opinion: مقال رأي
+  live_report: تحديث تقرير حي
+  appointment: خبر تعيين
+  identity: هوية
+  ads_library: مكتبة الإعلانات
+  coverage: تغطية
+  x_thread: سلسلة على X
+  ig_carousel: كاروسيل إنستغرام
+  tiktok: فيديو تيك توك
+  linkedin_post: منشور لينكدإن
+  community_prompt: نقاش في المجتمعات
+  newsletter_item: فقرة في النشرة
 
 voice:
   language: Modern Standard Arabic, professional and accessible; Saudi context first
