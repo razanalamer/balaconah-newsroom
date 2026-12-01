@@ -43,8 +43,19 @@ def run(
 ) -> None:
     """Run the daily pipeline once."""
     _configure_logging()
-    config = load_config()
+    config = load_config(env=get_env())
     env = get_env()
+    missing = [
+        name
+        for name, value in (
+            ("ANTHROPIC_API_KEY", env.anthropic_api_key),
+            ("SLACK_BOT_TOKEN", env.slack_bot_token),
+        )
+        if not value and (name == "ANTHROPIC_API_KEY" or env.newsroom_env == "prod")
+    ]
+    if missing:
+        typer.echo(f"ERROR: missing environment variable(s): {', '.join(missing)}", err=True)
+        raise typer.Exit(code=2)
     archive_url = next((s.url for s in config.sources if s.kind == "balaconah_site"), None)
 
     def archive() -> list[ArchiveEntry]:
@@ -64,6 +75,8 @@ def run(
     typer.echo(f"run {outcome.run_id}: {outcome.status}, cost ${outcome.cost_usd}")
     for st in outcome.stages:
         typer.echo(f"  {st.stage:<18} {st.status:<8} {st.counts}")
+        for w in st.warnings[:5]:
+            typer.echo(f"      ! {w}")
     if outcome.status == "failed":
         raise typer.Exit(code=1)
 
@@ -71,7 +84,7 @@ def run(
 @sources_app.command("check")
 def sources_check(hours: int = typer.Option(72, help="Count items newer than this.")) -> None:
     """Fetch every configured feed once and print how many recent items each returns."""
-    config = load_config()
+    config = load_config(env=get_env())
     since = datetime.now(UTC) - timedelta(hours=hours)
     bad = 0
     for c in build_collectors(config):
@@ -81,6 +94,51 @@ def sources_check(hours: int = typer.Option(72, help="Count items newer than thi
         except Exception as exc:  # noqa: BLE001
             bad += 1
             typer.echo(f"FAIL  {c.key:<45} {type(exc).__name__}: {str(exc)[:100]}")
+    raise typer.Exit(code=1 if bad else 0)
+
+
+slack_app = typer.Typer(no_args_is_help=True)
+app.add_typer(slack_app, name="slack")
+
+
+@slack_app.command("check")
+def slack_check(
+    post: bool = typer.Option(False, "--post", help="Also post a test message to every channel."),
+) -> None:
+    """Check the Slack token and (with --post) that the bot can post to each configured channel."""
+    from slack_sdk import WebClient
+    from slack_sdk.errors import SlackApiError
+
+    token = get_env().slack_bot_token
+    if not token:
+        typer.echo("FAIL  SLACK_BOT_TOKEN is not set")
+        raise typer.Exit(code=1)
+    client = WebClient(token=token)
+    try:
+        auth = client.auth_test()
+        typer.echo(f"OK    token works: bot '{auth['user']}' in workspace '{auth['team']}'")
+    except SlackApiError as exc:
+        typer.echo(f"FAIL  token rejected by Slack: {exc.response.get('error')}")
+        raise typer.Exit(code=1) from exc
+    if not post:
+        return
+    s = load_config(env=get_env()).settings.slack
+    bad = 0
+    for channel in (s.briefing_channel, s.test_channel, s.ops_channel):
+        try:
+            client.chat_postMessage(
+                channel=channel.lstrip("#"), text="Balaconah Newsroom: connection test ✅"
+            )
+            typer.echo(f"OK    posted to {channel}")
+        except SlackApiError as exc:
+            bad += 1
+            err = exc.response.get("error")
+            hint = {
+                "not_in_channel": "invite the bot: /invite @Balaconah Newsroom",
+                "channel_not_found": "check the channel name, or invite the bot if it is private",
+                "missing_scope": "add the chat:write scope and reinstall the app",
+            }.get(str(err), "")
+            typer.echo(f"FAIL  {channel}: {err}  {hint}")
     raise typer.Exit(code=1 if bad else 0)
 
 

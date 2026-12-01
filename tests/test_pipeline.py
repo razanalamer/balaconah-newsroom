@@ -6,7 +6,7 @@ import json
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -131,7 +131,7 @@ def test_full_run(session: Session, config: Config, tmp_path: Path) -> None:
     assert session.query(BalaconahArchive).count() == 1
 
     row = session.query(BriefingRow).one()
-    assert row.slack_channel == "#balaconah_newsroom"
+    assert row.slack_channel == "#balaconah-newsroom"
     assert "قصة بلا مصدر" not in row.body_markdown  # quality gate dropped the unsourced story
     assert "campaignme.com/mccann" in row.body_markdown
     assert len(list(tmp_path.iterdir())) == 1
@@ -148,3 +148,21 @@ def test_dry_run_goes_to_test_channel(session: Session, config: Config, tmp_path
     outcome = EditorInChief(session, config, _deps(FakeLLM(), tmp_path)).run(dry_run=True)
     assert outcome.status == "published"
     assert session.query(BriefingRow).one().slack_channel == "#newsroom-test"
+
+
+class FailingPublisher(SlackPublisher):
+    def post(self, channel: str, text: str, blocks: list[dict[str, Any]]) -> str | None:
+        raise RuntimeError("not_in_channel")
+
+    def alert(self, channel: str, message: str) -> None:
+        return None
+
+
+def test_slack_failure_fails_run_but_keeps_briefing(session: Session, config: Config, tmp_path: Path) -> None:
+    deps = _deps(FakeLLM(), tmp_path)
+    deps.publisher = FailingPublisher(None)
+    outcome = EditorInChief(session, config, deps).run(dry_run=False)
+    assert outcome.status == "failed"
+    publish = next(s for s in outcome.stages if s.stage == "publish")
+    assert publish.status == "failed" and "not_in_channel" in publish.warnings[0]
+    assert session.query(BriefingRow).one().slack_ts is None

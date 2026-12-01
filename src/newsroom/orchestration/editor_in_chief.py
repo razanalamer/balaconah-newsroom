@@ -248,7 +248,14 @@ class EditorInChief:
             self.s.add(row)
         row.headline_ar, row.body_markdown, row.blocks, row.slack_channel = text, md, blocks, channel
         self.s.flush()
-        ts = self.deps.publisher.post(channel, text, blocks)
+        try:
+            ts = self.deps.publisher.post(channel, text, blocks)
+        except Exception as exc:  # noqa: BLE001 - keep the briefing row; report and fail the run
+            reason = getattr(getattr(exc, "response", None), "get", lambda _k: None)("error") or str(exc)
+            log.error("eic.publish_failed", channel=channel, reason=reason)
+            return StageResult(
+                stage="publish", status="failed", warnings=[f"Slack post to {channel} failed: {reason}"]
+            )
         row.slack_ts = ts
         row.published_at = self.deps.now()
         self.s.flush()
@@ -290,11 +297,14 @@ class EditorInChief:
                 f"Newsroom run {run.run_date} produced no briefing: {'; '.join(briefing_result.warnings)}",
             )
         else:
-            record(self.publish(run, briefing, refs))
+            publish_result = record(self.publish(run, briefing, refs))
             slack_ts = self.s.scalar(select(BriefingRow.slack_ts).where(BriefingRow.run_id == run.id))
             degraded = any(r.status in ("partial", "failed") for r in stages)
-            run.status = "partial" if degraded else "published"
-            if degraded:
+            if publish_result.status == "failed":
+                run.status = "failed"
+            else:
+                run.status = "partial" if degraded else "published"
+            if degraded and publish_result.status != "failed":
                 self.deps.publisher.alert(
                     ops,
                     f"Newsroom run {run.run_date} published with "

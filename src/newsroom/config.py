@@ -13,6 +13,7 @@ import yaml
 from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from newsroom.collectors.rss import google_news_url
 from newsroom.schemas import Market
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +35,11 @@ class Env(BaseSettings):
     newsroom_env: Literal["dev", "prod"] = "dev"
     newsroom_config: Path = CONFIG_DIR / "settings.yaml"
     log_level: str = "INFO"
+    # Optional overrides for the Slack channels in settings.yaml. Accept a name ("#balaconah-newsroom")
+    # or a channel ID ("C0123ABCD"); an ID keeps working if the channel is renamed.
+    slack_briefing_channel: str | None = None
+    slack_test_channel: str | None = None
+    slack_ops_channel: str | None = None
 
     @field_validator("database_url")
     @classmethod
@@ -161,6 +167,10 @@ def _flatten_sources(raw: dict[str, Any]) -> list[SourceDef]:
     for market, entries in (raw.get("rss_news") or {}).items():
         mkt: Market = "gcc" if market == "gcc_mena" else market
         for e in entries:
+            url = e.get("url")
+            if e.get("site"):
+                query = " ".join(x for x in (f"site:{e['site']}", e.get("topic"), "when:2d") if x)
+                url = google_news_url(query, e.get("language", "en"))
             out.append(
                 SourceDef(
                     key=e["key"],
@@ -169,14 +179,37 @@ def _flatten_sources(raw: dict[str, Any]) -> list[SourceDef]:
                     market=mkt,
                     language=e.get("language", "en"),
                     credibility=e.get("credibility", 3),
-                    url=e.get("url"),
+                    url=url,
                 )
             )
     return out
 
 
-def load_config(settings_path: Path | None = None, config_dir: Path = CONFIG_DIR) -> Config:
-    """Load all YAML config. Falls back to settings.example.yaml when settings.yaml is absent."""
+def _apply_env_overrides(settings: Settings, env: Env | None) -> Settings:
+    if env is None:
+        return settings
+    slack = settings.slack.model_copy(
+        update={
+            k: v
+            for k, v in {
+                "briefing_channel": env.slack_briefing_channel,
+                "test_channel": env.slack_test_channel,
+                "ops_channel": env.slack_ops_channel,
+            }.items()
+            if v
+        }
+    )
+    return settings.model_copy(update={"slack": slack})
+
+
+def load_config(
+    settings_path: Path | None = None, config_dir: Path = CONFIG_DIR, env: Env | None = None
+) -> Config:
+    """Load all YAML config. Falls back to settings.example.yaml when settings.yaml is absent.
+
+    Slack channel environment variables (``SLACK_BRIEFING_CHANNEL`` etc.) override settings.yaml
+    when ``env`` is given.
+    """
     if settings_path is None:
         settings_path = config_dir / "settings.yaml"
         if not settings_path.exists():
@@ -184,7 +217,7 @@ def load_config(settings_path: Path | None = None, config_dir: Path = CONFIG_DIR
     sources_raw = _load_yaml(config_dir / "sources.yaml")
     news = sources_raw.get("news_search") or {}
     return Config(
-        settings=Settings.model_validate(_load_yaml(settings_path)),
+        settings=_apply_env_overrides(Settings.model_validate(_load_yaml(settings_path)), env),
         sources=_flatten_sources(sources_raw),
         news_queries_ar=list(news.get("queries_ar", [])),
         news_queries_en=list(news.get("queries_en", [])),

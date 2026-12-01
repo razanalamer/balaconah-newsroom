@@ -12,7 +12,7 @@
 | A6 | Deterministic work in code, judgement in Claude | Lower cost, fewer errors |
 | A7 | Arabic-first output; Saudi market weighted highest | Balaconah's audience |
 | A8 | Recommended cost package (~$250–280/mo): Opus 5.5 for all agents with batch triage, X API capped at 1,000 posts/day, managed cloud hosting, extend sector monitor if available. Approved by Razan 2026-12-01 | Resolves D2, D3; D1 narrowed to GCP or Render; D4 = free sources first |
-| A9 | Briefing posts to the existing Slack channel `#balaconah_newsroom` (ops alerts and tests in separate channels). Approved 2026-12-01 | Razan's choice |
+| A9 | Briefing posts to the existing Slack channel `#balaconah-newsroom` (ops alerts and tests in separate channels). Approved 2026-12-01 | Razan's choice |
 | A11 | Hosting on Render (Blueprint in `render.yaml`): weekday cron job + Postgres 16 in Frankfurt, ≈ $7/month. Chosen 2026-12-01 because extend's Google Cloud access is unknown | Simplest managed option; can move to GCP later with the same image |
 | A10 | Code lives in a private GitHub repo `balaconah-newsroom` under Razan's account. Approved 2026-12-01 | Razan's choice |
 

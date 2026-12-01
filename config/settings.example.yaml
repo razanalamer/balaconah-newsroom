@@ -40,7 +40,7 @@ limits:
   run_timeout_minutes: 90
 
 slack:
-  briefing_channel: "#balaconah_newsroom"   # approved 2026-12-01
+  briefing_channel: "#balaconah-newsroom"   # approved 2026-12-01
   test_channel: "#newsroom-test"
   ops_channel: "#newsroom-ops"
   thread_details: true

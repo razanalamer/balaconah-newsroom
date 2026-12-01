@@ -30,12 +30,14 @@ Schedule: `0 3 * * 0-4` (UTC) = Sunday–Thursday 06:00 Riyadh.
 1. <https://api.slack.com/apps> → **Create New App** → From scratch → name "Balaconah Newsroom" → your workspace.
 2. **OAuth & Permissions** → Bot Token Scopes → add `chat:write`.
 3. **Install to Workspace** → copy the **Bot User OAuth Token** (`xoxb-…`).
-4. In Slack, invite the bot to the channels: `/invite @Balaconah Newsroom` in `#balaconah_newsroom`, `#newsroom-test` and `#newsroom-ops` (create the last two first).
+4. In Slack, invite the bot to the channels: `/invite @Balaconah Newsroom` in `#balaconah-newsroom`, `#newsroom-test` and `#newsroom-ops` (create the last two first).
+5. Optional: to point the pipeline at a different channel without a code change, set `SLACK_BRIEFING_CHANNEL` (or `SLACK_TEST_CHANNEL`, `SLACK_OPS_CHANNEL`) in the cron job's **Environment** in Render. Use the channel name or its ID (in Slack, click the channel name; the ID is at the bottom of the window, e.g. `C0123ABCD`).
 
 ### Day-to-day
 
 - A dry run (posts to `#newsroom-test`): cron job → **Shell** → `newsroom run --dry-run`, or change the job's command temporarily.
 - Check feeds: `newsroom sources check`.
+- Check Slack: `newsroom slack check --post` posts a test message to each channel and explains any error (e.g. `not_in_channel`).
 - Every run's stages, counts and cost are in the `runs` table and the job logs; failures and cost overruns are posted to `#newsroom-ops`.
 
 ## Local
