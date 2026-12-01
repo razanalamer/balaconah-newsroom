@@ -25,7 +25,7 @@ class Evaluation(BaseModel):
     verification: Literal["verified", "single_source", "unverified", "disputed"]
     already_covered_url: HttpUrl | None
     risk_flags: list[RiskFlag]
-    editor_note: str        # Arabic, ≤ 2 sentences
+    editor_note: str  # Arabic, ≤ 2 sentences
 ```
 The weighted `score` and `rank` are computed in code from `criteria`, so weights can change without re-prompting.
 

@@ -26,6 +26,7 @@ class StoryCluster(BaseModel):
     markets: list[Market]
     section: SectionKey
 
+
 class TrendLabel(BaseModel):
     story_ref: int
     label: Literal["emerging", "hot", "sustained", "fading", "one_off"]

@@ -1,3 +1,308 @@
-"""Editor-in-Chief: opens the run, plans coverage, sequences stages, applies quality gates, assembles the briefing.
+"""Editor-in-Chief: opens the run, sequences stages, applies quality gates, writes the briefing.
 
-Phase 1 placeholder. See docs/architecture.md."""
+Phase 1 runs: collect -> Reporter triage -> briefing -> publish. The Trend Analyst, Editor and
+Content Strategist stages slot in between triage and briefing in Phase 2.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
+
+import structlog
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from newsroom.agents import reporter
+from newsroom.collectors import Collector, collect_all
+from newsroom.collectors.balaconah_site import ArchiveEntry
+from newsroom.collectors.rss import GoogleNewsCollector, RSSCollector
+from newsroom.config import Config
+from newsroom.db.models import AgentCall, BalaconahArchive, Item, RawItem, Run, Source
+from newsroom.db.models import Briefing as BriefingRow
+from newsroom.llm import LLMError, LLMProtocol
+from newsroom.prompts import eic_briefing_system
+from newsroom.publishing.slack import SlackPublisher, SourceLink, render_briefing
+from newsroom.schemas import Briefing, StageResult
+
+log = structlog.get_logger()
+
+MAX_BRIEFING_ITEMS = 60
+DEFAULT_LOOKBACK = timedelta(hours=24)
+MAX_LOOKBACK = timedelta(days=4)
+
+
+def build_collectors(config: Config) -> list[Collector]:
+    out: list[Collector] = []
+    for s in config.sources:
+        if s.kind == "rss" and s.url:
+            out.append(RSSCollector(s.key, s.url, s.language))
+    for q in config.news_queries_ar:
+        out.append(GoogleNewsCollector(q, "ar"))
+    for q in config.news_queries_en:
+        out.append(GoogleNewsCollector(q, "en"))
+    return out
+
+
+@dataclass
+class RunDeps:
+    """Everything the orchestrator touches outside the database, injectable for tests."""
+
+    llm: LLMProtocol
+    publisher: SlackPublisher
+    collectors: Sequence[Collector]
+    archive_fetcher: Callable[[], list[ArchiveEntry]] | None = None
+    now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+
+
+@dataclass
+class RunOutcome:
+    run_id: uuid.UUID
+    status: str
+    stages: list[StageResult]
+    cost_usd: Decimal
+    slack_ts: str | None
+
+
+class EditorInChief:
+    def __init__(self, session: Session, config: Config, deps: RunDeps) -> None:
+        self.s = session
+        self.config = config
+        self.deps = deps
+        self.tz = ZoneInfo(config.settings.timezone)
+
+    # ── run lifecycle ──────────────────────────────────────────────────────
+    def open_run(self, dry_run: bool) -> Run:
+        now = self.deps.now()
+        run_date: date = now.astimezone(self.tz).date()
+        if not dry_run:
+            existing = self.s.scalar(select(Run).where(Run.run_date == run_date, Run.is_dry_run.is_(False)))
+            if existing is not None:
+                log.info("eic.resume_run", run_id=str(existing.id), status=existing.status)
+                return existing
+        last_ok = self.s.scalar(
+            select(func.max(Run.window_end)).where(
+                Run.status.in_(["published", "partial"]), Run.is_dry_run.is_(False)
+            )
+        )
+        start = last_ok or now - DEFAULT_LOOKBACK
+        start = max(start, now - MAX_LOOKBACK)  # covers the weekend, caps a long outage
+        run = Run(
+            run_date=run_date,
+            status="collecting",
+            window_start=start,
+            window_end=now,
+            is_dry_run=dry_run,
+            stage_log=[],
+        )
+        self.s.add(run)
+        self.s.flush()
+        log.info("eic.open_run", run_id=str(run.id), window_start=start.isoformat())
+        return run
+
+    def _log_stage(self, run: Run, result: StageResult) -> None:
+        run.stage_log = [*run.stage_log, result.model_dump()]
+        self.s.flush()
+
+    def _run_cost(self, run_id: uuid.UUID) -> Decimal:
+        total = self.s.scalar(
+            select(func.coalesce(func.sum(AgentCall.cost_usd), 0)).where(AgentCall.run_id == run_id)
+        )
+        return Decimal(str(total))
+
+    # ── stages ─────────────────────────────────────────────────────────────
+    def sync_archive(self) -> StageResult:
+        if self.deps.archive_fetcher is None:
+            return StageResult(stage="archive", status="skipped")
+        try:
+            entries = self.deps.archive_fetcher()
+        except Exception as exc:  # noqa: BLE001
+            return StageResult(stage="archive", status="failed", warnings=[str(exc)[:300]])
+        for e in entries:
+            stmt = insert(BalaconahArchive).values(
+                url=e.url, title=e.title, section=e.section, published_at=e.published_at
+            )
+            self.s.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=[BalaconahArchive.url],
+                    set_={"title": stmt.excluded.title, "published_at": stmt.excluded.published_at},
+                )
+            )
+        self.s.flush()
+        return StageResult(stage="archive", status="ok", counts={"entries": len(entries)})
+
+    def collect(self, run: Run) -> tuple[StageResult, list[int]]:
+        source_ids = reporter.sync_sources(self.s, self.config.sources)
+        result = collect_all(self.deps.collectors, since=run.window_start)
+        cap = self.config.settings.limits.max_raw_items_per_run
+        items = result.items[:cap]
+        new_ids = reporter.store_raw_items(self.s, run.id, items, source_ids)
+        th = self.config.settings.thresholds
+        unique_ids = reporter.dedupe(self.s, new_ids, th.dedupe_title_similarity, th.dedupe_window_hours)
+        now = self.deps.now()
+        for key in result.per_source:
+            self.s.query(Source).filter(Source.key == key).update(
+                {"last_success_at": now, "last_error": None}
+            )
+        for key, err in result.errors.items():
+            self.s.query(Source).filter(Source.key == key).update({"last_error": err})
+        status: Literal["ok", "partial", "failed"] = "ok"
+        if result.errors:
+            status = "partial" if result.per_source else "failed"
+        stage = StageResult(
+            stage="collect",
+            status=status,
+            counts={
+                "fetched": len(result.items),
+                "new": len(new_ids),
+                "unique": len(unique_ids),
+                "sources_ok": len(result.per_source),
+                "sources_failed": len(result.errors),
+            },
+            warnings=[f"{k}: {v}" for k, v in list(result.errors.items())[:10]],
+        )
+        return stage, unique_ids
+
+    def write_briefing(self, run: Run) -> tuple[StageResult, Briefing | None, dict[int, SourceLink]]:
+        rows = self.s.execute(
+            select(Item, RawItem, Source.name)
+            .join(RawItem, Item.raw_item_id == RawItem.id)
+            .join(Source, RawItem.source_id == Source.id)
+            .where(Item.run_id == run.id)
+            .order_by(Item.relevance.desc())
+            .limit(MAX_BRIEFING_ITEMS)
+        ).all()
+        if not rows:
+            return StageResult(stage="briefing", status="skipped", warnings=["no relevant items"]), None, {}
+        refs: dict[int, SourceLink] = {}
+        payload: list[dict[str, Any]] = []
+        for n, (item, raw, src_name) in enumerate(rows):
+            refs[n] = SourceLink(title=raw.title or src_name, url=raw.url or "")
+            payload.append(
+                {
+                    "ref": n,
+                    "relevance": item.relevance,
+                    "market": item.market,
+                    "section": item.section,
+                    "type": item.item_type,
+                    "source": src_name,
+                    "title": raw.title,
+                    "summary_ar": item.summary_ar,
+                    "entities": [e["name"] for e in item.entities],
+                }
+            )
+        since = self.deps.now() - timedelta(days=30)
+        archive = self.s.scalars(
+            select(BalaconahArchive.title).where(BalaconahArchive.published_at >= since).limit(200)
+        ).all()
+        user = (
+            f"Date: {run.run_date.isoformat()} (Riyadh)\n\n"
+            f"Balaconah's titles from the last 30 days:\n{json.dumps(list(archive), ensure_ascii=False)}\n\n"
+            f"Today's triaged items ({len(payload)}):\n{json.dumps(payload, ensure_ascii=False)}"
+        )
+        try:
+            briefing = self.deps.llm.parse(
+                agent="editor_in_chief",
+                system=eic_briefing_system(self.config),
+                user=user,
+                output_model=Briefing,
+                session=self.s,
+                run_id=run.id,
+            )
+        except LLMError as exc:
+            return StageResult(stage="briefing", status="failed", warnings=[str(exc)]), None, refs
+        briefing = self.apply_quality_gates(briefing, refs)
+        return (
+            StageResult(stage="briefing", status="ok", counts={"stories": len(briefing.top_stories)}),
+            briefing,
+            refs,
+        )
+
+    def apply_quality_gates(self, briefing: Briefing, refs: dict[int, SourceLink]) -> Briefing:
+        """Every top story must cite at least one real collected item; cap the list length."""
+        kept = []
+        for story in briefing.top_stories:
+            story.item_refs = [r for r in story.item_refs if r in refs and refs[r].url]
+            if story.item_refs:
+                kept.append(story)
+            else:
+                log.warning("eic.dropped_unsourced_story", title=story.title_ar)
+        briefing.top_stories = kept[: max(self.config.settings.thresholds.top_stories, 1) + 2]
+        return briefing
+
+    def publish(self, run: Run, briefing: Briefing, refs: dict[int, SourceLink]) -> StageResult:
+        s = self.config.settings.slack
+        channel = s.test_channel if run.is_dry_run else s.briefing_channel
+        formats = {str(k): str(v) for k, v in self.config.editorial_profile.get("formats", {}).items()}
+        text, blocks, md = render_briefing(briefing, run.run_date, refs, formats)
+        row = self.s.scalar(select(BriefingRow).where(BriefingRow.run_id == run.id))
+        if row is None:
+            row = BriefingRow(run_id=run.id, headline_ar="", body_markdown="", blocks=[])
+            self.s.add(row)
+        row.headline_ar, row.body_markdown, row.blocks, row.slack_channel = text, md, blocks, channel
+        self.s.flush()
+        ts = self.deps.publisher.post(channel, text, blocks)
+        row.slack_ts = ts
+        row.published_at = self.deps.now()
+        self.s.flush()
+        return StageResult(stage="publish", status="ok", counts={"blocks": len(blocks)})
+
+    # ── main entry point ───────────────────────────────────────────────────
+    def run(self, dry_run: bool = False) -> RunOutcome:
+        run = self.open_run(dry_run)
+        if run.status == "published":
+            return RunOutcome(run.id, "published", [], run.cost_usd, None)
+        stages: list[StageResult] = []
+
+        def record(result: StageResult) -> StageResult:
+            stages.append(result)
+            self._log_stage(run, result)
+            return result
+
+        record(self.sync_archive())
+
+        collect_result, raw_ids = self.collect(run)
+        record(collect_result)
+
+        run.status = "triaging"
+        triage_result = reporter.triage(self.s, self.deps.llm, self.config, run.id, raw_ids)
+        record(triage_result)
+
+        run.status = "assembling"
+        briefing_result, briefing, refs = self.write_briefing(run)
+        record(briefing_result)
+
+        ceiling = Decimal(str(self.config.settings.limits.run_cost_ceiling_usd))
+        run.cost_usd = self._run_cost(run.id)
+        slack_ts: str | None = None
+        ops = self.config.settings.slack.ops_channel
+        if briefing is None:
+            run.status = "failed"
+            self.deps.publisher.alert(
+                ops,
+                f"Newsroom run {run.run_date} produced no briefing: {'; '.join(briefing_result.warnings)}",
+            )
+        else:
+            record(self.publish(run, briefing, refs))
+            slack_ts = self.s.scalar(select(BriefingRow.slack_ts).where(BriefingRow.run_id == run.id))
+            degraded = any(r.status in ("partial", "failed") for r in stages)
+            run.status = "partial" if degraded else "published"
+            if degraded:
+                self.deps.publisher.alert(
+                    ops,
+                    f"Newsroom run {run.run_date} published with "
+                    f"warnings: {[r.stage for r in stages if r.status != 'ok']}",
+                )
+        if run.cost_usd > ceiling:
+            self.deps.publisher.alert(ops, f"Run {run.run_date} cost ${run.cost_usd} (ceiling ${ceiling})")
+        run.finished_at = self.deps.now()
+        self.s.flush()
+        log.info("eic.run_finished", run_id=str(run.id), status=run.status, cost=str(run.cost_usd))
+        return RunOutcome(run.id, run.status, stages, run.cost_usd, slack_ts)

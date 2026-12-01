@@ -1,3 +1,5 @@
-"""Source collectors. Each returns normalised RawItem records; no LLM calls.
+"""Source collectors. Each returns normalised RawItemIn records; no LLM calls."""
 
-Phase 1 placeholder. See docs/architecture.md."""
+from newsroom.collectors.base import Collector, CollectResult, collect_all
+
+__all__ = ["CollectResult", "Collector", "collect_all"]

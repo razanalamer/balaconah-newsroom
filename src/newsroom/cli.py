@@ -1,3 +1,88 @@
-"""Command-line entry point: `newsroom run [--dry-run] [--stage S] [--run-id ID]`.
+"""Command-line entry point.
 
-Phase 1 placeholder. See docs/architecture.md."""
+newsroom run [--dry-run]        full pipeline (dry run posts to the Slack test channel)
+newsroom sources check          fetch every configured feed once and report status
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+
+import structlog
+import typer
+
+from newsroom.collectors.balaconah_site import ArchiveEntry, enrich_titles, fetch_archive
+from newsroom.config import get_env, load_config
+from newsroom.db.session import session_scope
+from newsroom.llm import LLM
+from newsroom.orchestration.editor_in_chief import EditorInChief, RunDeps, build_collectors
+from newsroom.publishing.slack import SlackPublisher
+
+app = typer.Typer(no_args_is_help=True, add_completion=False)
+sources_app = typer.Typer(no_args_is_help=True)
+app.add_typer(sources_app, name="sources")
+
+
+def _configure_logging() -> None:
+    level = getattr(logging, get_env().log_level.upper(), logging.INFO)
+    structlog.configure(
+        processors=[
+            structlog.processors.add_log_level,
+            structlog.processors.TimeStamper(fmt="iso"),
+            structlog.processors.JSONRenderer(ensure_ascii=False),
+        ],
+        wrapper_class=structlog.make_filtering_bound_logger(level),
+    )
+
+
+@app.command()
+def run(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Post to the Slack test channel."),
+    skip_archive: bool = typer.Option(False, help="Skip the Balaconah archive sync."),
+) -> None:
+    """Run the daily pipeline once."""
+    _configure_logging()
+    config = load_config()
+    env = get_env()
+    archive_url = next((s.url for s in config.sources if s.kind == "balaconah_site"), None)
+
+    def archive() -> list[ArchiveEntry]:
+        assert archive_url
+        entries = fetch_archive(archive_url)
+        enrich_titles(entries)
+        return entries
+
+    deps = RunDeps(
+        llm=LLM(config),
+        publisher=SlackPublisher(env.slack_bot_token),
+        collectors=build_collectors(config),
+        archive_fetcher=None if (skip_archive or not archive_url) else archive,
+    )
+    with session_scope() as session:
+        outcome = EditorInChief(session, config, deps).run(dry_run=dry_run)
+    typer.echo(f"run {outcome.run_id}: {outcome.status}, cost ${outcome.cost_usd}")
+    for st in outcome.stages:
+        typer.echo(f"  {st.stage:<18} {st.status:<8} {st.counts}")
+    if outcome.status == "failed":
+        raise typer.Exit(code=1)
+
+
+@sources_app.command("check")
+def sources_check(hours: int = typer.Option(72, help="Count items newer than this.")) -> None:
+    """Fetch every configured feed once and print how many recent items each returns."""
+    config = load_config()
+    since = datetime.now(UTC) - timedelta(hours=hours)
+    bad = 0
+    for c in build_collectors(config):
+        try:
+            n = len(c.collect(since))
+            typer.echo(f"OK    {c.key:<45} {n} items")
+        except Exception as exc:  # noqa: BLE001
+            bad += 1
+            typer.echo(f"FAIL  {c.key:<45} {type(exc).__name__}: {str(exc)[:100]}")
+    raise typer.Exit(code=1 if bad else 0)
+
+
+if __name__ == "__main__":
+    app()

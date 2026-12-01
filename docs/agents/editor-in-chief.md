@@ -21,18 +21,19 @@ Own the daily run from start to finish and deliver a briefing the Balaconah edit
 ## Output schemas (Pydantic, abbreviated)
 ```python
 class RunPlan(BaseModel):
-    priority_themes: list[str]          # max 5
+    priority_themes: list[str]  # max 5
     watchlist_entities: list[str]
     market_emphasis: dict[Market, Literal["normal", "high"]]
-    target_recommendations: int          # 6–15
+    target_recommendations: int  # 6–15
     notes_for_agents: str
+
 
 class Briefing(BaseModel):
     headline_ar: str
-    at_a_glance_ar: list[str]            # exactly 3
-    top_stories: list[BriefingStory]     # 3–7, each with story_id, why_it_matters_ar, sources
-    trend_radar: list[TrendLine]         # label + one line
-    recommendations: list[int]           # recommendation ids in display order
+    at_a_glance_ar: list[str]  # exactly 3
+    top_stories: list[BriefingStory]  # 3–7, each with story_id, why_it_matters_ar, sources
+    trend_radar: list[TrendLine]  # label + one line
+    recommendations: list[int]  # recommendation ids in display order
     watch_list_ar: list[str]
     editor_notes_ar: str | None
 ```

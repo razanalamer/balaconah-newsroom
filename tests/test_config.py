@@ -1,0 +1,18 @@
+from newsroom.config import Config
+
+
+def test_config_loads(config: Config) -> None:
+    assert config.settings.timezone == "Asia/Riyadh"
+    assert config.settings.slack.briefing_channel == "#balaconah_newsroom"
+    am = config.settings.agent_model("reporter_triage")
+    assert am.model.startswith("claude-")
+    assert config.settings.refusal_fallbacks == "default"
+    assert "news" in config.section_keys
+    assert any(s.key == "campaign_me" and s.url for s in config.sources)
+    assert any(s.kind == "balaconah_site" for s in config.sources)
+    assert config.news_queries_ar
+
+
+def test_every_model_has_a_price(config: Config) -> None:
+    for key in ("editor_in_chief", "reporter_triage", "trend_analyst", "editor", "content_strategist"):
+        assert config.settings.agent_model(key).model in config.settings.pricing  # type: ignore[arg-type]
