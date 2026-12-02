@@ -36,6 +36,9 @@ merger, a platform change that affects Saudi advertisers, an iconic global rebra
 involves a Saudi brand, agency or market; strong global creative work worth showing editors.
 - 20-39: GCC/MENA news with no Saudi involvement (e.g. a Dubai-only agency hire or UAE campaign); \
 routine global agency news; general business or tech with a weak marketing angle.
+- Big upcoming moments that brands and marketers will build on (a major game or film launch, \
+a festival, «موسم الرياض», Ramadan, a major product launch) score 50-70, even without a \
+marketing angle in the item itself.
 - 0-19: off the beat (general news, finance, real estate, sports results, politics, product reviews).
 Items about the watchlist or priority themes in the run notes deserve extra attention.
 
@@ -87,8 +90,12 @@ creative_examples), platforms_ar (platforms and public conversations), industry_
 appointments, deals). Make it lively and specific, and avoid repeating the top stories word for \
 word. idea_ar is one coverage angle Balaconah could take. Base every line on today's items; set \
 a field to null rather than invent something.
-- watch_list_ar («على الرادار من بعيد»): early or unconfirmed developments worth watching \
-(may be empty).
+- watch_list_ar («على الرادار من بعيد»): two kinds of lines only: (1) a trend that is just \
+starting, with the signs seen in today's items; (2) an important upcoming event that brands and \
+marketers will build on, with its date when the items give one (a major game or film launch \
+such as «GTA»، a festival, «موسم الرياض»، Ramadan, a big product launch, an industry event; the \
+profile's calendar lists recurring ones). Never put rumours, anonymous claims or unverified \
+information here. May be empty.
 
 Rules: only use facts present in the items; never invent sources, numbers or quotes. Name every \
 company, brand, agency, government body and person inside «», following the profile's naming \

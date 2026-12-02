@@ -51,12 +51,13 @@ news_search:                     # Google News searches across ALL outlets (not 
   queries_ar: ["حملة إعلانية", "هوية بصرية جديدة", "تعيين مدير تسويق", "وكالة تسويق", "التواصل المؤسسي",
                "صناع المحتوى", "الهيئة العامة لتنظيم الإعلام", "إطلاق هوية جديدة", "علامة تجارية سعودية",
                "التسويق الرقمي السعودية", "العلاقات العامة السعودية", "وكالة إعلانية", "رئيس تنفيذي للتسويق",
-               "المؤثرين السعودية", "سوق الإعلان السعودي", "رعاية إعلانية"]
+               "المؤثرين السعودية", "سوق الإعلان السعودي", "رعاية إعلانية",
+               "موسم الرياض", "موعد إطلاق"]
   queries_en: ["Saudi advertising campaign", "rebrand Saudi", "agency appointment MENA", "CMO appointment Saudi",
                "Saudi influencer marketing", "GCC marketing", "MENA advertising agency", "Middle East rebrand",
                "Saudi PR agency", "Saudi brand launch", "UAE advertising campaign", "agency of record Middle East",
                "advertising industry", "chief marketing officer appointed", "brand identity redesign",
-               "TikTok Snapchat advertisers Middle East"]
+               "TikTok Snapchat advertisers Middle East", "release date announced brands"]
 
 x:                               # PENDING DECISION: X API pay-per-use budget
   keywords_ar: ["#تسويق", "#إعلان", "#التواصل_المؤسسي", "#هوية_بصرية", "#صناع_المحتوى", "حملة إعلانية"]

@@ -93,7 +93,10 @@ class Briefing(BaseModel):
     )
     top_stories: list[BriefingStory]
     trends: Trends
-    watch_list_ar: list[str] = Field(description="Early or unconfirmed developments; may be empty.")
+    watch_list_ar: list[str] = Field(
+        description="Trends just starting, or important upcoming events with their date if known. "
+        "Never rumours or unverified information. May be empty."
+    )
 
 
 # ── Stage result returned to the orchestrator ───────────────────────────────

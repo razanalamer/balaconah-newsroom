@@ -58,7 +58,7 @@ class Briefing(BaseModel):  # template approved by Razan, 2026-12-02
 💡 فكرة لبلكونة: [زاوية تغطية مقترحة]
 
 👀 على الرادار من بعيد
-• [تطوّر مبكر أو غير مؤكد]
+• [بداية ترند، أو حدث مهم قادم بتاريخه، مثل إطلاق لعبة «GTA» (لا شائعات ولا معلومات مجهولة)]
 ```
 - Every line starts with a right-to-left mark so mixed Arabic/Latin lines stay aligned.
 - Sections with nothing to show are left out; empty trend lines are skipped.
