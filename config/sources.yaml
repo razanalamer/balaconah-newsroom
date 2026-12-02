@@ -45,6 +45,9 @@ rss_news:                        # free. `url:` = the outlet's own feed; `site:`
     - {key: marketing_dive,    site: marketingdive.com, name: Marketing Dive,         language: en, credibility: 4}
     - {key: ads_of_the_world,  site: adsoftheworld.com, name: Ads of the World,       language: en, credibility: 3}
     - {key: mediapost,         site: mediapost.com, name: MediaPost,              language: en, credibility: 3}
+    - {key: variety_marketing, site: variety.com, topic: marketing, name: Variety (marketing), language: en, credibility: 4}
+    - {key: gamesindustry,     site: gamesindustry.biz, topic: marketing, name: GamesIndustry.biz (marketing), language: en, credibility: 4}
+    - {key: sportbusiness,     site: sportbusiness.com, topic: sponsorship, name: SportBusiness (sponsorship), language: en, credibility: 4}
     - {key: brand_new,         url: https://www.underconsideration.com/brandnew/feed/, name: Brand New (identities), language: en, credibility: 4}
 
 news_search:                     # Google News searches across ALL outlets (not only the ones listed above). Free.
@@ -52,12 +55,17 @@ news_search:                     # Google News searches across ALL outlets (not 
                "صناع المحتوى", "الهيئة العامة لتنظيم الإعلام", "إطلاق هوية جديدة", "علامة تجارية سعودية",
                "التسويق الرقمي السعودية", "العلاقات العامة السعودية", "وكالة إعلانية", "رئيس تنفيذي للتسويق",
                "المؤثرين السعودية", "سوق الإعلان السعودي", "رعاية إعلانية",
-               "موسم الرياض", "موعد إطلاق"]
+               "موسم الرياض", "موعد إطلاق", "الحملة الترويجية للفيلم", "ترند السوشال ميديا السعودية",
+               "رعاية نادي الهلال", "رعاية نادي النصر", "قميص المنتخب السعودي", "شباك التذاكر السعودية",
+               "شراكة علامة تجارية مع مشهور"]
   queries_en: ["Saudi advertising campaign", "rebrand Saudi", "agency appointment MENA", "CMO appointment Saudi",
                "Saudi influencer marketing", "GCC marketing", "MENA advertising agency", "Middle East rebrand",
                "Saudi PR agency", "Saudi brand launch", "UAE advertising campaign", "agency of record Middle East",
                "advertising industry", "chief marketing officer appointed", "brand identity redesign",
-               "TikTok Snapchat advertisers Middle East", "release date announced brands"]
+               "TikTok Snapchat advertisers Middle East", "release date announced brands",
+               "movie marketing campaign", "trailer marketing strategy", "video game launch marketing",
+               "GTA 6 marketing", "sports sponsorship deal Saudi", "brand collaboration viral",
+               "celebrity brand partnership", "album rollout marketing"]
 
 x:                               # PENDING DECISION: X API pay-per-use budget
   keywords_ar: ["#تسويق", "#إعلان", "#التواصل_المؤسسي", "#هوية_بصرية", "#صناع_المحتوى", "حملة إعلانية"]
