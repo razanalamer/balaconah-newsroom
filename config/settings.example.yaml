@@ -28,10 +28,12 @@ anthropic:
 
 thresholds:
   relevance_min: 40
-  top_stories: 5
+  top_stories: 30              # safety limit only (Slack: 50 blocks per message); no editorial cap
   max_recommendations: 12
   dedupe_title_similarity: 0.6
   dedupe_window_hours: 72
+  near_miss_band: 20          # stories scored this far below relevance_min are listed under the briefing
+  near_miss_max: 8
 
 limits:
   run_cost_ceiling_usd: 15

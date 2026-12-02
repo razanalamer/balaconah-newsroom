@@ -28,19 +28,42 @@ class RunPlan(BaseModel):
     notes_for_agents: str
 
 
-class Briefing(BaseModel):
-    headline_ar: str
-    at_a_glance_ar: list[str]  # exactly 3
-    top_stories: list[BriefingStory]  # 3–7, each with story_id, why_it_matters_ar, sources
-    trend_radar: list[TrendLine]  # label + one line
-    recommendations: list[int]  # recommendation ids in display order
-    watch_list_ar: list[str]
-    editor_notes_ar: str | None
+class Briefing(BaseModel):  # template approved by Razan, 2026-12-02
+    greeting_ar: str  # «صبحكم الله بالخير، أحوال الطقس اليوم في بلكونة تشير إلى…» + highlights
+    top_stories: list[BriefingStory]  # no fixed number; Saudi first (~90%), then significant global
+    trends: Trends  # «تستحق انتباهكم»: creative, platforms, industry, idea for Balaconah
+    watch_list_ar: list[str]  # «على الرادار من بعيد»
 ```
 
-## Briefing layout in Slack
-- Main message: headline, 3-line glance, top stories (title, one line, score badge, link), trend radar, top recommendations (format · channel · urgency).
-- Thread replies: one per top story with full evaluation, sources and all recommendations for it.
+## Briefing layout in Slack (approved template)
+```
+📰 موجز بلكونة اليومي
+الأربعاء ٢ ديسمبر ٢٠٢٦
+صبحكم الله بالخير، أحوال الطقس اليوم في بلكونة تشير إلى… [ملخص أهم الأخبار]
+
+🇸🇦 السعودية
+١. [عنوان يذكر الأسماء صراحةً]
+[جملتان: ماذا حدث، ومن، ومتى]
+لماذا يهمّنا: [جملة واحدة]
+القسم المقترح: [أخبار / تعيينات / هويات / مكتبة الإعلانات]
+المصدر: [اسم المصدر ← رابط]
+
+🌍 عالميًا
+١. [عنوان] / [جملتان] / لماذا يهمّنا: [أثره على السوق السعودي] / المصدر
+
+📈 تستحق انتباهكم
+🎨 إبداع وحملات: […] أمثلة: [علامة ١]، [علامة ٢]
+📱 منصات ومحادثات: […]
+💼 صناعة ووكالات: […]
+💡 فكرة لبلكونة: [زاوية تغطية مقترحة]
+
+👀 على الرادار من بعيد
+• [بداية ترند، أو حدث مهم قادم بتاريخه، مثل إطلاق لعبة «GTA» (لا شائعات ولا معلومات مجهولة)]
+```
+- Every line starts with a right-to-left mark so mixed Arabic/Latin lines stay aligned.
+- Sections with nothing to show are left out; empty trend lines are skipped.
+- Thread reply: stories the Reporter scored just below the cut, with reasons.
+- Changes to this layout need Razan's approval on a mock-up first.
 
 ## Guardrails
 - Never invent facts or sources; only cite URLs present in the run's data.

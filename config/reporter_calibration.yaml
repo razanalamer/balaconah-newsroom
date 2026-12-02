@@ -1,0 +1,14 @@
+# Teaches the Reporter Balaconah's taste. Edited by the editorial team; read on every run.
+# Keep it short: every line here is sent with every triage request (it is prompt-cached).
+# Placeholder entries are marked TODO and are ignored until filled in.
+
+watchlist:                 # names that always deserve attention (raise relevance)
+  brands: []               # e.g. STC, Almarai, Jahez, Riyadh Season
+  agencies: []             # e.g. Publicis Groupe ME, Leo Burnett Riyadh
+  people: []               # CMOs, comms heads, creative directors
+  organisations: []        # e.g. GCAM, Ministry of Media, SRMG
+
+never_include: []          # topics that are always off the beat, e.g. "sports match results"
+
+good_examples: []          # stories Balaconah wants. Each: {title: "...", why: "..."}
+bad_examples: []           # stories that should be dropped. Each: {title: "...", why: "..."}

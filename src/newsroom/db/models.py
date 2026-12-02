@@ -105,6 +105,8 @@ class RawItem(Base):
     engagement: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     language: Mapped[str | None] = mapped_column(Text)
     payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    triage_relevance: Mapped[int | None] = mapped_column(SmallInteger)
+    triage_reason: Mapped[str | None] = mapped_column(Text)
     fetched_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
 
 

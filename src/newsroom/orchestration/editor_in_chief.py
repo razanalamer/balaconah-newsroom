@@ -29,14 +29,21 @@ from newsroom.db.models import AgentCall, BalaconahArchive, Item, RawItem, Run, 
 from newsroom.db.models import Briefing as BriefingRow
 from newsroom.llm import LLMError, LLMProtocol
 from newsroom.prompts import eic_briefing_system
-from newsroom.publishing.slack import SlackPublisher, SourceLink, render_briefing
-from newsroom.schemas import Briefing, StageResult
+from newsroom.publishing.slack import SlackPublisher, SourceLink, render_briefing, render_near_misses
+from newsroom.schemas import Briefing, BriefingStory, StageResult
 
 log = structlog.get_logger()
 
 MAX_BRIEFING_ITEMS = 60
 DEFAULT_LOOKBACK = timedelta(hours=24)
 MAX_LOOKBACK = timedelta(days=4)
+
+
+def publisher_name(source_key: str, source_name: str, title: str | None) -> str:
+    """Google News query results carry the real publisher at the end of the title ("… - Arab News")."""
+    if source_key.startswith("gnews_") and title and " - " in title:
+        return title.rsplit(" - ", 1)[1].strip()
+    return source_name
 
 
 def build_collectors(config: Config) -> list[Collector]:
@@ -172,7 +179,7 @@ class EditorInChief:
 
     def write_briefing(self, run: Run) -> tuple[StageResult, Briefing | None, dict[int, SourceLink]]:
         rows = self.s.execute(
-            select(Item, RawItem, Source.name)
+            select(Item, RawItem, Source.name, Source.key)
             .join(RawItem, Item.raw_item_id == RawItem.id)
             .join(Source, RawItem.source_id == Source.id)
             .where(Item.run_id == run.id)
@@ -183,8 +190,9 @@ class EditorInChief:
             return StageResult(stage="briefing", status="skipped", warnings=["no relevant items"]), None, {}
         refs: dict[int, SourceLink] = {}
         payload: list[dict[str, Any]] = []
-        for n, (item, raw, src_name) in enumerate(rows):
-            refs[n] = SourceLink(title=raw.title or src_name, url=raw.url or "")
+        for n, (item, raw, src_name, src_key) in enumerate(rows):
+            publisher = publisher_name(src_key, src_name, raw.title)
+            refs[n] = SourceLink(title=raw.title or publisher, url=raw.url or "", source=publisher)
             payload.append(
                 {
                     "ref": n,
@@ -192,7 +200,7 @@ class EditorInChief:
                     "market": item.market,
                     "section": item.section,
                     "type": item.item_type,
-                    "source": src_name,
+                    "source": publisher,
                     "title": raw.title,
                     "summary_ar": item.summary_ar,
                     "entities": [e["name"] for e in item.entities],
@@ -226,22 +234,29 @@ class EditorInChief:
         )
 
     def apply_quality_gates(self, briefing: Briefing, refs: dict[int, SourceLink]) -> Briefing:
-        """Every top story must cite at least one real collected item; cap the list length."""
-        kept = []
+        """Every story must cite a real collected item; Saudi stories come first.
+
+        There is no editorial cap on story counts (Razan, 2026-12-02); ``top_stories`` is only a
+        safety limit so the message stays within Slack's 50-block limit.
+        """
+        saudi: list[BriefingStory] = []
+        other: list[BriefingStory] = []
         for story in briefing.top_stories:
             story.item_refs = [r for r in story.item_refs if r in refs and refs[r].url]
-            if story.item_refs:
-                kept.append(story)
-            else:
+            if not story.item_refs:
                 log.warning("eic.dropped_unsourced_story", title=story.title_ar)
-        briefing.top_stories = kept[: max(self.config.settings.thresholds.top_stories, 1) + 2]
+                continue
+            (saudi if story.market == "ksa" else other).append(story)
+        briefing.top_stories = (saudi + other)[: max(self.config.settings.thresholds.top_stories, 1)]
         return briefing
 
     def publish(self, run: Run, briefing: Briefing, refs: dict[int, SourceLink]) -> StageResult:
         s = self.config.settings.slack
         channel = s.test_channel if run.is_dry_run else s.briefing_channel
-        formats = {str(k): str(v) for k, v in self.config.editorial_profile.get("formats", {}).items()}
-        text, blocks, md = render_briefing(briefing, run.run_date, refs, formats)
+        sections = {
+            str(k): str(v.get("ar", k)) for k, v in self.config.editorial_profile.get("sections", {}).items()
+        }
+        text, blocks, md = render_briefing(briefing, run.run_date, refs, sections)
         row = self.s.scalar(select(BriefingRow).where(BriefingRow.run_id == run.id))
         if row is None:
             row = BriefingRow(run_id=run.id, headline_ar="", body_markdown="", blocks=[])
@@ -259,7 +274,30 @@ class EditorInChief:
         row.slack_ts = ts
         row.published_at = self.deps.now()
         self.s.flush()
-        return StageResult(stage="publish", status="ok", counts={"blocks": len(blocks)})
+        warnings: list[str] = []
+        near = self.post_near_misses(run, channel, ts)
+        if near < 0:
+            warnings.append("near-miss thread reply failed")
+        return StageResult(
+            stage="publish",
+            status="ok",
+            counts={"blocks": len(blocks), "near_misses": max(near, 0)},
+            warnings=warnings,
+        )
+
+    def post_near_misses(self, run: Run, channel: str, thread_ts: str | None) -> int:
+        """Reply under the briefing with stories just below the cut. Returns count, or -1 on error."""
+        t = self.config.settings.thresholds
+        misses = reporter.near_misses(self.s, run.id, t.relevance_min, t.near_miss_band, t.near_miss_max)
+        if not misses:
+            return 0
+        text, blocks = render_near_misses(misses, t.relevance_min)
+        try:
+            self.deps.publisher.post(channel, text, blocks, thread_ts=thread_ts)
+        except Exception as exc:  # noqa: BLE001 - optional extra; never fails the run
+            log.warning("eic.near_miss_post_failed", error=str(exc))
+            return -1
+        return len(misses)
 
     # ── main entry point ───────────────────────────────────────────────────
     def run(self, dry_run: bool = False) -> RunOutcome:

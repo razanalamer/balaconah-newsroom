@@ -30,7 +30,55 @@ beat:                     # what is in scope
   - martech, AI in marketing, platforms (X, Snapchat, TikTok, Meta, Google) and their policy changes
   - regulation (GCAM, Mawthooq licensing, advertising rules)
   - industry research, ad spend and market reports
+focus:                   # Razan, 2026-12-02
+  saudi_share: about 90% of the briefing is Saudi
+  international: only truly significant news, no fixed number (Cannes Lions results, holding-company mergers, platform changes that hit Saudi advertisers, iconic global rebrands)
+  gcc_mena: only when a Saudi brand, agency or market is directly involved; Dubai/UAE-only news is out
+reference_headlines:     # what Balaconah actually publishes (balaconah.com, 2026-12-02)
+  - "تعيين «عبدالعزيز الدبيب» رئيسًا تنفيذيًا لوكالة «حبار»"
+  - "تعيين «طارق جاسر» مديرًا للتسويق للسوق السعودي في «هيونداي»"
+  - "تعيين «وائل السرحان» رئيسًا تنفيذيًا للعلامة التجارية والاستدامة في «موبايلي»"
+  - "هوية «ماكلارين»"
+  - "إعلان البنك السعودي الفرنسي"
+  - "شراكة بين «بولد إنفلوانس» و «مازنكسا»"
+  - "ماذا حدث في مهرجان كان ليونز 2026 | ملخص عام"
+  - "حوار مؤسسي: المنتدى السعودي للإعلام ودوره في تشكيل مستقبل الصناعة الإعلامية"
+  - "الحقيقة خلف التسرب الوظيفي في وكالات التسويق"
+pop_culture_lens:        # Razan, 2026-12-02: Balaconah covers pop culture, always from a marketing/communication angle
+  rule: >-
+    Big moments in film, series, games, music, football, celebrities and viral phenomena are on
+    the beat when Balaconah can ask a marketing or communication question about them: how is it
+    being marketed, which brands ride it, what does its identity or kit say, why did it go viral,
+    how did a person build their brand. Pure entertainment news (plot, reviews, scores) is not.
+  angles:
+    - film and series marketing: trailers, teasers, release strategy, alternate-reality campaigns
+    - game launches as marketing events (e.g. «GTA VI»)
+    - football and sport: sponsorships, kits and crests, signings and roster announcements as content, club rivalries
+    - celebrities and personal brands, artists and creators
+    - viral products and phenomena (e.g. «لابوبو», the pink mug), trends on X and TikTok
+    - seasons and national moments: Ramadan, Eid, National Day, Founding Day, «موسم الرياض»
+    - tech brands' campaigns and launches (Apple, Google Gemini)
+  examples_from_balaconah:   # titles and topics Balaconah has published (balaconah.com sitemap, 2026-12-02)
+    - "لماذا ينجح نولان في التسويق لأفلامه؟"
+    - "كيف يصل الفيلم إلى جمهوره؟ | تقرير التسويق السينمائي"
+    - "هل نشهد نمط تسويقي جديد للمسلسلات؟"
+    - "شارع الأعشى: من دراما الشاشة إلى ترند السوشال ميديا"
+    - "كيف بنى خالد عبدالرحمن برانده الشخصي؟"
+    - "كيف حضرت الثقافة في هويات المنتخبات؟"
+    - "الرعاة على قمصان المنتخبات"
+    - "إعلانات قوائم كأس العالم 2026"
+    - "الهلال ومانشستر سيتي"
+    - "كريستيانو رونالدو"
+    - "لابوبو"
+    - "هل انتهت أفكار إعلانات اليوم الوطني؟"
+    - "صيف شد الانتباه: قراءة في حملات صيفية فارقة"
+naming: >-
+  Always name the company, brand, agency, government body or person, inside «». Use the Arabic
+  name when one is commonly used (e.g. «موبايلي», «نجم», «هيونداي»); keep the Latin spelling only
+  for brands that write themselves that way (e.g. «stc», «FRWD»). Never write a vague description
+  such as «شركة برمجيات» or «وكالة إعلانية» in place of a name.
 out_of_scope:
+  - news that only concerns Dubai/UAE or another non-Saudi market, with no Saudi brand, agency or market involved
   - general business news without a marketing/communication angle
   - consumer product reviews
   - politics, except government communication practice
