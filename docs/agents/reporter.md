@@ -37,7 +37,7 @@ and add them to the calibration file.
 class TriageResult(BaseModel):
     raw_item_id: int
     relevance: conint(ge=0, le=100)
-    reason: str        # ≤ 15 Arabic words
+    reason: str  # ≤ 15 Arabic words
     market: Market
     section: SectionKey
     item_type: ItemType
