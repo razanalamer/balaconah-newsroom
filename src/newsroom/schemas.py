@@ -66,20 +66,34 @@ class TriageBatch(BaseModel):
     results: list[TriageResult]
 
 
-# ── Editor-in-Chief (Phase 1 minimal briefing) ──────────────────────────────
+# ── Editor-in-Chief: daily briefing (template approved by Razan, 2026-12-02) ──
 class BriefingStory(BaseModel):
     item_refs: list[int] = Field(description="Refs of the items this story is based on.")
-    title_ar: str
+    title_ar: str = Field(description="Headline that names the company/brand/agency/person in «».")
+    summary_ar: str = Field(description="Two sentences: what happened, who, and when.")
     why_it_matters_ar: str = Field(description="One sentence on why Balaconah's readers care.")
     market: Market
-    suggested_format: str = Field(description="One Balaconah format key from the profile.")
+    suggested_section: str = Field(description="One Balaconah section key from the profile.")
+
+
+class Trends(BaseModel):
+    """«تستحق انتباهكم»: three different areas. Leave a field null when the day has nothing real."""
+
+    creative_ar: str | None = Field(description="Creative and campaigns: what stands out or repeats.")
+    creative_examples: list[str] = Field(description="Brand names that illustrate it, in «».")
+    platforms_ar: str | None = Field(description="Platforms and conversations: what people discuss.")
+    industry_ar: str | None = Field(description="Industry and agencies: moves, wins, appointments, deals.")
+    idea_ar: str | None = Field(description="One coverage angle for Balaconah, in one line.")
 
 
 class Briefing(BaseModel):
-    headline_ar: str
-    at_a_glance_ar: list[str] = Field(description="Exactly three short lines summarising the day.")
+    greeting_ar: str = Field(
+        description="Opener starting «صبحكم الله بالخير، أحوال الطقس اليوم في بلكونة تشير إلى» "
+        "then a playful weather image of the day and a 2-3 sentence summary of the highlights."
+    )
     top_stories: list[BriefingStory]
-    watch_list_ar: list[str] = Field(description="Developments to keep an eye on; may be empty.")
+    trends: Trends
+    watch_list_ar: list[str] = Field(description="Early or unconfirmed developments; may be empty.")
 
 
 # ── Stage result returned to the orchestrator ───────────────────────────────

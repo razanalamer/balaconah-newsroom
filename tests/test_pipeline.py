@@ -23,6 +23,7 @@ from newsroom.schemas import (
     BriefingStory,
     Entity,
     RawItemIn,
+    Trends,
     TriageBatch,
     TriageResult,
 )
@@ -30,6 +31,9 @@ from newsroom.schemas import (
 from .conftest import FIXTURES
 
 T = TypeVar("T", bound=BaseModel)
+EMPTY_TRENDS = Trends(
+    creative_ar=None, creative_examples=[], platforms_ar=None, industry_ar=None, idea_ar=None
+)
 NOW = datetime(2026, 12, 1, 3, 0, tzinfo=UTC)  # 06:00 Riyadh
 
 
@@ -68,24 +72,26 @@ class FakeLLM:
         assert output_model is Briefing
         assert "هوية «ماكلارين»" in user  # archive titles are passed to the EIC
         return Briefing(  # type: ignore[return-value]
-            headline_ar="عنوان اليوم",
-            at_a_glance_ar=["١", "٢", "٣"],
+            greeting_ar="صبحكم الله بالخير، أحوال الطقس اليوم في بلكونة تشير إلى أجواء مشمسة.",
             top_stories=[
                 BriefingStory(
                     item_refs=[0, 1],
                     title_ar="قصة",
+                    summary_ar="ملخص",
                     why_it_matters_ar="لأن",
                     market="gcc",
-                    suggested_format="appointment",
+                    suggested_section="appointments",
                 ),
                 BriefingStory(
                     item_refs=[99],
                     title_ar="قصة بلا مصدر",
+                    summary_ar="-",
                     why_it_matters_ar="-",
                     market="ksa",
-                    suggested_format="news_brief",
+                    suggested_section="news",
                 ),
             ],
+            trends=EMPTY_TRENDS,
             watch_list_ar=[],
         )
 
@@ -184,13 +190,25 @@ def test_quality_gate_keeps_briefing_saudi_first(session: Session, config: Confi
 
     def story(market: str, n: int) -> BriefingStory:
         return BriefingStory(
-            item_refs=[0], title_ar=f"{market}{n}", why_it_matters_ar="-", market=market, suggested_format="x"
+            item_refs=[0],
+            title_ar=f"{market}{n}",
+            summary_ar="-",
+            why_it_matters_ar="-",
+            market=market,  # type: ignore[arg-type]
+            suggested_section="news",
         )
 
     stories = [story("global", n) for n in range(5)] + [story("ksa", n) for n in range(9)]
     unsourced = story("ksa", 99)
     unsourced.item_refs = [42]
     stories.append(unsourced)
-    briefing = Briefing(headline_ar="h", at_a_glance_ar=["a"], top_stories=stories, watch_list_ar=[])
+    briefing = Briefing(greeting_ar="g", top_stories=stories, trends=EMPTY_TRENDS, watch_list_ar=[])
     kept = eic.apply_quality_gates(briefing, refs).top_stories
     assert [s.market for s in kept] == ["ksa"] * 9 + ["global"] * 5  # Saudi first, no editorial cap
+
+
+def test_publisher_name_from_google_news_title() -> None:
+    from newsroom.orchestration.editor_in_chief import publisher_name
+
+    assert publisher_name("gnews_ar_x", "gnews_ar_x", "تعيين مدير تسويق - صحيفة سبق") == "صحيفة سبق"
+    assert publisher_name("campaign_me", "Campaign Middle East", "A - B") == "Campaign Middle East"

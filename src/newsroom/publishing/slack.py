@@ -18,11 +18,10 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
 from newsroom.agents.reporter import NearMiss
-from newsroom.schemas import Briefing
+from newsroom.schemas import Briefing, BriefingStory
 
 log = structlog.get_logger()
 
-MARKET_AR = {"ksa": "🇸🇦 السعودية", "gcc": "الخليج", "mena": "العالم العربي", "global": "🌍 عالمي"}
 MAX_SECTION_CHARS = 2900  # Slack limit is 3000 per section text
 
 
@@ -30,6 +29,20 @@ MAX_SECTION_CHARS = 2900  # Slack limit is 3000 per section text
 class SourceLink:
     title: str
     url: str
+    source: str = ""  # publisher name shown as «المصدر»
+
+
+AR_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+AR_WEEKDAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
+AR_MONTHS = [
+    "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+    "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
+]  # fmt: skip
+
+
+def arabic_date(d: date) -> str:
+    """e.g. «الأربعاء ٢ ديسمبر ٢٠٢٦»."""
+    return f"{AR_WEEKDAYS[d.weekday()]} {d.day} {AR_MONTHS[d.month - 1]} {d.year}".translate(AR_DIGITS)
 
 
 # Right-to-left mark: keeps Arabic lines right-aligned even when they start with a digit or Latin word.
@@ -49,50 +62,82 @@ def _escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _story_text(n: int, story: BriefingStory, links: list[SourceLink], section_name: str | None) -> str:
+    lines = [
+        f"*{str(n).translate(AR_DIGITS)}. {_escape(story.title_ar)}*",
+        _escape(story.summary_ar),
+        f"لماذا يهمّنا: {_escape(story.why_it_matters_ar)}",
+    ]
+    if section_name:
+        lines.append(f"القسم المقترح: {_escape(section_name)}")
+    if links:
+        src = "، ".join(f"<{s.url}|{_escape(s.source or s.title[:60])}>" for s in links[:3])
+        lines.append(f"المصدر: {src}")
+    return "\n".join(lines)
+
+
 def render_briefing(
     briefing: Briefing,
     run_date: date,
     sources_by_ref: dict[int, SourceLink],
-    format_names: dict[str, str] | None = None,
+    section_names: dict[str, str] | None = None,
 ) -> tuple[str, list[dict[str, Any]], str]:
-    """Return (fallback text, Block Kit blocks, markdown body)."""
-    format_names = format_names or {}
+    """Return (fallback text, Block Kit blocks, markdown body), following the approved template."""
+    section_names = section_names or {}
     blocks: list[dict[str, Any]] = [
         {"type": "header", "text": {"type": "plain_text", "text": "📰 موجز بلكونة اليومي", "emoji": True}},
-        {"type": "context", "elements": [{"type": "mrkdwn", "text": run_date.isoformat()}]},
-        _section(f"*{_escape(briefing.headline_ar)}*"),
-        _section("\n".join(f"• {_escape(line)}" for line in briefing.at_a_glance_ar)),
-        {"type": "divider"},
-        _section("*أبرز القصص*"),
+        _section(arabic_date(run_date)),
+        _section(_escape(briefing.greeting_ar)),
     ]
-    md = [f"# {briefing.headline_ar}", "", *[f"- {line}" for line in briefing.at_a_glance_ar], ""]
-    for n, story in enumerate(briefing.top_stories, start=1):
-        links = [sources_by_ref[r] for r in story.item_refs if r in sources_by_ref]
-        link_txt = " · ".join(f"<{s.url}|{_escape(s.title[:60])}>" for s in links[:3])
-        fmt = format_names.get(story.suggested_format, story.suggested_format)
-        text = (
-            f"*{n}. {_escape(story.title_ar)}*\n"
-            f"{_escape(story.why_it_matters_ar)}\n"
-            f"_{MARKET_AR.get(story.market, story.market)} · المقترح: {_escape(fmt)}_"
-            + (f"\n{link_txt}" if link_txt else "")
+    md = ["# 📰 موجز بلكونة اليومي", arabic_date(run_date), "", briefing.greeting_ar, ""]
+
+    saudi = [s for s in briefing.top_stories if s.market == "ksa"]
+    world = [s for s in briefing.top_stories if s.market != "ksa"]
+    for heading, stories, show_section in (("🇸🇦 *السعودية*", saudi, True), ("🌍 *عالميًا*", world, False)):
+        if not stories:
+            continue
+        blocks += [{"type": "divider"}, _section(heading)]
+        md += [f"## {heading.replace('*', '')}", ""]
+        for n, story in enumerate(stories, start=1):
+            links = [sources_by_ref[r] for r in story.item_refs if r in sources_by_ref]
+            name = section_names.get(story.suggested_section) if show_section else None
+            blocks.append(_section(_story_text(n, story, links, name)))
+            md += [
+                f"### {n}. {story.title_ar}",
+                story.summary_ar,
+                f"لماذا يهمّنا: {story.why_it_matters_ar}",
+                *([f"القسم المقترح: {name}"] if name else []),
+                *[f"- المصدر: [{s.source or s.title}]({s.url})" for s in links],
+                "",
+            ]
+
+    t = briefing.trends
+    trend_lines: list[str] = []
+    if t.creative_ar:
+        examples = "، ".join(t.creative_examples)
+        trend_lines.append(
+            f"🎨 *إبداع وحملات:* {t.creative_ar}" + (f" أمثلة: {examples}" if examples else "")
         )
-        blocks.append(_section(text))
-        md += [
-            f"## {n}. {story.title_ar}",
-            story.why_it_matters_ar,
-            *[f"- [{s.title}]({s.url})" for s in links],
-            "",
-        ]
+    if t.platforms_ar:
+        trend_lines.append(f"📱 *منصات ومحادثات:* {t.platforms_ar}")
+    if t.industry_ar:
+        trend_lines.append(f"💼 *صناعة ووكالات:* {t.industry_ar}")
+    if t.idea_ar:
+        trend_lines.append(f"💡 *فكرة لبلكونة:* {t.idea_ar}")
+    if trend_lines:
+        blocks += [{"type": "divider"}, _section("📈 *تستحق انتباهكم*\n" + _escape("\n".join(trend_lines)))]
+        md += ["## 📈 تستحق انتباهكم", *[f"- {line.replace('*', '')}" for line in trend_lines], ""]
+
     if briefing.watch_list_ar:
-        blocks += [
-            {"type": "divider"},
-            _section("*تحت المتابعة*\n" + "\n".join(f"• {_escape(w)}" for w in briefing.watch_list_ar)),
-        ]
-        md += ["## تحت المتابعة", *[f"- {w}" for w in briefing.watch_list_ar], ""]
+        watch = "\n".join(f"• {_escape(w)}" for w in briefing.watch_list_ar)
+        blocks += [{"type": "divider"}, _section("👀 *على الرادار من بعيد*\n" + watch)]
+        md += ["## 👀 على الرادار من بعيد", *[f"- {w}" for w in briefing.watch_list_ar], ""]
+
     blocks.append(
         {"type": "context", "elements": [{"type": "mrkdwn", "text": "أُعدّ آليًا بواسطة غرفة أخبار بلكونة"}]}
     )
-    return briefing.headline_ar, blocks, "\n".join(md)
+    fallback = briefing.greeting_ar.split("\n")[0][:300]
+    return fallback, blocks, "\n".join(md)
 
 
 def render_near_misses(misses: list[NearMiss], threshold: int) -> tuple[str, list[dict[str, Any]]]:

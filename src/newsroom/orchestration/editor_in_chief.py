@@ -39,6 +39,13 @@ DEFAULT_LOOKBACK = timedelta(hours=24)
 MAX_LOOKBACK = timedelta(days=4)
 
 
+def publisher_name(source_key: str, source_name: str, title: str | None) -> str:
+    """Google News query results carry the real publisher at the end of the title ("… - Arab News")."""
+    if source_key.startswith("gnews_") and title and " - " in title:
+        return title.rsplit(" - ", 1)[1].strip()
+    return source_name
+
+
 def build_collectors(config: Config) -> list[Collector]:
     out: list[Collector] = []
     for s in config.sources:
@@ -172,7 +179,7 @@ class EditorInChief:
 
     def write_briefing(self, run: Run) -> tuple[StageResult, Briefing | None, dict[int, SourceLink]]:
         rows = self.s.execute(
-            select(Item, RawItem, Source.name)
+            select(Item, RawItem, Source.name, Source.key)
             .join(RawItem, Item.raw_item_id == RawItem.id)
             .join(Source, RawItem.source_id == Source.id)
             .where(Item.run_id == run.id)
@@ -183,8 +190,9 @@ class EditorInChief:
             return StageResult(stage="briefing", status="skipped", warnings=["no relevant items"]), None, {}
         refs: dict[int, SourceLink] = {}
         payload: list[dict[str, Any]] = []
-        for n, (item, raw, src_name) in enumerate(rows):
-            refs[n] = SourceLink(title=raw.title or src_name, url=raw.url or "")
+        for n, (item, raw, src_name, src_key) in enumerate(rows):
+            publisher = publisher_name(src_key, src_name, raw.title)
+            refs[n] = SourceLink(title=raw.title or publisher, url=raw.url or "", source=publisher)
             payload.append(
                 {
                     "ref": n,
@@ -192,7 +200,7 @@ class EditorInChief:
                     "market": item.market,
                     "section": item.section,
                     "type": item.item_type,
-                    "source": src_name,
+                    "source": publisher,
                     "title": raw.title,
                     "summary_ar": item.summary_ar,
                     "entities": [e["name"] for e in item.entities],
@@ -245,8 +253,10 @@ class EditorInChief:
     def publish(self, run: Run, briefing: Briefing, refs: dict[int, SourceLink]) -> StageResult:
         s = self.config.settings.slack
         channel = s.test_channel if run.is_dry_run else s.briefing_channel
-        formats = {str(k): str(v) for k, v in self.config.editorial_profile.get("formats", {}).items()}
-        text, blocks, md = render_briefing(briefing, run.run_date, refs, formats)
+        sections = {
+            str(k): str(v.get("ar", k)) for k, v in self.config.editorial_profile.get("sections", {}).items()
+        }
+        text, blocks, md = render_briefing(briefing, run.run_date, refs, sections)
         row = self.s.scalar(select(BriefingRow).where(BriefingRow.run_id == run.id))
         if row is None:
             row = BriefingRow(run_id=run.id, headline_ar="", body_markdown="", blocks=[])
