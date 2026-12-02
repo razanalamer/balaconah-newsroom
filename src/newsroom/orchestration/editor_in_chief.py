@@ -30,7 +30,7 @@ from newsroom.db.models import Briefing as BriefingRow
 from newsroom.llm import LLMError, LLMProtocol
 from newsroom.prompts import eic_briefing_system
 from newsroom.publishing.slack import SlackPublisher, SourceLink, render_briefing, render_near_misses
-from newsroom.schemas import Briefing, StageResult
+from newsroom.schemas import Briefing, BriefingStory, StageResult
 
 log = structlog.get_logger()
 
@@ -226,15 +226,20 @@ class EditorInChief:
         )
 
     def apply_quality_gates(self, briefing: Briefing, refs: dict[int, SourceLink]) -> Briefing:
-        """Every top story must cite at least one real collected item; cap the list length."""
-        kept = []
+        """Every story must cite a real collected item; Saudi stories come first.
+
+        There is no editorial cap on story counts (Razan, 2026-12-02); ``top_stories`` is only a
+        safety limit so the message stays within Slack's 50-block limit.
+        """
+        saudi: list[BriefingStory] = []
+        other: list[BriefingStory] = []
         for story in briefing.top_stories:
             story.item_refs = [r for r in story.item_refs if r in refs and refs[r].url]
-            if story.item_refs:
-                kept.append(story)
-            else:
+            if not story.item_refs:
                 log.warning("eic.dropped_unsourced_story", title=story.title_ar)
-        briefing.top_stories = kept[: max(self.config.settings.thresholds.top_stories, 1) + 2]
+                continue
+            (saudi if story.market == "ksa" else other).append(story)
+        briefing.top_stories = (saudi + other)[: max(self.config.settings.thresholds.top_stories, 1)]
         return briefing
 
     def publish(self, run: Run, briefing: Briefing, refs: dict[int, SourceLink]) -> StageResult:

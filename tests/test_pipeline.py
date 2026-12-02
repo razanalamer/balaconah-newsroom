@@ -17,7 +17,7 @@ from newsroom.config import Config
 from newsroom.db.models import BalaconahArchive, Item, RawItem, Run
 from newsroom.db.models import Briefing as BriefingRow
 from newsroom.orchestration.editor_in_chief import EditorInChief, RunDeps
-from newsroom.publishing.slack import SlackPublisher
+from newsroom.publishing.slack import SlackPublisher, SourceLink
 from newsroom.schemas import (
     Briefing,
     BriefingStory,
@@ -176,3 +176,21 @@ def test_slack_failure_fails_run_but_keeps_briefing(session: Session, config: Co
     publish = next(s for s in outcome.stages if s.stage == "publish")
     assert publish.status == "failed" and "not_in_channel" in publish.warnings[0]
     assert session.query(BriefingRow).one().slack_ts is None
+
+
+def test_quality_gate_keeps_briefing_saudi_first(session: Session, config: Config, tmp_path: Path) -> None:
+    eic = EditorInChief(session, config, _deps(FakeLLM(), tmp_path))
+    refs = {0: SourceLink("t", "https://example.com/0")}
+
+    def story(market: str, n: int) -> BriefingStory:
+        return BriefingStory(
+            item_refs=[0], title_ar=f"{market}{n}", why_it_matters_ar="-", market=market, suggested_format="x"
+        )
+
+    stories = [story("global", n) for n in range(5)] + [story("ksa", n) for n in range(9)]
+    unsourced = story("ksa", 99)
+    unsourced.item_refs = [42]
+    stories.append(unsourced)
+    briefing = Briefing(headline_ar="h", at_a_glance_ar=["a"], top_stories=stories, watch_list_ar=[])
+    kept = eic.apply_quality_gates(briefing, refs).top_stories
+    assert [s.market for s in kept] == ["ksa"] * 9 + ["global"] * 5  # Saudi first, no editorial cap

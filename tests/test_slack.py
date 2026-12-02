@@ -38,3 +38,11 @@ def test_publisher_without_token_writes_outbox(tmp_path: Path) -> None:
     p = SlackPublisher(None, outbox=tmp_path)
     assert p.post("#newsroom-test", "hi", []) is None
     assert len(list(tmp_path.iterdir())) == 1
+
+
+def test_every_briefing_line_starts_right_to_left() -> None:
+    _, blocks, _ = render_briefing(_briefing(), date(2026, 12, 1), {}, {})
+    for b in blocks:
+        if b["type"] == "section":
+            for line in b["text"]["text"].split("\n"):
+                assert not line or line.startswith("‏"), line

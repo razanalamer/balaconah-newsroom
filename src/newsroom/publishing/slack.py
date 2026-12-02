@@ -32,8 +32,17 @@ class SourceLink:
     url: str
 
 
-def _section(text: str) -> dict[str, Any]:
-    return {"type": "section", "text": {"type": "mrkdwn", "text": text[:MAX_SECTION_CHARS]}}
+# Right-to-left mark: keeps Arabic lines right-aligned even when they start with a digit or Latin word.
+RLM = "\u200f"
+
+
+def _rtl(text: str) -> str:
+    return "\n".join(RLM + line if line else line for line in text.split("\n"))
+
+
+def _section(text: str, rtl: bool = True) -> dict[str, Any]:
+    body = _rtl(text) if rtl else text
+    return {"type": "section", "text": {"type": "mrkdwn", "text": body[:MAX_SECTION_CHARS]}}
 
 
 def _escape(text: str) -> str:
@@ -138,6 +147,6 @@ class SlackPublisher:
     def alert(self, channel: str, message: str) -> None:
         """Best-effort ops alert; never raises."""
         try:
-            self.post(channel, message, [_section(f":rotating_light: {_escape(message)}")])
+            self.post(channel, message, [_section(f":rotating_light: {_escape(message)}", rtl=False)])
         except Exception as exc:  # noqa: BLE001
             log.error("slack.alert_failed", error=str(exc))

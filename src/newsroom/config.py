@@ -71,7 +71,7 @@ class AnthropicOpts(BaseModel):
 
 class Thresholds(BaseModel):
     relevance_min: int = 40
-    top_stories: int = 5
+    top_stories: int = 30  # safety limit only (Slack allows 50 blocks per message)
     max_recommendations: int = 12
     dedupe_title_similarity: float = 0.6
     dedupe_window_hours: int = 72
