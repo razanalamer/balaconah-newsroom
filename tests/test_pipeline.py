@@ -53,7 +53,8 @@ class FakeLLM:
             results = [
                 TriageResult(
                     ref=i["ref"],
-                    relevance=10 if "hotel" in i["title"] else 85,
+                    relevance=30 if "hotel" in i["title"] else 85,
+                    reason="خبر فندقي" if "hotel" in i["title"] else "تعيين في وكالة",
                     market="gcc",
                     section="appointments",
                     item_type="appointment",
@@ -134,7 +135,14 @@ def test_full_run(session: Session, config: Config, tmp_path: Path) -> None:
     assert row.slack_channel == "#balaconah-newsroom"
     assert "قصة بلا مصدر" not in row.body_markdown  # quality gate dropped the unsourced story
     assert "campaignme.com/mccann" in row.body_markdown
-    assert len(list(tmp_path.iterdir())) == 1
+    # briefing + a thread reply listing the near miss (the hotel story at 30/100) with its reason
+    posts = sorted(tmp_path.iterdir())
+    assert len(posts) == 2
+    reply = json.loads(posts[1].read_text(encoding="utf-8"))
+    assert "خبر فندقي" in json.dumps(reply, ensure_ascii=False)
+    assert stages["publish"].counts["near_misses"] == 1
+    scored = session.query(RawItem).filter(RawItem.triage_relevance.is_not(None)).count()
+    assert scored == 3
     assert llm.calls == ["reporter_triage", "editor_in_chief"]
 
     # Same day again: the run is already published, nothing happens.
@@ -151,7 +159,9 @@ def test_dry_run_goes_to_test_channel(session: Session, config: Config, tmp_path
 
 
 class FailingPublisher(SlackPublisher):
-    def post(self, channel: str, text: str, blocks: list[dict[str, Any]]) -> str | None:
+    def post(
+        self, channel: str, text: str, blocks: list[dict[str, Any]], thread_ts: str | None = None
+    ) -> str | None:
         raise RuntimeError("not_in_channel")
 
     def alert(self, channel: str, message: str) -> None:

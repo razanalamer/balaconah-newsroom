@@ -31,6 +31,13 @@ campaign news, industry reports).
 - 0-19: off the beat (general news, sports results, politics, consumer reviews).
 Items about the watchlist or priority themes in the run notes deserve extra attention.
 
+Each item carries its outlet's trust level (source_trust, 1-5) and home market (source_market). \
+Trust affects how much you rely on the item, not how relevant it is; a press release or \
+sponsored post is still relevant if the news is on the beat, but classify it honestly.
+
+reason: at most 15 Arabic words saying why you gave that score (e.g. «تعيين مدير تسويق في \
+شركة سعودية كبرى» or «خبر رياضي لا علاقة له بالتسويق»).
+
 Classify market by where the development matters most to Balaconah's readers, not by where it \
 was published: ksa (Saudi Arabia), gcc (other Gulf states), mena (rest of the Arab world), \
 global. Pick section from the editorial profile's section keys exactly as written.
@@ -68,8 +75,23 @@ def editorial_profile_block(config: Config) -> str:
     return "Balaconah editorial profile (reference for every decision):\n\n" + profile
 
 
+def calibration_block(config: Config) -> str | None:
+    """Razan's watchlist, exclusions and examples (config/reporter_calibration.yaml)."""
+    if not config.calibration:
+        return None
+    body = yaml.safe_dump(config.calibration, allow_unicode=True, sort_keys=False)
+    return (
+        "Calibration from Balaconah's editors. Raise relevance for watchlist names, score "
+        "never_include topics below 20, and use the examples to match their judgement:\n\n" + body
+    )
+
+
 def reporter_system(config: Config) -> list[str]:
-    return [REPORTER_ROLE, editorial_profile_block(config)]
+    blocks = [REPORTER_ROLE, editorial_profile_block(config)]
+    calibration = calibration_block(config)
+    if calibration:
+        blocks.append(calibration)
+    return blocks
 
 
 def eic_briefing_system(config: Config) -> list[str]:

@@ -17,6 +17,7 @@ import structlog
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 
+from newsroom.agents.reporter import NearMiss
 from newsroom.schemas import Briefing
 
 log = structlog.get_logger()
@@ -85,19 +86,37 @@ def render_briefing(
     return briefing.headline_ar, blocks, "\n".join(md)
 
 
+def render_near_misses(misses: list[NearMiss], threshold: int) -> tuple[str, list[dict[str, Any]]]:
+    """Thread reply listing stories the Reporter scored just below the cut, with its reasons."""
+    lines = [
+        f"• <{m.url}|{_escape(m.title[:90])}>" if m.url else f"• {_escape(m.title[:90])}" for m in misses
+    ]
+    lines = [
+        f"{line}\n    _{m.relevance}/100 · {_escape(m.reason)}_"
+        for line, m in zip(lines, misses, strict=True)
+    ]
+    header = f"*قصص استُبعدت بفارق بسيط* (أقل من {threshold}/100). هل فات المراسل شيء مهم؟"
+    text = "قصص استُبعدت بفارق بسيط"
+    return text, [_section(header), _section("\n".join(lines))]
+
+
 class SlackPublisher:
     def __init__(self, token: str | None, outbox: Path = Path("outbox")) -> None:
         self.client = WebClient(token=token) if token else None
         self.outbox = outbox
 
-    def post(self, channel: str, text: str, blocks: list[dict[str, Any]]) -> str | None:
-        """Post a message; returns Slack ``ts``. Without a token, writes to ``outbox/``."""
+    def post(
+        self, channel: str, text: str, blocks: list[dict[str, Any]], thread_ts: str | None = None
+    ) -> str | None:
+        """Post a message or thread reply; returns Slack ``ts``. Without a token, writes to ``outbox/``."""
         if self.client is None:
             self.outbox.mkdir(parents=True, exist_ok=True)
             path = self.outbox / f"{channel.strip('#')}-{len(list(self.outbox.iterdir())) + 1}.json"
             path.write_text(
                 json.dumps(
-                    {"channel": channel, "text": text, "blocks": blocks}, ensure_ascii=False, indent=2
+                    {"channel": channel, "thread_ts": thread_ts, "text": text, "blocks": blocks},
+                    ensure_ascii=False,
+                    indent=2,
                 ),
                 encoding="utf-8",
             )
@@ -105,7 +124,11 @@ class SlackPublisher:
             return None
         try:
             resp = self.client.chat_postMessage(
-                channel=channel.lstrip("#"), text=text, blocks=blocks, unfurl_links=False
+                channel=channel.lstrip("#"),
+                text=text,
+                blocks=blocks,
+                thread_ts=thread_ts,
+                unfurl_links=False,
             )
         except SlackApiError as exc:
             log.error("slack.post_failed", channel=channel, error=exc.response.get("error"))

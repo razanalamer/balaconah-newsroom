@@ -29,7 +29,7 @@ from newsroom.db.models import AgentCall, BalaconahArchive, Item, RawItem, Run, 
 from newsroom.db.models import Briefing as BriefingRow
 from newsroom.llm import LLMError, LLMProtocol
 from newsroom.prompts import eic_briefing_system
-from newsroom.publishing.slack import SlackPublisher, SourceLink, render_briefing
+from newsroom.publishing.slack import SlackPublisher, SourceLink, render_briefing, render_near_misses
 from newsroom.schemas import Briefing, StageResult
 
 log = structlog.get_logger()
@@ -259,7 +259,30 @@ class EditorInChief:
         row.slack_ts = ts
         row.published_at = self.deps.now()
         self.s.flush()
-        return StageResult(stage="publish", status="ok", counts={"blocks": len(blocks)})
+        warnings: list[str] = []
+        near = self.post_near_misses(run, channel, ts)
+        if near < 0:
+            warnings.append("near-miss thread reply failed")
+        return StageResult(
+            stage="publish",
+            status="ok",
+            counts={"blocks": len(blocks), "near_misses": max(near, 0)},
+            warnings=warnings,
+        )
+
+    def post_near_misses(self, run: Run, channel: str, thread_ts: str | None) -> int:
+        """Reply under the briefing with stories just below the cut. Returns count, or -1 on error."""
+        t = self.config.settings.thresholds
+        misses = reporter.near_misses(self.s, run.id, t.relevance_min, t.near_miss_band, t.near_miss_max)
+        if not misses:
+            return 0
+        text, blocks = render_near_misses(misses, t.relevance_min)
+        try:
+            self.deps.publisher.post(channel, text, blocks, thread_ts=thread_ts)
+        except Exception as exc:  # noqa: BLE001 - optional extra; never fails the run
+            log.warning("eic.near_miss_post_failed", error=str(exc))
+            return -1
+        return len(misses)
 
     # ── main entry point ───────────────────────────────────────────────────
     def run(self, dry_run: bool = False) -> RunOutcome:

@@ -59,6 +59,8 @@ CREATE TABLE raw_items (
   engagement      jsonb,                               -- likes, reposts, replies, views
   language        text,
   payload         jsonb,                               -- original response (purged after N days)
+  triage_relevance smallint,                           -- Reporter score for every triaged item, kept or not
+  triage_reason   text,                                -- Reporter's short reason (Arabic)
   fetched_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE (source_id, external_id)
 );

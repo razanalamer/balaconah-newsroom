@@ -75,6 +75,8 @@ class Thresholds(BaseModel):
     max_recommendations: int = 12
     dedupe_title_similarity: float = 0.6
     dedupe_window_hours: int = 72
+    near_miss_band: int = 20
+    near_miss_max: int = 8
 
 
 class Limits(BaseModel):
@@ -135,6 +137,7 @@ class Config(BaseModel):
     news_queries_en: list[str]
     editorial_profile: dict[str, Any]
     scoring: dict[str, Any]
+    calibration: dict[str, Any] = Field(default_factory=dict)
 
     @property
     def section_keys(self) -> list[str]:
@@ -147,6 +150,23 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError(f"{path} must contain a mapping")
     return data
+
+
+def _load_calibration(path: Path) -> dict[str, Any]:
+    """Reporter calibration (watchlist, examples). Optional; empty entries are dropped."""
+    if not path.exists():
+        return {}
+    pruned: dict[str, Any] = _prune(_load_yaml(path))
+    return pruned
+
+
+def _prune(value: Any) -> Any:
+    if isinstance(value, dict):
+        pruned = {k: _prune(v) for k, v in value.items()}
+        return {k: v for k, v in pruned.items() if v not in (None, "", [], {})}
+    if isinstance(value, list):
+        return [x for x in (_prune(v) for v in value) if x not in (None, "", [], {})]
+    return value
 
 
 def _flatten_sources(raw: dict[str, Any]) -> list[SourceDef]:
@@ -223,6 +243,7 @@ def load_config(
         news_queries_en=list(news.get("queries_en", [])),
         editorial_profile=_load_yaml(config_dir / "editorial_profile.yaml"),
         scoring=_load_yaml(config_dir / "scoring.yaml"),
+        calibration=_load_calibration(config_dir / "reporter_calibration.yaml"),
     )
 
 

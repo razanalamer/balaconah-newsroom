@@ -50,6 +50,7 @@ class Entity(BaseModel):
 class TriageResult(BaseModel):
     ref: int = Field(description="The item's ref number exactly as given in the input.")
     relevance: int = Field(description="0-100 relevance to Balaconah's beat.")
+    reason: str = Field(description="Why this score, in at most 15 Arabic words.")
     market: Market
     section: str = Field(description="One of the section keys from the editorial profile.")
     item_type: ItemType
