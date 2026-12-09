@@ -29,7 +29,7 @@ class RunPlan(BaseModel):
 
 
 class Briefing(BaseModel):  # template approved by Razan, 2026-12-02
-    greeting_ar: str  # «صبحكم الله بالخير، أحوال الطقس اليوم في بلكونة تشير إلى…» + highlights
+    # no greeting or summary paragraph (removed by Razan 2026-12-09)
     top_stories: list[BriefingStory]  # no fixed number; Saudi first (~90%), then significant global
     trends: Trends  # «تستحق انتباهكم»: creative, platforms, industry, idea for Balaconah
     watch_list_ar: list[str]  # «على الرادار من بعيد»
@@ -39,7 +39,6 @@ class Briefing(BaseModel):  # template approved by Razan, 2026-12-02
 ```
 📰 موجز بلكونة اليومي
 الأربعاء ٢ ديسمبر ٢٠٢٦
-صبحكم الله بالخير، أحوال الطقس اليوم في بلكونة تشير إلى… [ملخص أهم الأخبار]
 
 🇸🇦 السعودية
 ١. [عنوان يذكر الأسماء صراحةً]

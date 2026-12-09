@@ -88,9 +88,8 @@ def render_briefing(
     blocks: list[dict[str, Any]] = [
         {"type": "header", "text": {"type": "plain_text", "text": "📰 موجز بلكونة اليومي", "emoji": True}},
         _section(arabic_date(run_date)),
-        _section(_escape(briefing.greeting_ar)),
     ]
-    md = ["# 📰 موجز بلكونة اليومي", arabic_date(run_date), "", briefing.greeting_ar, ""]
+    md = ["# 📰 موجز بلكونة اليومي", arabic_date(run_date), ""]
 
     saudi = [s for s in briefing.top_stories if s.market == "ksa"]
     world = [s for s in briefing.top_stories if s.market != "ksa"]
@@ -141,7 +140,7 @@ def render_briefing(
     blocks.append(
         {"type": "context", "elements": [{"type": "mrkdwn", "text": "أُعدّ آليًا بواسطة غرفة أخبار بلكونة"}]}
     )
-    fallback = briefing.greeting_ar.split("\n")[0][:300]
+    fallback = f"📰 موجز بلكونة اليومي، {arabic_date(run_date)}"
     return fallback, blocks, "\n".join(md)
 
 
