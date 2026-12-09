@@ -53,15 +53,15 @@ def test_site_topic_and_new_sources() -> None:
     assert len({s.key for s in load_config().sources}) == len(load_config().sources)
 
 
-def test_calibration_empty_by_default_and_used_when_filled(tmp_path) -> None:  # type: ignore[no-untyped-def]
+def test_calibration_pruned_and_sent_when_filled(tmp_path) -> None:  # type: ignore[no-untyped-def]
     import shutil
 
     from newsroom.config import CONFIG_DIR
     from newsroom.prompts import reporter_system
 
     config = load_config()
-    assert config.calibration == {}  # template only: nothing sent to the model
-    assert len(reporter_system(config)) == 2
+    assert "watchlist" not in config.calibration  # empty lists are pruned, not sent to the model
+    assert len(reporter_system(config)) == (3 if config.calibration else 2)
 
     for f in CONFIG_DIR.glob("*.yaml"):
         shutil.copy(f, tmp_path / f.name)

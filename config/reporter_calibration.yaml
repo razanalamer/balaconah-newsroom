@@ -10,5 +10,7 @@ watchlist:                 # names that always deserve attention (raise relevanc
 
 never_include: []          # topics that are always off the beat, e.g. "sports match results"
 
-good_examples: []          # stories Balaconah wants. Each: {title: "...", why: "..."}
+good_examples:             # stories Balaconah wants. Each: {title: "...", why: "..."}
+  - title: "«البنك السعودي للاستثمار» يدشّن هويته الجديدة ويعتمد اختصار SIB بدل SAIB"
+    why: "تغيير هوية واسم علامة سعودية كبرى، من صلب اهتمام بلكونة حتى لو ظهر أولًا في إكس أو في تحديث التطبيق"
 bad_examples: []           # stories that should be dropped. Each: {title: "...", why: "..."}
