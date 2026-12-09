@@ -26,7 +26,6 @@ class StoryCluster(BaseModel):
     markets: list[Market]
     section: SectionKey
 
-
     area: Literal["creative", "platforms", "industry", "other"]
 
 
