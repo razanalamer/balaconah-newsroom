@@ -20,12 +20,22 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from newsroom.agents import reporter
+from newsroom.agents import reporter, trend_analyst
 from newsroom.collectors import Collector, collect_all
 from newsroom.collectors.balaconah_site import ArchiveEntry
 from newsroom.collectors.rss import GoogleNewsCollector, RSSCollector
 from newsroom.config import Config
-from newsroom.db.models import AgentCall, BalaconahArchive, Item, RawItem, Run, Source
+from newsroom.db.models import (
+    AgentCall,
+    BalaconahArchive,
+    Item,
+    RawItem,
+    Run,
+    Source,
+    Story,
+    StoryItem,
+    TrendSignal,
+)
 from newsroom.db.models import Briefing as BriefingRow
 from newsroom.llm import LLMError, LLMProtocol
 from newsroom.prompts import eic_briefing_system
@@ -35,6 +45,12 @@ from newsroom.schemas import Briefing, BriefingStory, StageResult
 log = structlog.get_logger()
 
 MAX_BRIEFING_ITEMS = 60
+TREND_LABEL_AR = {
+    "hot": "🔥 صاعد بقوة",
+    "emerging": "🌱 بداية ترند",
+    "sustained": "⏳ مستمر",
+    "fading": "📉 يخفت",
+}
 DEFAULT_LOOKBACK = timedelta(hours=24)
 MAX_LOOKBACK = timedelta(days=4)
 
@@ -84,6 +100,7 @@ class EditorInChief:
         self.config = config
         self.deps = deps
         self.tz = ZoneInfo(config.settings.timezone)
+        self._trend_tags: dict[int, str] = {}
 
     # ── run lifecycle ──────────────────────────────────────────────────────
     def open_run(self, dry_run: bool) -> Run:
@@ -206,6 +223,9 @@ class EditorInChief:
                     "entities": [e["name"] for e in item.entities],
                 }
             )
+        trends, self._trend_tags = self._trend_payload(
+            run, {item.id: n for n, (item, *_r) in enumerate(rows)}
+        )
         since = self.deps.now() - timedelta(days=30)
         archive = self.s.scalars(
             select(BalaconahArchive.title).where(BalaconahArchive.published_at >= since).limit(200)
@@ -213,6 +233,8 @@ class EditorInChief:
         user = (
             f"Date: {run.run_date.isoformat()} (Riyadh)\n\n"
             f"Balaconah's titles from the last 30 days:\n{json.dumps(list(archive), ensure_ascii=False)}\n\n"
+            f"Today's trends from the Trend Analyst ({len(trends)}):\n"
+            f"{json.dumps(trends, ensure_ascii=False)}\n\n"
             f"Today's triaged items ({len(payload)}):\n{json.dumps(payload, ensure_ascii=False)}"
         )
         try:
@@ -232,6 +254,42 @@ class EditorInChief:
             briefing,
             refs,
         )
+
+    def _trend_payload(
+        self, run: Run, ref_of_item: dict[int, int]
+    ) -> tuple[list[dict[str, Any]], dict[int, str]]:
+        """Stories with a real trend label, strongest first, and the tag shown for each in Slack."""
+        rows = self.s.execute(
+            select(
+                Story.id, Story.title_ar, TrendSignal.label, TrendSignal.rationale, TrendSignal.momentum_score
+            )
+            .join(TrendSignal, TrendSignal.story_id == Story.id)
+            .where(Story.run_id == run.id, TrendSignal.label != "one_off")
+            .order_by(TrendSignal.momentum_score.desc(), Story.id)
+            .limit(15)
+        ).all()
+        items = self.s.execute(
+            select(StoryItem.story_id, StoryItem.item_id).where(StoryItem.story_id.in_([r[0] for r in rows]))
+        ).all()
+        refs_by_story: dict[int, list[int]] = {}
+        for sid, iid in items:
+            if iid in ref_of_item:
+                refs_by_story.setdefault(sid, []).append(ref_of_item[iid])
+        payload: list[dict[str, Any]] = []
+        tags: dict[int, str] = {}
+        for n, (sid, title, label, rationale, score) in enumerate(rows):
+            payload.append(
+                {
+                    "ref": n,
+                    "title_ar": title,
+                    "label": label,
+                    "evidence_ar": rationale,
+                    "momentum": score,
+                    "item_refs": sorted(refs_by_story.get(sid, [])),
+                }
+            )
+            tags[n] = f"{TREND_LABEL_AR[label]} · {rationale}"
+        return payload, tags
 
     def apply_quality_gates(self, briefing: Briefing, refs: dict[int, SourceLink]) -> Briefing:
         """Every story must cite a real collected item; Saudi stories come first.
@@ -256,7 +314,8 @@ class EditorInChief:
         sections = {
             str(k): str(v.get("ar", k)) for k, v in self.config.editorial_profile.get("sections", {}).items()
         }
-        text, blocks, md = render_briefing(briefing, run.run_date, refs, sections)
+        tags = self._trend_tags if self.config.settings.briefing.trend_tags else {}
+        text, blocks, md = render_briefing(briefing, run.run_date, refs, sections, tags)
         row = self.s.scalar(select(BriefingRow).where(BriefingRow.run_id == run.id))
         if row is None:
             row = BriefingRow(run_id=run.id, headline_ar="", body_markdown="", blocks=[])
@@ -319,6 +378,9 @@ class EditorInChief:
         run.status = "triaging"
         triage_result = reporter.triage(self.s, self.deps.llm, self.config, run.id, raw_ids)
         record(triage_result)
+
+        run.status = "analysing"
+        record(trend_analyst.analyse(self.s, self.deps.llm, self.config, run))
 
         run.status = "assembling"
         briefing_result, briefing, refs = self.write_briefing(run)

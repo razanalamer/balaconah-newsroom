@@ -93,6 +93,10 @@ class SlackOpts(BaseModel):
     thread_details: bool = True
 
 
+class BriefingOpts(BaseModel):
+    trend_tags: bool = False  # show the Trend Analyst's tag under «تستحق انتباهكم» lines (needs Razan's OK)
+
+
 class Retention(BaseModel):
     raw_payload_days: int = 90
     unpromoted_raw_items_days: int = 30
@@ -108,6 +112,7 @@ class Settings(BaseModel):
     limits: Limits = Limits()
     slack: SlackOpts
     retention: Retention = Retention()
+    briefing: BriefingOpts = BriefingOpts()
     pricing: dict[str, dict[str, float]] = Field(default_factory=dict)
 
     def agent_model(self, agent: AgentKey) -> AgentModel:

@@ -71,3 +71,13 @@ def test_every_briefing_line_starts_right_to_left() -> None:
         if b["type"] == "section":
             for line in b["text"]["text"].split("\n"):
                 assert not line or line.startswith("‏"), line
+
+
+def test_trend_tags_shown_only_when_given() -> None:
+    b = _briefing()
+    b.trends.creative_trend = 0
+    tag = "🔥 صاعد بقوة · في ٦ مصادر خلال يومين"
+    _, blocks, _ = render_briefing(b, date(2026, 12, 9), {}, {}, {0: tag})
+    assert tag in str(blocks)
+    _, blocks, _ = render_briefing(b, date(2026, 12, 9), {}, {})
+    assert "صاعد بقوة" not in str(blocks)

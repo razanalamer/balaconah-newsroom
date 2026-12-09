@@ -59,6 +59,9 @@ SourceKind = ENUM(
     create_type=False,
 )
 MarketEnum = ENUM("ksa", "gcc", "mena", "global", name="market", create_type=False)
+TrendLabelEnum = ENUM(
+    "emerging", "hot", "sustained", "fading", "one_off", name="trend_label", create_type=False
+)
 
 
 class Run(Base):
@@ -124,6 +127,40 @@ class Item(Base):
     entities: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     keywords: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
     created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
+class Story(Base):
+    """A cluster of items about one development. Insert through ``agents.trend_analyst``
+    (``markets`` is a Postgres enum array and is written with an explicit cast)."""
+
+    __tablename__ = "stories"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
+    parent_story_id: Mapped[int | None] = mapped_column(ForeignKey("stories.id"))
+    title_ar: Mapped[str] = mapped_column(Text)
+    title_en: Mapped[str | None] = mapped_column(Text)
+    synopsis_ar: Mapped[str] = mapped_column(Text)
+    section: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
+class StoryItem(Base):
+    __tablename__ = "story_items"
+    story_id: Mapped[int] = mapped_column(ForeignKey("stories.id", ondelete="CASCADE"), primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"), primary_key=True)
+
+
+class TrendSignal(Base):
+    __tablename__ = "trend_signals"
+    story_id: Mapped[int] = mapped_column(ForeignKey("stories.id", ondelete="CASCADE"), primary_key=True)
+    label: Mapped[str] = mapped_column(TrendLabelEnum)
+    item_count: Mapped[int] = mapped_column(Integer)
+    source_count: Mapped[int] = mapped_column(Integer)
+    social_volume: Mapped[int] = mapped_column(Integer, default=0)
+    engagement_sum: Mapped[int] = mapped_column(BigInteger, default=0)
+    velocity: Mapped[Decimal | None] = mapped_column(Numeric(8, 3))
+    momentum_score: Mapped[int] = mapped_column(SmallInteger)
+    rationale: Mapped[str] = mapped_column(Text)
 
 
 class Briefing(Base):

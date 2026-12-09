@@ -6,7 +6,7 @@ Turn a pile of items into a small set of stories and tell the newsroom which one
 ## Responsibilities
 1. **Cluster (LLM).** Group the run's items into stories (same development, event, campaign or debate). Link each story to an existing story from the last 14 days when it is a continuation (`parent_story_id`).
 2. **Measure (SQL, no LLM).** For each story compute: item count, distinct sources, social volume and engagement (X, extend), velocity = today's volume / mean daily volume of related keywords over the previous 7 days, number of markets.
-3. **Label (LLM with numbers as input).** Assign `emerging`, `hot`, `sustained`, `fading` or `one_off`, a `momentum_score` 0–100, and a one-line rationale grounded in the numbers.
+3. **Label (code, no LLM).** Assign `emerging`, `hot`, `sustained`, `fading` or `one_off`, a `momentum_score` 0–100, and an Arabic rationale built from the numbers (e.g. «في ٦ مصادر خلال يومين»), following `config/scoring.yaml` `trend_rules`. Doing this in code keeps every label provable from the data (CLAUDE.md: velocity maths stays in Python).
 4. **Spot cross-market patterns.** Flag when a global trend is starting to appear in KSA/GCC (a strong Balaconah angle), or when a Saudi conversation is unusually large.
 
 ## Inputs
@@ -27,12 +27,18 @@ class StoryCluster(BaseModel):
     section: SectionKey
 
 
-class TrendLabel(BaseModel):
-    story_ref: int
-    label: Literal["emerging", "hot", "sustained", "fading", "one_off"]
-    momentum_score: conint(ge=0, le=100)
-    rationale: str
+    area: Literal["creative", "platforms", "industry", "other"]
+
+
+# Labels are computed in code (agents/trend_analyst.py: label_for) and stored in trend_signals.
 ```
+
+## Phase 2 notes
+- Clustering is one Opus call per run (all of today's items + up to 150 recent story titles).
+- Without social data (until Phase 3), momentum = distinct outlets and days, and velocity
+  = today's items / mean daily items of the story's chain over the last 7 days.
+- The briefing shows a tag under «تستحق انتباهكم» lines (`briefing.trend_tags` in settings),
+  switched on after Razan approves the mock-up.
 
 ## Heuristics (defaults in `config/scoring.yaml`)
 - `hot`: velocity ≥ 3 and ≥ 3 distinct sources, or social volume in the top decile for the window.

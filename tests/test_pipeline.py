@@ -14,15 +14,17 @@ from sqlalchemy.orm import Session
 from newsroom.collectors.balaconah_site import ArchiveEntry
 from newsroom.collectors.rss import parse_feed
 from newsroom.config import Config
-from newsroom.db.models import BalaconahArchive, Item, RawItem, Run
+from newsroom.db.models import BalaconahArchive, Item, RawItem, Run, StoryItem, TrendSignal
 from newsroom.db.models import Briefing as BriefingRow
 from newsroom.orchestration.editor_in_chief import EditorInChief, RunDeps
 from newsroom.publishing.slack import SlackPublisher, SourceLink
 from newsroom.schemas import (
     Briefing,
     BriefingStory,
+    ClusterBatch,
     Entity,
     RawItemIn,
+    StoryCluster,
     Trends,
     TriageBatch,
     TriageResult,
@@ -69,7 +71,24 @@ class FakeLLM:
                 for i in items
             ]
             return TriageBatch(results=results)  # type: ignore[return-value]
+        if output_model is ClusterBatch:
+            items = json.loads(user[user.rindex("\n\n") + 2 :].split("\n", 1)[1])
+            refs = [i["ref"] for i in items]
+            return ClusterBatch(  # type: ignore[return-value]
+                stories=[
+                    StoryCluster(
+                        item_refs=refs[:2],
+                        parent_ref=None,
+                        title_ar="تعيينات «ماكان»",
+                        synopsis_ar="-",
+                        markets=["gcc"],
+                        section="appointments",
+                        area="industry",
+                    )
+                ]
+            )
         assert output_model is Briefing
+        assert "Today's trends from the Trend Analyst" in user
         assert "هوية «ماكلارين»" in user  # archive titles are passed to the EIC
         return Briefing(  # type: ignore[return-value]
             greeting_ar="صبحكم الله بالخير، أحوال الطقس اليوم في بلكونة تشير إلى أجواء مشمسة.",
@@ -149,12 +168,18 @@ def test_full_run(session: Session, config: Config, tmp_path: Path) -> None:
     assert stages["publish"].counts["near_misses"] == 1
     scored = session.query(RawItem).filter(RawItem.triage_relevance.is_not(None)).count()
     assert scored == 3
-    assert llm.calls == ["reporter_triage", "editor_in_chief"]
+    assert llm.calls == ["reporter_triage", "trend_analyst", "editor_in_chief"]
+    # two related items -> one story (emerging: new, picked up twice); nothing left unclustered
+    trend = stages["trend_analyst"]
+    assert trend.status == "ok" and trend.counts["stories"] == 1 and trend.counts["emerging"] == 1
+    signal = session.query(TrendSignal).one()
+    assert signal.label == "emerging" and signal.rationale.startswith("ظهر لأول مرة اليوم")
+    assert session.query(StoryItem).count() == 2
 
     # Same day again: the run is already published, nothing happens.
     again = EditorInChief(session, config, _deps(llm, tmp_path)).run(dry_run=False)
     assert again.run_id == outcome.run_id and again.status == "published"
-    assert llm.calls == ["reporter_triage", "editor_in_chief"]
+    assert llm.calls == ["reporter_triage", "trend_analyst", "editor_in_chief"]
     assert session.query(Run).count() == 1
 
 

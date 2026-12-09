@@ -66,6 +66,29 @@ class TriageBatch(BaseModel):
     results: list[TriageResult]
 
 
+# ── Trend Analyst ───────────────────────────────────────────────────────────
+TrendArea = Literal["creative", "platforms", "industry", "other"]
+
+
+class StoryCluster(BaseModel):
+    item_refs: list[int] = Field(description="Refs of today's items about this one development.")
+    parent_ref: int | None = Field(
+        description="Ref of the earlier story this continues (from recent_stories), or null."
+    )
+    title_ar: str = Field(description="Short Arabic title naming the brand/agency/person in «».")
+    synopsis_ar: str = Field(description="One Arabic sentence on what the story is.")
+    markets: list[Market]
+    section: str = Field(description="One section key from the editorial profile.")
+    area: TrendArea = Field(
+        description="creative = campaigns/ads/identities/pop culture marketing; platforms = "
+        "platforms and public conversation; industry = agencies, appointments, deals, regulation."
+    )
+
+
+class ClusterBatch(BaseModel):
+    stories: list[StoryCluster]
+
+
 # ── Editor-in-Chief: daily briefing (template approved by Razan, 2026-12-02) ──
 class BriefingStory(BaseModel):
     item_refs: list[int] = Field(description="Refs of the items this story is based on.")
@@ -80,9 +103,18 @@ class Trends(BaseModel):
     """«تستحق انتباهكم»: three different areas. Leave a field null when the day has nothing real."""
 
     creative_ar: str | None = Field(description="Creative and campaigns: what stands out or repeats.")
+    creative_trend: int | None = Field(
+        default=None, description="Ref of the trend (from today's trends) behind it."
+    )
     creative_examples: list[str] = Field(description="Brand names that illustrate it, in «».")
     platforms_ar: str | None = Field(description="Platforms and conversations: what people discuss.")
+    platforms_trend: int | None = Field(
+        default=None, description="Ref of the trend (from today's trends) behind it."
+    )
     industry_ar: str | None = Field(description="Industry and agencies: moves, wins, appointments, deals.")
+    industry_trend: int | None = Field(
+        default=None, description="Ref of the trend (from today's trends) behind it."
+    )
     idea_ar: str | None = Field(description="One coverage angle for Balaconah, in one line.")
 
 

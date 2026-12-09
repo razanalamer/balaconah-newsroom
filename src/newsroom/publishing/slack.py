@@ -81,6 +81,7 @@ def render_briefing(
     run_date: date,
     sources_by_ref: dict[int, SourceLink],
     section_names: dict[str, str] | None = None,
+    trend_tags: dict[int, str] | None = None,
 ) -> tuple[str, list[dict[str, Any]], str]:
     """Return (fallback text, Block Kit blocks, markdown body), following the approved template."""
     section_names = section_names or {}
@@ -112,16 +113,20 @@ def render_briefing(
             ]
 
     t = briefing.trends
+    tags = trend_tags or {}
+
+    def tagged(line: str, ref: int | None) -> str:
+        return f"{line}\n    {tags[ref]}" if ref is not None and ref in tags else line
+
     trend_lines: list[str] = []
     if t.creative_ar:
         examples = "، ".join(t.creative_examples)
-        trend_lines.append(
-            f"🎨 *إبداع وحملات:* {t.creative_ar}" + (f" أمثلة: {examples}" if examples else "")
-        )
+        suffix = f" أمثلة: {examples}" if examples else ""
+        trend_lines.append(tagged(f"🎨 *إبداع وحملات:* {t.creative_ar}{suffix}", t.creative_trend))
     if t.platforms_ar:
-        trend_lines.append(f"📱 *منصات ومحادثات:* {t.platforms_ar}")
+        trend_lines.append(tagged(f"📱 *منصات ومحادثات:* {t.platforms_ar}", t.platforms_trend))
     if t.industry_ar:
-        trend_lines.append(f"💼 *صناعة ووكالات:* {t.industry_ar}")
+        trend_lines.append(tagged(f"💼 *صناعة ووكالات:* {t.industry_ar}", t.industry_trend))
     if t.idea_ar:
         trend_lines.append(f"💡 *فكرة لبلكونة:* {t.idea_ar}")
     if trend_lines:

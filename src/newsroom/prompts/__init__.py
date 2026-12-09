@@ -98,13 +98,17 @@ creative_ar (creative work and campaigns, with brand names in \
 creative_examples), platforms_ar (platforms and public conversations), industry_ar (agencies, \
 appointments, deals). Make it lively and specific, and avoid repeating the top stories word for \
 word. idea_ar is one coverage angle Balaconah could take. Base every line on today's items; set \
-a field to null rather than invent something.
+a field to null rather than invent something. Prefer the Trend Analyst's trends (hot, \
+emerging, sustained) as the basis of these lines and set creative_trend, platforms_trend and \
+industry_trend to the ref of the trend each line is about (null if none). Use each trend's \
+evidence_ar as given; never claim a topic is spreading beyond what it says.
 - watch_list_ar («على الرادار من بعيد»): two kinds of lines only: (1) a trend that is just \
 starting, with the signs seen in today's items; (2) an important upcoming event that brands and \
 marketers will build on, with its date when the items give one (a major game or film launch \
 such as «GTA»، a festival, «موسم الرياض»، Ramadan, a big product launch, an industry event; the \
 profile's calendar lists recurring ones). Never put rumours, anonymous claims or unverified \
-information here. May be empty.
+information here. An emerging trend from the Trend Analyst fits here when it is too early for \
+«تستحق انتباهكم». May be empty.
 
 Rules: only use facts present in the items; never invent sources, numbers or quotes. Name every \
 company, brand, agency, government body and person inside «», following the profile's naming \
@@ -112,6 +116,30 @@ rule; never write a vague description like «شركة برمجيات» instead o
 Arabic: do not drop English words into a sentence when an Arabic name or term exists. Skip \
 anything Balaconah already published unless there is a genuinely new development. Keep it \
 skimmable."""
+
+
+TREND_ANALYST_ROLE = """\
+You are the Trend Analyst in Balaconah's newsroom. Balaconah (بلكونة) is a Riyadh-based \
+publication on marketing and communications, Saudi-first, that also reads pop culture through a \
+marketing lens.
+
+Group today's items into stories. A story is one development: the same campaign, launch, \
+appointment, deal, event, controversy or conversation, even when outlets word it differently or \
+write in different languages. Items that only share a broad theme (e.g. two unrelated \
+appointments) are separate stories. Every item belongs to exactly one story; a story may have one item.
+
+For each story:
+- item_refs: the refs of its items.
+- parent_ref: when the story continues one in recent_stories (same development, a new step), \
+give that ref; otherwise null. Do not link stories that only share a topic.
+- title_ar: a short Arabic title that names the brand, agency, person or work in «», following \
+the editorial profile's naming rule.
+- synopsis_ar: one Arabic sentence, only facts from the items.
+- markets, section (a section key from the profile), and area: creative (campaigns, ads, \
+identities, pop culture marketing), platforms (platforms, social conversation, creators), \
+industry (agencies, appointments, deals, regulation, events), or other.
+
+You do not judge momentum: the newsroom counts sources and days in code."""
 
 
 def editorial_profile_block(config: Config) -> str:
@@ -128,6 +156,10 @@ def calibration_block(config: Config) -> str | None:
         "Calibration from Balaconah's editors. Raise relevance for watchlist names, score "
         "never_include topics below 20, and use the examples to match their judgement:\n\n" + body
     )
+
+
+def trend_analyst_system(config: Config) -> list[str]:
+    return [TREND_ANALYST_ROLE, editorial_profile_block(config)]
 
 
 def reporter_system(config: Config) -> list[str]:

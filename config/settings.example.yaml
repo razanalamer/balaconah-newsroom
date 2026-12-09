@@ -35,6 +35,9 @@ thresholds:
   near_miss_band: 20          # stories scored this far below relevance_min are listed under the briefing
   near_miss_max: 8
 
+briefing:
+  trend_tags: false            # tag under each «تستحق انتباهكم» line (🔥 صاعد بقوة · …); awaiting Razan's OK
+
 limits:
   run_cost_ceiling_usd: 15
   monthly_budget_usd: 300
