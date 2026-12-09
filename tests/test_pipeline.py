@@ -14,15 +14,18 @@ from sqlalchemy.orm import Session
 from newsroom.collectors.balaconah_site import ArchiveEntry
 from newsroom.collectors.rss import parse_feed
 from newsroom.config import Config
-from newsroom.db.models import BalaconahArchive, Item, RawItem, Run
+from newsroom.db.models import BalaconahArchive, Item, RawItem, Run, StoryItem, TrendSignal
 from newsroom.db.models import Briefing as BriefingRow
 from newsroom.orchestration.editor_in_chief import EditorInChief, RunDeps
-from newsroom.publishing.slack import SlackPublisher
+from newsroom.publishing.slack import SlackPublisher, SourceLink
 from newsroom.schemas import (
     Briefing,
     BriefingStory,
+    ClusterBatch,
     Entity,
     RawItemIn,
+    StoryCluster,
+    Trends,
     TriageBatch,
     TriageResult,
 )
@@ -30,6 +33,9 @@ from newsroom.schemas import (
 from .conftest import FIXTURES
 
 T = TypeVar("T", bound=BaseModel)
+EMPTY_TRENDS = Trends(
+    creative_ar=None, creative_examples=[], platforms_ar=None, industry_ar=None, idea_ar=None
+)
 NOW = datetime(2026, 12, 1, 3, 0, tzinfo=UTC)  # 06:00 Riyadh
 
 
@@ -53,7 +59,8 @@ class FakeLLM:
             results = [
                 TriageResult(
                     ref=i["ref"],
-                    relevance=10 if "hotel" in i["title"] else 85,
+                    relevance=30 if "hotel" in i["title"] else 85,
+                    reason="خبر فندقي" if "hotel" in i["title"] else "تعيين في وكالة",
                     market="gcc",
                     section="appointments",
                     item_type="appointment",
@@ -64,27 +71,46 @@ class FakeLLM:
                 for i in items
             ]
             return TriageBatch(results=results)  # type: ignore[return-value]
+        if output_model is ClusterBatch:
+            items = json.loads(user[user.rindex("\n\n") + 2 :].split("\n", 1)[1])
+            refs = [i["ref"] for i in items]
+            return ClusterBatch(  # type: ignore[return-value]
+                stories=[
+                    StoryCluster(
+                        item_refs=refs[:2],
+                        parent_ref=None,
+                        title_ar="تعيينات «ماكان»",
+                        synopsis_ar="-",
+                        markets=["gcc"],
+                        section="appointments",
+                        area="industry",
+                    )
+                ]
+            )
         assert output_model is Briefing
+        assert "Today's trends from the Trend Analyst" in user
         assert "هوية «ماكلارين»" in user  # archive titles are passed to the EIC
         return Briefing(  # type: ignore[return-value]
-            headline_ar="عنوان اليوم",
-            at_a_glance_ar=["١", "٢", "٣"],
+            greeting_ar="صبحكم الله بالخير، أحوال الطقس اليوم في بلكونة تشير إلى أجواء مشمسة.",
             top_stories=[
                 BriefingStory(
                     item_refs=[0, 1],
                     title_ar="قصة",
+                    summary_ar="ملخص",
                     why_it_matters_ar="لأن",
                     market="gcc",
-                    suggested_format="appointment",
+                    suggested_section="appointments",
                 ),
                 BriefingStory(
                     item_refs=[99],
                     title_ar="قصة بلا مصدر",
+                    summary_ar="-",
                     why_it_matters_ar="-",
                     market="ksa",
-                    suggested_format="news_brief",
+                    suggested_section="news",
                 ),
             ],
+            trends=EMPTY_TRENDS,
             watch_list_ar=[],
         )
 
@@ -134,13 +160,26 @@ def test_full_run(session: Session, config: Config, tmp_path: Path) -> None:
     assert row.slack_channel == "#balaconah-newsroom"
     assert "قصة بلا مصدر" not in row.body_markdown  # quality gate dropped the unsourced story
     assert "campaignme.com/mccann" in row.body_markdown
-    assert len(list(tmp_path.iterdir())) == 1
-    assert llm.calls == ["reporter_triage", "editor_in_chief"]
+    # briefing + a thread reply listing the near miss (the hotel story at 30/100) with its reason
+    posts = sorted(tmp_path.iterdir())
+    assert len(posts) == 2
+    reply = json.loads(posts[1].read_text(encoding="utf-8"))
+    assert "خبر فندقي" in json.dumps(reply, ensure_ascii=False)
+    assert stages["publish"].counts["near_misses"] == 1
+    scored = session.query(RawItem).filter(RawItem.triage_relevance.is_not(None)).count()
+    assert scored == 3
+    assert llm.calls == ["reporter_triage", "trend_analyst", "editor_in_chief"]
+    # two related items -> one story (emerging: new, picked up twice); nothing left unclustered
+    trend = stages["trend_analyst"]
+    assert trend.status == "ok" and trend.counts["stories"] == 1 and trend.counts["emerging"] == 1
+    signal = session.query(TrendSignal).one()
+    assert signal.label == "emerging" and signal.rationale.startswith("ظهر لأول مرة اليوم")
+    assert session.query(StoryItem).count() == 2
 
     # Same day again: the run is already published, nothing happens.
     again = EditorInChief(session, config, _deps(llm, tmp_path)).run(dry_run=False)
     assert again.run_id == outcome.run_id and again.status == "published"
-    assert llm.calls == ["reporter_triage", "editor_in_chief"]
+    assert llm.calls == ["reporter_triage", "trend_analyst", "editor_in_chief"]
     assert session.query(Run).count() == 1
 
 
@@ -151,7 +190,9 @@ def test_dry_run_goes_to_test_channel(session: Session, config: Config, tmp_path
 
 
 class FailingPublisher(SlackPublisher):
-    def post(self, channel: str, text: str, blocks: list[dict[str, Any]]) -> str | None:
+    def post(
+        self, channel: str, text: str, blocks: list[dict[str, Any]], thread_ts: str | None = None
+    ) -> str | None:
         raise RuntimeError("not_in_channel")
 
     def alert(self, channel: str, message: str) -> None:
@@ -166,3 +207,33 @@ def test_slack_failure_fails_run_but_keeps_briefing(session: Session, config: Co
     publish = next(s for s in outcome.stages if s.stage == "publish")
     assert publish.status == "failed" and "not_in_channel" in publish.warnings[0]
     assert session.query(BriefingRow).one().slack_ts is None
+
+
+def test_quality_gate_keeps_briefing_saudi_first(session: Session, config: Config, tmp_path: Path) -> None:
+    eic = EditorInChief(session, config, _deps(FakeLLM(), tmp_path))
+    refs = {0: SourceLink("t", "https://example.com/0")}
+
+    def story(market: str, n: int) -> BriefingStory:
+        return BriefingStory(
+            item_refs=[0],
+            title_ar=f"{market}{n}",
+            summary_ar="-",
+            why_it_matters_ar="-",
+            market=market,  # type: ignore[arg-type]
+            suggested_section="news",
+        )
+
+    stories = [story("global", n) for n in range(5)] + [story("ksa", n) for n in range(9)]
+    unsourced = story("ksa", 99)
+    unsourced.item_refs = [42]
+    stories.append(unsourced)
+    briefing = Briefing(greeting_ar="g", top_stories=stories, trends=EMPTY_TRENDS, watch_list_ar=[])
+    kept = eic.apply_quality_gates(briefing, refs).top_stories
+    assert [s.market for s in kept] == ["ksa"] * 9 + ["global"] * 5  # Saudi first, no editorial cap
+
+
+def test_publisher_name_from_google_news_title() -> None:
+    from newsroom.orchestration.editor_in_chief import publisher_name
+
+    assert publisher_name("gnews_ar_x", "gnews_ar_x", "تعيين مدير تسويق - صحيفة سبق") == "صحيفة سبق"
+    assert publisher_name("campaign_me", "Campaign Middle East", "A - B") == "Campaign Middle East"

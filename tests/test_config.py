@@ -51,3 +51,30 @@ def test_site_topic_and_new_sources() -> None:
     assert by_key["campaign_me_ar"].language == "ar"
     assert by_key["adssplus"].market == "ksa"
     assert len({s.key for s in load_config().sources}) == len(load_config().sources)
+
+
+def test_calibration_empty_by_default_and_used_when_filled(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import shutil
+
+    from newsroom.config import CONFIG_DIR
+    from newsroom.prompts import reporter_system
+
+    config = load_config()
+    assert config.calibration == {}  # template only: nothing sent to the model
+    assert len(reporter_system(config)) == 2
+
+    for f in CONFIG_DIR.glob("*.yaml"):
+        shutil.copy(f, tmp_path / f.name)
+    (tmp_path / "reporter_calibration.yaml").write_text(
+        "watchlist:\n  brands: [STC]\n  agencies: []\nnever_include: [sports results]\n"
+        "good_examples: [{title: STC rebrand, why: major Saudi identity}]\n",
+        encoding="utf-8",
+    )
+    filled = load_config(config_dir=tmp_path)
+    assert filled.calibration == {
+        "watchlist": {"brands": ["STC"]},
+        "never_include": ["sports results"],
+        "good_examples": [{"title": "STC rebrand", "why": "major Saudi identity"}],
+    }
+    blocks = reporter_system(filled)
+    assert len(blocks) == 3 and "STC" in blocks[2]

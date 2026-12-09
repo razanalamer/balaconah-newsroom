@@ -10,10 +10,11 @@ criteria:
 
 market_multiplier: {ksa: 1.15, gcc: 1.05, mena: 1.0, global: 0.9}
 
-trend_rules:
-  hot:       {min_velocity: 3.0, min_sources: 3, or_social_volume_top_pct: 10}
-  emerging:  {max_age_hours: 48, min_velocity: 2.0, max_sources: 2}
-  sustained: {min_runs_present_of_last_5: 3}
-  fading:    {max_velocity: 0.5}
+trend_rules:                     # applied in code by agents/trend_analyst.py (no LLM)
+  window_days: 7                 # history used for velocity and source counts
+  hot:       {min_sources: 3, min_velocity: 3.0}      # velocity only applies when the story has history
+  fading:    {max_velocity: 0.5}                      # for a story with history
+  sustained: {min_days_of_last_5: 3}                  # present on 3 of the last 5 run days
+  emerging:  {max_age_hours: 48, min_items: 2}        # new, and already picked up more than once
 
 risk_flags: [legal, sensitive, rumour, sponsored, conflict_of_interest, personal_data]

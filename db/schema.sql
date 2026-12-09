@@ -7,7 +7,7 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;          -- gen_random_uuid()
 
 -- ── Enums ────────────────────────────────────────────────────────────────
 CREATE TYPE run_status    AS ENUM ('planning','collecting','triaging','analysing','evaluating','recommending','assembling','published','partial','failed');
-CREATE TYPE source_kind   AS ENUM ('rss','news_api','x','extend','web_page','balaconah_site','manual');
+CREATE TYPE source_kind   AS ENUM ('rss','news_api','x','extend','web_page','balaconah_site','manual','social');
 CREATE TYPE market        AS ENUM ('ksa','gcc','mena','global');
 CREATE TYPE trend_label   AS ENUM ('emerging','hot','sustained','fading','one_off');
 CREATE TYPE verification  AS ENUM ('verified','single_source','unverified','disputed');
@@ -59,6 +59,8 @@ CREATE TABLE raw_items (
   engagement      jsonb,                               -- likes, reposts, replies, views
   language        text,
   payload         jsonb,                               -- original response (purged after N days)
+  triage_relevance smallint,                           -- Reporter score for every triaged item, kept or not
+  triage_reason   text,                                -- Reporter's short reason (Arabic)
   fetched_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE (source_id, external_id)
 );

@@ -32,6 +32,7 @@ class Env(BaseSettings):
     database_url: str = "postgresql+psycopg://newsroom:newsroom@localhost:5432/newsroom"
     slack_bot_token: str | None = None
     x_api_bearer_token: str | None = None
+    monid_api_key: str | None = None  # social media scan (TikTok, Instagram, X) through monid.ai
     newsroom_env: Literal["dev", "prod"] = "dev"
     newsroom_config: Path = CONFIG_DIR / "settings.yaml"
     log_level: str = "INFO"
@@ -71,10 +72,12 @@ class AnthropicOpts(BaseModel):
 
 class Thresholds(BaseModel):
     relevance_min: int = 40
-    top_stories: int = 5
+    top_stories: int = 30  # safety limit only (Slack allows 50 blocks per message)
     max_recommendations: int = 12
     dedupe_title_similarity: float = 0.6
     dedupe_window_hours: int = 72
+    near_miss_band: int = 20
+    near_miss_max: int = 8
 
 
 class Limits(BaseModel):
@@ -89,6 +92,10 @@ class SlackOpts(BaseModel):
     test_channel: str
     ops_channel: str
     thread_details: bool = True
+
+
+class BriefingOpts(BaseModel):
+    trend_tags: bool = False  # show the Trend Analyst's tag under «تستحق انتباهكم» lines (needs Razan's OK)
 
 
 class Retention(BaseModel):
@@ -106,6 +113,7 @@ class Settings(BaseModel):
     limits: Limits = Limits()
     slack: SlackOpts
     retention: Retention = Retention()
+    briefing: BriefingOpts = BriefingOpts()
     pricing: dict[str, dict[str, float]] = Field(default_factory=dict)
 
     def agent_model(self, agent: AgentKey) -> AgentModel:
@@ -120,12 +128,32 @@ class Settings(BaseModel):
 class SourceDef(BaseModel):
     key: str
     name: str
-    kind: Literal["rss", "news_api", "x", "extend", "web_page", "balaconah_site", "manual"]
+    kind: Literal["rss", "news_api", "x", "extend", "web_page", "balaconah_site", "manual", "social"]
     market: Market
     language: str = "en"
     credibility: int = 3
     url: str | None = None
     config: dict[str, Any] = Field(default_factory=dict)
+
+
+class SocialProbe(BaseModel):
+    """One paid Monid endpoint call per run (see config/sources.yaml `social:`)."""
+
+    key: str  # becomes the source key "social_<platform>_<key>"
+    platform: Literal["tiktok", "instagram", "x", "youtube", "snapchat"]
+    provider: str
+    endpoint: str
+    input: dict[str, Any] = Field(default_factory=dict)
+    max_items: int = 15  # keep the most engaged posts only, so triage stays cheap
+    language: str = "ar"
+
+
+class SocialOpts(BaseModel):
+    enabled: bool = False
+    max_usd_per_run: float = 1.0  # hard stop: no new call once this is spent
+    max_usd_per_call: float = 0.10  # sent to Monid as maxCost; a pricier call is refused unbilled
+    min_engagement: int = 0  # drop posts with fewer likes + comments + shares
+    probes: list[SocialProbe] = Field(default_factory=list)
 
 
 class Config(BaseModel):
@@ -135,6 +163,8 @@ class Config(BaseModel):
     news_queries_en: list[str]
     editorial_profile: dict[str, Any]
     scoring: dict[str, Any]
+    calibration: dict[str, Any] = Field(default_factory=dict)
+    social: SocialOpts = SocialOpts()
 
     @property
     def section_keys(self) -> list[str]:
@@ -147,6 +177,23 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError(f"{path} must contain a mapping")
     return data
+
+
+def _load_calibration(path: Path) -> dict[str, Any]:
+    """Reporter calibration (watchlist, examples). Optional; empty entries are dropped."""
+    if not path.exists():
+        return {}
+    pruned: dict[str, Any] = _prune(_load_yaml(path))
+    return pruned
+
+
+def _prune(value: Any) -> Any:
+    if isinstance(value, dict):
+        pruned = {k: _prune(v) for k, v in value.items()}
+        return {k: v for k, v in pruned.items() if v not in (None, "", [], {})}
+    if isinstance(value, list):
+        return [x for x in (_prune(v) for v in value) if x not in (None, "", [], {})]
+    return value
 
 
 def _flatten_sources(raw: dict[str, Any]) -> list[SourceDef]:
@@ -223,6 +270,8 @@ def load_config(
         news_queries_en=list(news.get("queries_en", [])),
         editorial_profile=_load_yaml(config_dir / "editorial_profile.yaml"),
         scoring=_load_yaml(config_dir / "scoring.yaml"),
+        calibration=_load_calibration(config_dir / "reporter_calibration.yaml"),
+        social=SocialOpts.model_validate(sources_raw.get("social") or {}),
     )
 
 

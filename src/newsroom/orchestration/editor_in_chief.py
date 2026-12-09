@@ -20,27 +20,54 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from newsroom.agents import reporter
+from newsroom.agents import reporter, trend_analyst
 from newsroom.collectors import Collector, collect_all
 from newsroom.collectors.balaconah_site import ArchiveEntry
+from newsroom.collectors.monid import MonidCollector, build_monid_collector
 from newsroom.collectors.rss import GoogleNewsCollector, RSSCollector
 from newsroom.config import Config
-from newsroom.db.models import AgentCall, BalaconahArchive, Item, RawItem, Run, Source
+from newsroom.db.models import (
+    AgentCall,
+    BalaconahArchive,
+    Item,
+    RawItem,
+    Run,
+    Source,
+    Story,
+    StoryItem,
+    TrendSignal,
+)
 from newsroom.db.models import Briefing as BriefingRow
 from newsroom.llm import LLMError, LLMProtocol
 from newsroom.prompts import eic_briefing_system
-from newsroom.publishing.slack import SlackPublisher, SourceLink, render_briefing
-from newsroom.schemas import Briefing, StageResult
+from newsroom.publishing.slack import SlackPublisher, SourceLink, render_briefing, render_near_misses
+from newsroom.schemas import Briefing, BriefingStory, StageResult
 
 log = structlog.get_logger()
 
 MAX_BRIEFING_ITEMS = 60
+TREND_LABEL_AR = {
+    "hot": "🔥 صاعد بقوة",
+    "emerging": "🌱 بداية ترند",
+    "sustained": "⏳ مستمر",
+    "fading": "📉 يخفت",
+}
 DEFAULT_LOOKBACK = timedelta(hours=24)
 MAX_LOOKBACK = timedelta(days=4)
 
 
-def build_collectors(config: Config) -> list[Collector]:
+def publisher_name(source_key: str, source_name: str, title: str | None) -> str:
+    """Google News query results carry the real publisher at the end of the title ("… - Arab News")."""
+    if source_key.startswith("gnews_") and title and " - " in title:
+        return title.rsplit(" - ", 1)[1].strip()
+    return source_name
+
+
+def build_collectors(config: Config, monid_api_key: str | None = None) -> list[Collector]:
     out: list[Collector] = []
+    social = build_monid_collector(monid_api_key, config.social)
+    if social is not None:  # first, so its paid calls start while the free feeds load
+        out.append(social)
     for s in config.sources:
         if s.kind == "rss" and s.url:
             out.append(RSSCollector(s.key, s.url, s.language))
@@ -77,6 +104,7 @@ class EditorInChief:
         self.config = config
         self.deps = deps
         self.tz = ZoneInfo(config.settings.timezone)
+        self._trend_tags: dict[int, str] = {}
 
     # ── run lifecycle ──────────────────────────────────────────────────────
     def open_run(self, dry_run: bool) -> Run:
@@ -156,6 +184,11 @@ class EditorInChief:
         status: Literal["ok", "partial", "failed"] = "ok"
         if result.errors:
             status = "partial" if result.per_source else "failed"
+        social_cost, social_warnings = 0.0, []
+        for c in self.deps.collectors:
+            if isinstance(c, MonidCollector):
+                social_cost += c.spent_usd
+                social_warnings += [f"social {r.key}: {r.error}" for r in c.reports if r.error]
         stage = StageResult(
             stage="collect",
             status=status,
@@ -166,13 +199,14 @@ class EditorInChief:
                 "sources_ok": len(result.per_source),
                 "sources_failed": len(result.errors),
             },
-            warnings=[f"{k}: {v}" for k, v in list(result.errors.items())[:10]],
+            cost_usd=round(social_cost, 4),
+            warnings=[f"{k}: {v}" for k, v in list(result.errors.items())[:10]] + social_warnings[:10],
         )
         return stage, unique_ids
 
     def write_briefing(self, run: Run) -> tuple[StageResult, Briefing | None, dict[int, SourceLink]]:
         rows = self.s.execute(
-            select(Item, RawItem, Source.name)
+            select(Item, RawItem, Source.name, Source.key)
             .join(RawItem, Item.raw_item_id == RawItem.id)
             .join(Source, RawItem.source_id == Source.id)
             .where(Item.run_id == run.id)
@@ -183,8 +217,9 @@ class EditorInChief:
             return StageResult(stage="briefing", status="skipped", warnings=["no relevant items"]), None, {}
         refs: dict[int, SourceLink] = {}
         payload: list[dict[str, Any]] = []
-        for n, (item, raw, src_name) in enumerate(rows):
-            refs[n] = SourceLink(title=raw.title or src_name, url=raw.url or "")
+        for n, (item, raw, src_name, src_key) in enumerate(rows):
+            publisher = publisher_name(src_key, src_name, raw.title)
+            refs[n] = SourceLink(title=raw.title or publisher, url=raw.url or "", source=publisher)
             payload.append(
                 {
                     "ref": n,
@@ -192,12 +227,15 @@ class EditorInChief:
                     "market": item.market,
                     "section": item.section,
                     "type": item.item_type,
-                    "source": src_name,
+                    "source": publisher,
                     "title": raw.title,
                     "summary_ar": item.summary_ar,
                     "entities": [e["name"] for e in item.entities],
                 }
             )
+        trends, self._trend_tags = self._trend_payload(
+            run, {item.id: n for n, (item, *_r) in enumerate(rows)}
+        )
         since = self.deps.now() - timedelta(days=30)
         archive = self.s.scalars(
             select(BalaconahArchive.title).where(BalaconahArchive.published_at >= since).limit(200)
@@ -205,6 +243,8 @@ class EditorInChief:
         user = (
             f"Date: {run.run_date.isoformat()} (Riyadh)\n\n"
             f"Balaconah's titles from the last 30 days:\n{json.dumps(list(archive), ensure_ascii=False)}\n\n"
+            f"Today's trends from the Trend Analyst ({len(trends)}):\n"
+            f"{json.dumps(trends, ensure_ascii=False)}\n\n"
             f"Today's triaged items ({len(payload)}):\n{json.dumps(payload, ensure_ascii=False)}"
         )
         try:
@@ -225,23 +265,67 @@ class EditorInChief:
             refs,
         )
 
+    def _trend_payload(
+        self, run: Run, ref_of_item: dict[int, int]
+    ) -> tuple[list[dict[str, Any]], dict[int, str]]:
+        """Stories with a real trend label, strongest first, and the tag shown for each in Slack."""
+        rows = self.s.execute(
+            select(
+                Story.id, Story.title_ar, TrendSignal.label, TrendSignal.rationale, TrendSignal.momentum_score
+            )
+            .join(TrendSignal, TrendSignal.story_id == Story.id)
+            .where(Story.run_id == run.id, TrendSignal.label != "one_off")
+            .order_by(TrendSignal.momentum_score.desc(), Story.id)
+            .limit(15)
+        ).all()
+        items = self.s.execute(
+            select(StoryItem.story_id, StoryItem.item_id).where(StoryItem.story_id.in_([r[0] for r in rows]))
+        ).all()
+        refs_by_story: dict[int, list[int]] = {}
+        for sid, iid in items:
+            if iid in ref_of_item:
+                refs_by_story.setdefault(sid, []).append(ref_of_item[iid])
+        payload: list[dict[str, Any]] = []
+        tags: dict[int, str] = {}
+        for n, (sid, title, label, rationale, score) in enumerate(rows):
+            payload.append(
+                {
+                    "ref": n,
+                    "title_ar": title,
+                    "label": label,
+                    "evidence_ar": rationale,
+                    "momentum": score,
+                    "item_refs": sorted(refs_by_story.get(sid, [])),
+                }
+            )
+            tags[n] = f"{TREND_LABEL_AR[label]} · {rationale}"
+        return payload, tags
+
     def apply_quality_gates(self, briefing: Briefing, refs: dict[int, SourceLink]) -> Briefing:
-        """Every top story must cite at least one real collected item; cap the list length."""
-        kept = []
+        """Every story must cite a real collected item; Saudi stories come first.
+
+        There is no editorial cap on story counts (Razan, 2026-12-02); ``top_stories`` is only a
+        safety limit so the message stays within Slack's 50-block limit.
+        """
+        saudi: list[BriefingStory] = []
+        other: list[BriefingStory] = []
         for story in briefing.top_stories:
             story.item_refs = [r for r in story.item_refs if r in refs and refs[r].url]
-            if story.item_refs:
-                kept.append(story)
-            else:
+            if not story.item_refs:
                 log.warning("eic.dropped_unsourced_story", title=story.title_ar)
-        briefing.top_stories = kept[: max(self.config.settings.thresholds.top_stories, 1) + 2]
+                continue
+            (saudi if story.market == "ksa" else other).append(story)
+        briefing.top_stories = (saudi + other)[: max(self.config.settings.thresholds.top_stories, 1)]
         return briefing
 
     def publish(self, run: Run, briefing: Briefing, refs: dict[int, SourceLink]) -> StageResult:
         s = self.config.settings.slack
         channel = s.test_channel if run.is_dry_run else s.briefing_channel
-        formats = {str(k): str(v) for k, v in self.config.editorial_profile.get("formats", {}).items()}
-        text, blocks, md = render_briefing(briefing, run.run_date, refs, formats)
+        sections = {
+            str(k): str(v.get("ar", k)) for k, v in self.config.editorial_profile.get("sections", {}).items()
+        }
+        tags = self._trend_tags if self.config.settings.briefing.trend_tags else {}
+        text, blocks, md = render_briefing(briefing, run.run_date, refs, sections, tags)
         row = self.s.scalar(select(BriefingRow).where(BriefingRow.run_id == run.id))
         if row is None:
             row = BriefingRow(run_id=run.id, headline_ar="", body_markdown="", blocks=[])
@@ -259,7 +343,30 @@ class EditorInChief:
         row.slack_ts = ts
         row.published_at = self.deps.now()
         self.s.flush()
-        return StageResult(stage="publish", status="ok", counts={"blocks": len(blocks)})
+        warnings: list[str] = []
+        near = self.post_near_misses(run, channel, ts)
+        if near < 0:
+            warnings.append("near-miss thread reply failed")
+        return StageResult(
+            stage="publish",
+            status="ok",
+            counts={"blocks": len(blocks), "near_misses": max(near, 0)},
+            warnings=warnings,
+        )
+
+    def post_near_misses(self, run: Run, channel: str, thread_ts: str | None) -> int:
+        """Reply under the briefing with stories just below the cut. Returns count, or -1 on error."""
+        t = self.config.settings.thresholds
+        misses = reporter.near_misses(self.s, run.id, t.relevance_min, t.near_miss_band, t.near_miss_max)
+        if not misses:
+            return 0
+        text, blocks = render_near_misses(misses, t.relevance_min)
+        try:
+            self.deps.publisher.post(channel, text, blocks, thread_ts=thread_ts)
+        except Exception as exc:  # noqa: BLE001 - optional extra; never fails the run
+            log.warning("eic.near_miss_post_failed", error=str(exc))
+            return -1
+        return len(misses)
 
     # ── main entry point ───────────────────────────────────────────────────
     def run(self, dry_run: bool = False) -> RunOutcome:
@@ -282,12 +389,16 @@ class EditorInChief:
         triage_result = reporter.triage(self.s, self.deps.llm, self.config, run.id, raw_ids)
         record(triage_result)
 
+        run.status = "analysing"
+        record(trend_analyst.analyse(self.s, self.deps.llm, self.config, run))
+
         run.status = "assembling"
         briefing_result, briefing, refs = self.write_briefing(run)
         record(briefing_result)
 
         ceiling = Decimal(str(self.config.settings.limits.run_cost_ceiling_usd))
-        run.cost_usd = self._run_cost(run.id)
+        # Claude calls (agent_calls) plus the social scan's Monid spend.
+        run.cost_usd = self._run_cost(run.id) + Decimal(str(collect_result.cost_usd))
         slack_ts: str | None = None
         ops = self.config.settings.slack.ops_channel
         if briefing is None:

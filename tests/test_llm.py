@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from newsroom.config import Config
 from newsroom.db.models import AgentCall
 from newsroom.llm import FALLBACK_BETA, LLM, LLMError, compute_cost
-from newsroom.schemas import Briefing
+from newsroom.schemas import Briefing, Trends
 
 
 def _usage(i: int = 1000, o: int = 500, cr: int = 0, cw: int = 0) -> SimpleNamespace:
@@ -63,7 +63,12 @@ def _message(stop: str, parsed: Any) -> SimpleNamespace:
     )
 
 
-BRIEF = Briefing(headline_ar="h", at_a_glance_ar=["a", "b", "c"], top_stories=[], watch_list_ar=[])
+BRIEF = Briefing(
+    greeting_ar="g",
+    top_stories=[],
+    trends=Trends(creative_ar=None, creative_examples=[], platforms_ar=None, industry_ar=None, idea_ar=None),
+    watch_list_ar=[],
+)
 
 
 def test_parse_sends_config_and_logs_call(session: Session, config: Config) -> None:

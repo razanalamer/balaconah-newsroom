@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Literal
 
 import structlog
@@ -16,6 +17,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from newsroom.collectors import monid
 from newsroom.config import Config, SourceDef
 from newsroom.db.models import Item, RawItem, Source
 from newsroom.llm import LLMError, LLMProtocol
@@ -57,15 +59,15 @@ def sync_sources(session: Session, sources: Sequence[SourceDef]) -> dict[str, in
     return {k: i for k, i in session.execute(select(Source.key, Source.id))}
 
 
-def ensure_source(session: Session, key: str, name: str, language: str | None) -> int:
+def ensure_source(session: Session, key: str, name: str, language: str | None, kind: str = "rss") -> int:
     """Dynamic sources (e.g. one Google News query) are registered on first sight."""
     stmt = (
         insert(Source)
         .values(
             key=key,
             name=name,
-            kind="rss",
-            market="global",
+            kind=kind,
+            market="ksa" if kind == "social" else "global",
             language=language or "mixed",
             credibility=3,
             config={},
@@ -84,7 +86,14 @@ def store_raw_items(
     for it in items:
         sid = source_ids.get(it.source_key)
         if sid is None:
-            sid = ensure_source(session, it.source_key, it.source_key, it.language)
+            social = monid.source_name(it.source_key)
+            sid = ensure_source(
+                session,
+                it.source_key,
+                social or it.source_key,
+                it.language,
+                kind="social" if social else "rss",
+            )
             source_ids[it.source_key] = sid
         stmt = (
             insert(RawItem)
@@ -138,14 +147,24 @@ def dedupe(session: Session, raw_ids: Sequence[int], similarity: float, window_h
     return [int(r[0]) for r in rows]
 
 
-def _item_payload(ref: int, r: RawItem, source_name: str) -> dict[str, object]:
+@dataclass(frozen=True)
+class SourceInfo:
+    name: str
+    credibility: int
+    market: str
+
+
+def _item_payload(ref: int, r: RawItem, src: SourceInfo | None) -> dict[str, object]:
     return {
         "ref": ref,
-        "source": source_name,
+        "source": src.name if src else "",
+        "source_trust": src.credibility if src else 3,
+        "source_market": src.market if src else "global",
         "published_at": r.published_at.isoformat() if r.published_at else None,
         "title": r.title,
         "text": (r.body or "")[:BODY_CHARS],
         "url": r.url,
+        **({"engagement": r.engagement} if r.engagement else {}),
     }
 
 
@@ -169,7 +188,10 @@ def triage(
     sections = set(config.section_keys)
     threshold = config.settings.thresholds.relevance_min
     system = reporter_system(config)
-    names = {i: n for i, n in session.execute(select(Source.id, Source.name))}
+    sources = {
+        i: SourceInfo(n, c, m)
+        for i, n, c, m in session.execute(select(Source.id, Source.name, Source.credibility, Source.market))
+    }
 
     raws = list(session.scalars(select(RawItem).where(RawItem.id.in_(raw_ids)).order_by(RawItem.id)))
     promoted = 0
@@ -177,7 +199,7 @@ def triage(
     warnings: list[str] = []
     for start in range(0, len(raws), TRIAGE_CHUNK):
         chunk = raws[start : start + TRIAGE_CHUNK]
-        payload = [_item_payload(n, r, names.get(r.source_id, "")) for n, r in enumerate(chunk)]
+        payload = [_item_payload(n, r, sources.get(r.source_id)) for n, r in enumerate(chunk)]
         user = (
             (f"Run notes from the Editor-in-Chief:\n{run_notes}\n\n" if run_notes else "")
             + f"Triage these {len(chunk)} items. Return one result per ref.\n\n"
@@ -206,6 +228,7 @@ def triage(
             if res is None:
                 continue
             res = _valid(res, sections)
+            raw.triage_relevance, raw.triage_reason = res.relevance, res.reason
             if res.relevance < threshold:
                 continue
             session.add(
@@ -234,3 +257,26 @@ def triage(
         counts={"triaged": len(raws), "promoted": promoted, "failed_chunks": failed_chunks},
         warnings=warnings,
     )
+
+
+@dataclass(frozen=True)
+class NearMiss:
+    title: str
+    url: str | None
+    relevance: int
+    reason: str
+
+
+def near_misses(session: Session, run_id: uuid.UUID, threshold: int, band: int, limit: int) -> list[NearMiss]:
+    """Stories triaged just below the relevance threshold in this run, best first."""
+    rows = session.execute(
+        select(RawItem.title, RawItem.url, RawItem.triage_relevance, RawItem.triage_reason)
+        .where(
+            RawItem.run_id == run_id,
+            RawItem.triage_relevance >= threshold - band,
+            RawItem.triage_relevance < threshold,
+        )
+        .order_by(RawItem.triage_relevance.desc(), RawItem.id)
+        .limit(limit)
+    )
+    return [NearMiss(t or "", u, int(rel or 0), why or "") for t, u, rel, why in rows]
