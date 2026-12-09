@@ -57,7 +57,8 @@ news_search:                     # Google News searches across ALL outlets (not 
                "المؤثرين السعودية", "سوق الإعلان السعودي", "رعاية إعلانية",
                "موسم الرياض", "موعد إطلاق", "الحملة الترويجية للفيلم", "ترند السوشال ميديا السعودية",
                "رعاية نادي الهلال", "رعاية نادي النصر", "قميص المنتخب السعودي", "شباك التذاكر السعودية",
-               "شراكة علامة تجارية مع مشهور"]
+               "شراكة علامة تجارية مع مشهور",
+               "هويته الجديدة", "هويتها الجديدة", "يدشن هويته", "شعار جديد", "الاسم التجاري الجديد"]
   queries_en: ["Saudi advertising campaign", "rebrand Saudi", "agency appointment MENA", "CMO appointment Saudi",
                "Saudi influencer marketing", "GCC marketing", "MENA advertising agency", "Middle East rebrand",
                "Saudi PR agency", "Saudi brand launch", "UAE advertising campaign", "agency of record Middle East",
@@ -65,7 +66,8 @@ news_search:                     # Google News searches across ALL outlets (not 
                "TikTok Snapchat advertisers Middle East", "release date announced brands",
                "movie marketing campaign", "trailer marketing strategy", "video game launch marketing",
                "GTA 6 marketing", "sports sponsorship deal Saudi", "brand collaboration viral",
-               "celebrity brand partnership", "album rollout marketing"]
+               "celebrity brand partnership", "album rollout marketing",
+               "unveils new brand identity Saudi", "new logo Saudi"]
 
 x:                               # PENDING DECISION: X API pay-per-use budget
   keywords_ar: ["#تسويق", "#إعلان", "#التواصل_المؤسسي", "#هوية_بصرية", "#صناع_المحتوى", "حملة إعلانية"]
@@ -112,8 +114,14 @@ social:                          # Social media scan through Monid (monid.ai), p
                                     "from:marketeirs", "from:logohut", "from:adssplus"],
                       sort: Latest, maxItems: 60}}, max_items: 25, language: ar}
     - {key: keywords_ar,    platform: x, provider: apify, endpoint: /apidojo/tweet-scraper,
-       input: {body: {searchTerms: ["#تسويق lang:ar", "حملة إعلانية lang:ar", "هوية بصرية جديدة lang:ar",
-                                    "#موسم_الرياض إعلان"], sort: Top, maxItems: 60}}, max_items: 20}
+       input: {body: {searchTerms: ["#تسويق lang:ar", "حملة إعلانية lang:ar", "#موسم_الرياض إعلان"],
+                      sort: Top, maxItems: 60}}, max_items: 20}
+    # X: new identities and logos. Rebrands are often announced on X (and in the app) before any
+    # news site writes about them, e.g. «البنك السعودي للاستثمار» → SIB, Dec 2026.
+    - {key: rebrands_ar,    platform: x, provider: apify, endpoint: /apidojo/tweet-scraper,
+       input: {body: {searchTerms: ["هويته الجديدة lang:ar", "هويتها الجديدة lang:ar", "هوية بصرية جديدة lang:ar",
+                                    "شعار جديد lang:ar", "يدشن هويته lang:ar"],
+                      sort: Top, maxItems: 60}}, max_items: 20}
 
 extend:                          # PENDING DECISION: sector monitor on extend's social-listening platform
   monitors: []                   # e.g. a "Saudi marketing & comms sector" keyword monitor
