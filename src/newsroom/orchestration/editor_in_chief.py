@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from newsroom.agents import reporter, trend_analyst
 from newsroom.collectors import Collector, collect_all
 from newsroom.collectors.balaconah_site import ArchiveEntry
+from newsroom.collectors.monid import MonidCollector, build_monid_collector
 from newsroom.collectors.rss import GoogleNewsCollector, RSSCollector
 from newsroom.config import Config
 from newsroom.db.models import (
@@ -62,8 +63,11 @@ def publisher_name(source_key: str, source_name: str, title: str | None) -> str:
     return source_name
 
 
-def build_collectors(config: Config) -> list[Collector]:
+def build_collectors(config: Config, monid_api_key: str | None = None) -> list[Collector]:
     out: list[Collector] = []
+    social = build_monid_collector(monid_api_key, config.social)
+    if social is not None:  # first, so its paid calls start while the free feeds load
+        out.append(social)
     for s in config.sources:
         if s.kind == "rss" and s.url:
             out.append(RSSCollector(s.key, s.url, s.language))
@@ -180,6 +184,11 @@ class EditorInChief:
         status: Literal["ok", "partial", "failed"] = "ok"
         if result.errors:
             status = "partial" if result.per_source else "failed"
+        social_cost, social_warnings = 0.0, []
+        for c in self.deps.collectors:
+            if isinstance(c, MonidCollector):
+                social_cost += c.spent_usd
+                social_warnings += [f"social {r.key}: {r.error}" for r in c.reports if r.error]
         stage = StageResult(
             stage="collect",
             status=status,
@@ -190,7 +199,8 @@ class EditorInChief:
                 "sources_ok": len(result.per_source),
                 "sources_failed": len(result.errors),
             },
-            warnings=[f"{k}: {v}" for k, v in list(result.errors.items())[:10]],
+            cost_usd=round(social_cost, 4),
+            warnings=[f"{k}: {v}" for k, v in list(result.errors.items())[:10]] + social_warnings[:10],
         )
         return stage, unique_ids
 
@@ -387,7 +397,8 @@ class EditorInChief:
         record(briefing_result)
 
         ceiling = Decimal(str(self.config.settings.limits.run_cost_ceiling_usd))
-        run.cost_usd = self._run_cost(run.id)
+        # Claude calls (agent_calls) plus the social scan's Monid spend.
+        run.cost_usd = self._run_cost(run.id) + Decimal(str(collect_result.cost_usd))
         slack_ts: str | None = None
         ops = self.config.settings.slack.ops_channel
         if briefing is None:

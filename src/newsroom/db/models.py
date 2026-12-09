@@ -55,6 +55,7 @@ SourceKind = ENUM(
     "web_page",
     "balaconah_site",
     "manual",
+    "social",
     name="source_kind",
     create_type=False,
 )

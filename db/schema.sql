@@ -7,7 +7,7 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;          -- gen_random_uuid()
 
 -- ── Enums ────────────────────────────────────────────────────────────────
 CREATE TYPE run_status    AS ENUM ('planning','collecting','triaging','analysing','evaluating','recommending','assembling','published','partial','failed');
-CREATE TYPE source_kind   AS ENUM ('rss','news_api','x','extend','web_page','balaconah_site','manual');
+CREATE TYPE source_kind   AS ENUM ('rss','news_api','x','extend','web_page','balaconah_site','manual','social');
 CREATE TYPE market        AS ENUM ('ksa','gcc','mena','global');
 CREATE TYPE trend_label   AS ENUM ('emerging','hot','sustained','fading','one_off');
 CREATE TYPE verification  AS ENUM ('verified','single_source','unverified','disputed');

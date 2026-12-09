@@ -67,7 +67,7 @@ def run(
     deps = RunDeps(
         llm=LLM(config),
         publisher=SlackPublisher(env.slack_bot_token),
-        collectors=build_collectors(config),
+        collectors=build_collectors(config, env.monid_api_key),
         archive_fetcher=None if (skip_archive or not archive_url) else archive,
     )
     with session_scope() as session:

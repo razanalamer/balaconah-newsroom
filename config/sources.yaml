@@ -80,6 +80,41 @@ x:                               # PENDING DECISION: X API pay-per-use budget
     - {handle: adssplus,       covers: حملات وهويات وأخبار الإعلان السعودي}
   max_posts_per_run: 1500
 
+social:                          # Social media scan through Monid (monid.ai), paid per call. Approved by Razan
+                                 # 2026-12-09 as a test on the $1 free credit. Off until MONID_API_KEY is set.
+                                 # Each probe is one call; its posts become raw items for the Reporter, so a
+                                 # topic spreading on TikTok/Instagram/X counts on its first day.
+                                 # Prices are Monid's listed prices (Dec 2026). Inputs follow `monid inspect`.
+  enabled: true
+  max_usd_per_run: 1.00          # hard stop per run (≈ $22/month at most on 22 working days)
+  max_usd_per_call: 0.10         # Monid refuses, unbilled, any call estimated above this
+  min_engagement: 20             # likes + comments + shares; drops posts nobody reacted to
+  probes:
+    # TikTok: what is trending in Saudi Arabia, plus marketing hashtags ($0.00015 per call)
+    - {key: trending_sa,  platform: tiktok, provider: litescrape, endpoint: /tiktok/trending-feed,
+       input: {queryParams: {region: SA}}, max_items: 20}
+    - {key: tag_marketing, platform: tiktok, provider: litescrape, endpoint: /tiktok/search-hashtag,
+       input: {queryParams: {hashtag: تسويق}}}
+    - {key: tag_ads,      platform: tiktok, provider: litescrape, endpoint: /tiktok/search-hashtag,
+       input: {queryParams: {hashtag: اعلان}}}
+    - {key: tag_riyadh_season, platform: tiktok, provider: litescrape, endpoint: /tiktok/search-hashtag,
+       input: {queryParams: {hashtag: موسم_الرياض}}}
+    # Instagram: popular posts for a topic ($0.00015 per call)
+    - {key: popular_marketing, platform: instagram, provider: litescrape, endpoint: /instagram/search-popular,
+       input: {queryParams: {query: تسويق السعودية}}}
+    - {key: popular_campaign, platform: instagram, provider: litescrape, endpoint: /instagram/search-popular,
+       input: {queryParams: {query: حملة إعلانية}}}
+    - {key: popular_brand,    platform: instagram, provider: litescrape, endpoint: /instagram/search-popular,
+       input: {queryParams: {query: هوية بصرية جديدة}}}
+    # X: Razan's watch accounts and Arabic marketing keywords, newest first (billed per post returned)
+    - {key: watch_accounts, platform: x, provider: apify, endpoint: /apidojo/tweet-scraper,
+       input: {body: {searchTerms: ["from:wasmenia", "from:Helyyil", "from:SaudiDecisions", "from:Raqmyon",
+                                    "from:marketeirs", "from:logohut", "from:adssplus"],
+                      sort: Latest, maxItems: 60}}, max_items: 25, language: ar}
+    - {key: keywords_ar,    platform: x, provider: apify, endpoint: /apidojo/tweet-scraper,
+       input: {body: {searchTerms: ["#تسويق lang:ar", "حملة إعلانية lang:ar", "هوية بصرية جديدة lang:ar",
+                                    "#موسم_الرياض إعلان"], sort: Top, maxItems: 60}}, max_items: 20}
+
 extend:                          # PENDING DECISION: sector monitor on extend's social-listening platform
   monitors: []                   # e.g. a "Saudi marketing & comms sector" keyword monitor
 

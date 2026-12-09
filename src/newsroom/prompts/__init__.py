@@ -53,6 +53,12 @@ Each item carries its outlet's trust level (source_trust, 1-5) and home market (
 Trust affects how much you rely on the item, not how relevant it is; a press release or \
 sponsored post is still relevant if the news is on the beat, but classify it honestly.
 
+Some items are social media posts (source تيك توك، إنستغرام or إكس, with an engagement count). \
+Treat them as early signals of what people are talking about, not as news: score a post on what \
+it shows (a viral campaign, ad, identity, brand moment or creator trend on the beat), weigh \
+engagement, and never treat a claim in a post as confirmed. A post with no marketing or \
+communication angle (personal content, jokes, general entertainment) scores below 20.
+
 reason: at most 15 Arabic words saying why you gave that score (e.g. «تعيين مدير تسويق في \
 شركة سعودية كبرى» or «خبر رياضي لا علاقة له بالتسويق»).
 

@@ -32,6 +32,7 @@ class Env(BaseSettings):
     database_url: str = "postgresql+psycopg://newsroom:newsroom@localhost:5432/newsroom"
     slack_bot_token: str | None = None
     x_api_bearer_token: str | None = None
+    monid_api_key: str | None = None  # social media scan (TikTok, Instagram, X) through monid.ai
     newsroom_env: Literal["dev", "prod"] = "dev"
     newsroom_config: Path = CONFIG_DIR / "settings.yaml"
     log_level: str = "INFO"
@@ -127,12 +128,32 @@ class Settings(BaseModel):
 class SourceDef(BaseModel):
     key: str
     name: str
-    kind: Literal["rss", "news_api", "x", "extend", "web_page", "balaconah_site", "manual"]
+    kind: Literal["rss", "news_api", "x", "extend", "web_page", "balaconah_site", "manual", "social"]
     market: Market
     language: str = "en"
     credibility: int = 3
     url: str | None = None
     config: dict[str, Any] = Field(default_factory=dict)
+
+
+class SocialProbe(BaseModel):
+    """One paid Monid endpoint call per run (see config/sources.yaml `social:`)."""
+
+    key: str  # becomes the source key "social_<platform>_<key>"
+    platform: Literal["tiktok", "instagram", "x", "youtube", "snapchat"]
+    provider: str
+    endpoint: str
+    input: dict[str, Any] = Field(default_factory=dict)
+    max_items: int = 15  # keep the most engaged posts only, so triage stays cheap
+    language: str = "ar"
+
+
+class SocialOpts(BaseModel):
+    enabled: bool = False
+    max_usd_per_run: float = 1.0  # hard stop: no new call once this is spent
+    max_usd_per_call: float = 0.10  # sent to Monid as maxCost; a pricier call is refused unbilled
+    min_engagement: int = 0  # drop posts with fewer likes + comments + shares
+    probes: list[SocialProbe] = Field(default_factory=list)
 
 
 class Config(BaseModel):
@@ -143,6 +164,7 @@ class Config(BaseModel):
     editorial_profile: dict[str, Any]
     scoring: dict[str, Any]
     calibration: dict[str, Any] = Field(default_factory=dict)
+    social: SocialOpts = SocialOpts()
 
     @property
     def section_keys(self) -> list[str]:
@@ -249,6 +271,7 @@ def load_config(
         editorial_profile=_load_yaml(config_dir / "editorial_profile.yaml"),
         scoring=_load_yaml(config_dir / "scoring.yaml"),
         calibration=_load_calibration(config_dir / "reporter_calibration.yaml"),
+        social=SocialOpts.model_validate(sources_raw.get("social") or {}),
     )
 
 

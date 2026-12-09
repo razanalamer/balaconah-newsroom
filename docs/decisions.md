@@ -14,6 +14,7 @@
 | A8 | Recommended cost package (~$250–280/mo): Opus 5.5 for all agents with batch triage, X API capped at 1,000 posts/day, managed cloud hosting, extend sector monitor if available. Approved by Razan 2026-12-01 | Resolves D2, D3; D1 narrowed to GCP or Render; D4 = free sources first |
 | A9 | Briefing posts to the existing Slack channel `#balaconah-newsroom` (ops alerts and tests in separate channels). Approved 2026-12-01 | Razan's choice |
 | A11 | Hosting on Render (Blueprint in `render.yaml`): weekday cron job + Postgres 16 in Frankfurt, ≈ $7/month. Chosen 2026-12-01 because extend's Google Cloud access is unknown | Simplest managed option; can move to GCP later with the same image |
+| A12 | Social media scan (TikTok, Instagram, X) through Monid (monid.ai), pay per call, capped at $1 per run in code. Approved by Razan 2026-12-09 as a test on Monid's $1 free credit; funding it (≈ $5–20/month) needs a second OK once real costs are known | Razan wants hot topics caught within the first 1–2 days; social media moves before news sites |
 | A10 | Code lives in a private GitHub repo `balaconah-newsroom` under Razan's account. Approved 2026-12-01 | Razan's choice |
 
 ## Open (need Razan's approval)

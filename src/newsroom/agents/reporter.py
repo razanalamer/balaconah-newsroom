@@ -17,6 +17,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from newsroom.collectors import monid
 from newsroom.config import Config, SourceDef
 from newsroom.db.models import Item, RawItem, Source
 from newsroom.llm import LLMError, LLMProtocol
@@ -58,15 +59,15 @@ def sync_sources(session: Session, sources: Sequence[SourceDef]) -> dict[str, in
     return {k: i for k, i in session.execute(select(Source.key, Source.id))}
 
 
-def ensure_source(session: Session, key: str, name: str, language: str | None) -> int:
+def ensure_source(session: Session, key: str, name: str, language: str | None, kind: str = "rss") -> int:
     """Dynamic sources (e.g. one Google News query) are registered on first sight."""
     stmt = (
         insert(Source)
         .values(
             key=key,
             name=name,
-            kind="rss",
-            market="global",
+            kind=kind,
+            market="ksa" if kind == "social" else "global",
             language=language or "mixed",
             credibility=3,
             config={},
@@ -85,7 +86,14 @@ def store_raw_items(
     for it in items:
         sid = source_ids.get(it.source_key)
         if sid is None:
-            sid = ensure_source(session, it.source_key, it.source_key, it.language)
+            social = monid.source_name(it.source_key)
+            sid = ensure_source(
+                session,
+                it.source_key,
+                social or it.source_key,
+                it.language,
+                kind="social" if social else "rss",
+            )
             source_ids[it.source_key] = sid
         stmt = (
             insert(RawItem)
@@ -156,6 +164,7 @@ def _item_payload(ref: int, r: RawItem, src: SourceInfo | None) -> dict[str, obj
         "title": r.title,
         "text": (r.body or "")[:BODY_CHARS],
         "url": r.url,
+        **({"engagement": r.engagement} if r.engagement else {}),
     }
 
 

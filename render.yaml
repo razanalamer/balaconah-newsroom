@@ -27,6 +27,8 @@ services:
         sync: false             # entered in the dashboard, never committed
       - key: SLACK_BOT_TOKEN
         sync: false
+      - key: MONID_API_KEY        # social media scan; leave unset to turn it off
+        sync: false
 
 databases:
   - name: balaconah-newsroom-db

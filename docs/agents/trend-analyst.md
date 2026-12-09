@@ -48,3 +48,24 @@ class StoryCluster(BaseModel):
 ## Guardrails
 - Labels must be justified by numbers in the rationale; no "viral" without social metrics.
 - A story needs at least one non-social source or ≥ 2 independent social accounts.
+
+## Catching a topic in its first two days
+
+Razan's rule (2026-12-09): a hot topic must be caught within its first 1–2 days. The labels already
+work from day one: a new topic in 3+ sources is `hot` and one picked up twice is `emerging`, with no
+history needed. The slow part is the sources, because news sites often write about a topic a day
+after it spreads on social media. So the Reporter also reads a social media scan:
+
+- `collectors/monid.py` calls Monid (monid.ai), one API key with pay-per-call access to TikTok,
+  Instagram and X data. Each probe in `config/sources.yaml` (`social.probes`) is one call: TikTok's
+  Saudi trending feed and marketing hashtags, Instagram popular posts for marketing topics, and X
+  posts from Razan's watch accounts and Arabic marketing keywords.
+- Posts become raw items under sources named تيك توك / إنستغرام / إكس, so a topic on TikTok,
+  Instagram and X counts as three sources and is `hot` on its first day.
+- Only the most engaged recent posts are kept (`max_items` per probe, `min_engagement`), so triage
+  stays cheap. The Reporter treats posts as signals, never as confirmed news.
+- Cost control in code: `maxCost` on every call, and no new call once `max_usd_per_run` ($1) is
+  spent. The spend is added to the run's cost. A failed probe is skipped and listed in the collect
+  stage's warnings; it never fails the run.
+- The scan is off until `MONID_API_KEY` is set. Probe inputs follow each endpoint's schema from
+  `monid inspect` (free); fix a probe in YAML if its warning says `VALIDATION_FAILED`.
