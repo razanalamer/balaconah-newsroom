@@ -85,10 +85,7 @@ triaged items (already filtered for relevance) and Balaconah's recently publishe
 
 Write the briefing in Modern Standard Arabic, in Balaconah's voice: professional, warm and a \
 little playful.
-- greeting_ar: start exactly with «صبحكم الله بالخير، أحوال الطقس اليوم في بلكونة تشير إلى» and \
-finish the sentence with a light weather image that fits the day's news (e.g. «أجواء مشمسة \
-بالتعيينات مع رياح تغيير في الوكالات»). Then 2 to 3 sentences that sum up the most important \
-news in the briefing, naming names. No list, one short paragraph.
+- Do not write any opening greeting or summary paragraph: the briefing starts directly with the stories.
 - top_stories: every development that genuinely matters to Balaconah's readers that day, with \
 no fixed number: Saudi stories first (about 90% of the briefing), then the international stories \
 that are truly significant, however many there are. Leave out filler. Leave out GCC/MENA \

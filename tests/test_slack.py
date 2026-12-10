@@ -4,8 +4,6 @@ from pathlib import Path
 from newsroom.publishing.slack import SlackPublisher, SourceLink, render_briefing
 from newsroom.schemas import Briefing, BriefingStory, Trends
 
-GREETING = "صبحكم الله بالخير، أحوال الطقس اليوم في بلكونة تشير إلى أجواء مشمسة بالتعيينات."
-
 
 def _story(market: str, title: str, refs: list[int]) -> BriefingStory:
     return BriefingStory(
@@ -20,7 +18,6 @@ def _story(market: str, title: str, refs: list[int]) -> BriefingStory:
 
 def _briefing() -> Briefing:
     return Briefing(
-        greeting_ar=GREETING,
         top_stories=[
             _story("global", "«كان ليونز» تعلن الفائزين", [1]),
             _story("ksa", "تعيين «طارق جاسر» مديرًا للتسويق في «هيونداي»", [0, 9]),
@@ -42,7 +39,8 @@ def test_render_briefing_follows_approved_template() -> None:
         1: SourceLink("Cannes Lions", "https://lbbonline.com/b", "LBB Online"),
     }
     text, blocks, md = render_briefing(_briefing(), date(2026, 12, 2), refs, {"appointments": "تعيينات"})
-    assert text == GREETING
+    assert text == "📰 موجز بلكونة اليومي، الأربعاء ٢ ديسمبر ٢٠٢٦"
+    assert "صبحكم" not in str(blocks) and "صبحكم" not in md  # no opening paragraph
     joined = str(blocks)
     assert "الأربعاء ٢ ديسمبر ٢٠٢٦" in joined
     # Saudi section before the international one, each numbered from ١

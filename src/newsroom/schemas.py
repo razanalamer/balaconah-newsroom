@@ -119,10 +119,8 @@ class Trends(BaseModel):
 
 
 class Briefing(BaseModel):
-    greeting_ar: str = Field(
-        description="Opener starting «صبحكم الله بالخير، أحوال الطقس اليوم في بلكونة تشير إلى» "
-        "then a playful weather image of the day and a 2-3 sentence summary of the highlights."
-    )
+    # No opening paragraph: Razan removed the greeting/summary on 2026-12-09; the briefing opens with
+    # the title and date, then «السعودية».
     top_stories: list[BriefingStory]
     trends: Trends
     watch_list_ar: list[str] = Field(

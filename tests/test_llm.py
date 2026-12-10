@@ -64,7 +64,6 @@ def _message(stop: str, parsed: Any) -> SimpleNamespace:
 
 
 BRIEF = Briefing(
-    greeting_ar="g",
     top_stories=[],
     trends=Trends(creative_ar=None, creative_examples=[], platforms_ar=None, industry_ar=None, idea_ar=None),
     watch_list_ar=[],

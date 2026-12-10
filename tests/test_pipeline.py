@@ -91,7 +91,6 @@ class FakeLLM:
         assert "Today's trends from the Trend Analyst" in user
         assert "هوية «ماكلارين»" in user  # archive titles are passed to the EIC
         return Briefing(  # type: ignore[return-value]
-            greeting_ar="صبحكم الله بالخير، أحوال الطقس اليوم في بلكونة تشير إلى أجواء مشمسة.",
             top_stories=[
                 BriefingStory(
                     item_refs=[0, 1],
@@ -227,7 +226,7 @@ def test_quality_gate_keeps_briefing_saudi_first(session: Session, config: Confi
     unsourced = story("ksa", 99)
     unsourced.item_refs = [42]
     stories.append(unsourced)
-    briefing = Briefing(greeting_ar="g", top_stories=stories, trends=EMPTY_TRENDS, watch_list_ar=[])
+    briefing = Briefing(top_stories=stories, trends=EMPTY_TRENDS, watch_list_ar=[])
     kept = eic.apply_quality_gates(briefing, refs).top_stories
     assert [s.market for s in kept] == ["ksa"] * 9 + ["global"] * 5  # Saudi first, no editorial cap
 
