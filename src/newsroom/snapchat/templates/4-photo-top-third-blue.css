@@ -1,3 +1,3 @@
 body{background:var(--blue)}.photo{height:700px}
-.text{position:absolute;top:760px;left:var(--m);right:var(--m);color:#fff}
+.text{position:absolute;top:760px;left:var(--logo-col);right:var(--m);color:#fff}
 h1{font-size:84px}.cap{margin-top:30px}.src{margin-top:30px;color:#c9d2ee}

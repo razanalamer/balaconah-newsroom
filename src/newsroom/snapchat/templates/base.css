@@ -1,5 +1,5 @@
 /* Shared Balaconah design-system styles for the 1080×1920 Snapchat news templates. */
-:root{--blue:#002da1;--orange:#f5511e;--green:#14b08e;--beige-l:#ede6d8;--paper:#f6f6f5;--ink:#141821;--rule:#dcdcda;--muted:#6b7280;--m:72px}
+:root{--blue:#002da1;--orange:#f5511e;--green:#14b08e;--beige-l:#ede6d8;--paper:#f6f6f5;--ink:#141821;--rule:#dcdcda;--muted:#6b7280;--m:72px;--logo-col:202px}
 *{margin:0;padding:0;box-sizing:border-box}
 body{width:1080px;height:1920px;direction:rtl;font-family:var(--font-text);position:relative;overflow:hidden;background:var(--paper)}
 .photo{position:absolute;left:0;right:0;top:0;background-position:center;background-size:cover;background-repeat:no-repeat}
@@ -8,5 +8,6 @@ h1{font-family:var(--font-display);font-weight:900;font-size:80px;line-height:1.
 .cap{font-size:40px;line-height:1.75}
 .cap b{font-weight:600}
 .src{font-size:28px;line-height:1.6}
-/* Same place in every template, clear of Snapchat's margins (top 192, bottom 340, sides 65). */
+/* Same place in every template, clear of Snapchat's margins (top 192, bottom 340, sides 65).
+   Text never enters the logo column: left 72 + logo 90 + 40 gap = --logo-col (202px). */
 .logo{position:absolute;left:72px;bottom:360px;width:90px;z-index:5}
