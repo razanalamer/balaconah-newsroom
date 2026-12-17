@@ -268,8 +268,15 @@ def snap_send(
 
 
 @snap_app.command("serve")
-def snap_serve() -> None:
+def snap_serve(
+    migrate: Annotated[bool, typer.Option(help="Apply database migrations before starting.")] = True,
+) -> None:
     """Run the web service that answers the «تعديل» button (always-on Render service)."""
+    if migrate:
+        from alembic import command
+        from alembic.config import Config as AlembicConfig
+
+        command.upgrade(AlembicConfig("alembic.ini"), "head")
     from newsroom.snapchat.server import serve
 
     serve()
