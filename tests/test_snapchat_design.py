@@ -99,3 +99,11 @@ def test_schedule_runs_all_week_with_daily_target() -> None:
     schedule = load_settings().schedule
     assert len(schedule.days) == 7  # Snapchat runs every day (decision A18)
     assert schedule.min_posts_per_day >= 15
+
+
+def test_editorial_excludes_uae_and_mixes_fun_with_business() -> None:
+    settings = load_settings()
+    assert settings.editorial.primary_region == "saudi"
+    assert "uae" in settings.editorial.excluded_regions
+    assert "uae" not in settings.editorial.secondary_regions
+    assert len(settings.editorial.mix) == 2

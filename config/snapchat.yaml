@@ -25,4 +25,10 @@ schedule:                        # Razan, 17 Dec 2026 (decision A18)
   days: [sun, mon, tue, wed, thu, fri, sat]   # all week, unlike the Sun–Thu main briefing
   min_posts_per_day: 15
 
+editorial:                       # Razan, 17-18 Dec 2026 (decision A20)
+  primary_region: saudi
+  secondary_regions: [kuwait, bahrain, qatar, oman]
+  excluded_regions: [uae]        # ALWAYS ignore UAE-centric news (stories set in or about the UAE)
+  mix: [business_and_brand, fun_pop_culture_and_brand]   # a healthy mix of both every day
+
 strip: أخبار                    # category strip; the design system allows only its four news strips

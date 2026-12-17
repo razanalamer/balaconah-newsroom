@@ -48,10 +48,20 @@ class Schedule(BaseModel):
     min_posts_per_day: int = Field(default=15, ge=1)
 
 
+class Editorial(BaseModel):
+    """What the Snapchat newsroom covers (Razan, 17-18 Dec 2026); read by the future Snapchat agent."""
+
+    primary_region: str = "saudi"
+    secondary_regions: list[str] = Field(default_factory=lambda: ["kuwait", "bahrain", "qatar", "oman"])
+    excluded_regions: list[str] = Field(default_factory=lambda: ["uae"])
+    mix: list[str] = Field(default_factory=lambda: ["business_and_brand", "fun_pop_culture_and_brand"])
+
+
 class SnapchatSettings(BaseModel):
     fonts: dict[str, list[FontFace]]
     templates: list[str]
     schedule: Schedule = Field(default_factory=Schedule)
+    editorial: Editorial = Field(default_factory=Editorial)
     strip: str = "أخبار"
 
 
