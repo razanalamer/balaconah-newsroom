@@ -18,6 +18,7 @@
 | A10 | Code lives in a private GitHub repo `balaconah-newsroom` under Razan's account. Approved 2026-12-01 | Razan's choice |
 | A13 | Snapchat news track: its own wider scope (all brand, influencer and business news; Saudi first, GCC second) and four 9:16 templates from the Balaconah design system in `templates/snapchat/`, rotated in order when publishing. Templates approved by Razan 2026-12-17 | Ready-to-publish visuals; rotation keeps the feed varied |
 | A15 | Snapchat design revised by Razan 2026-12-17: only the blue template (`1-blue-band`) is used, replacing A13's four-template rotation; smaller headline (60px); no category tag/strip on the image; no source line on the image; photo always 1080×1150 (enlarged twice the same day); Balaconah logo 70px wide (below the design system 90px minimum) 120px from the bottom, slightly inside the cautious Snapchat margins, all at Razan's request | Cleaner, more consistent feed |
+| A16 | Snapchat colours: posts rotate blue → white → beige (`1-blue-band`, `2-white`, `3-beige`), same layout; on white and beige the headline and Balaconah logo are blue. Chosen by Razan 2026-12-17 | Consistent layout, varied feed |
 | A14 | Snapchat posts go to a new Slack channel `#balaconah-snapchat` as PNG + caption with an «تعديل» button (Slack form to change headline, caption, photo or template, then re-render). Needs an always-on Render web service for Slack interactivity, ≈ $7/month. Approved by Razan 2026-12-17 | Everything stays in Slack; edits without a designer |
 
 ## Open (need Razan's approval)

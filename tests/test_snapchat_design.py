@@ -34,7 +34,7 @@ def _post(tmp_path: Path) -> SnapPost:
 
 
 def test_rotation_follows_the_approved_order() -> None:
-    assert load_settings().templates == ["1-blue-band"]  # only the blue template (Razan, decision A15)
+    assert load_settings().templates == ["1-blue-band", "2-white", "3-beige"]  # decision A16
     names = ["a", "b", "c"]
     assert next_template(names, None) == names[0]
     assert [next_template(names, n) for n in names] == names[1:] + names[:1]

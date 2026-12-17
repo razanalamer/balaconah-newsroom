@@ -1,4 +1,4 @@
-/* Colour option under review (Razan, 17 Dec 2026): same layout as 1-blue-band, on white. */
+/* Colour in the publishing rotation (Razan, 17 Dec 2026, decision A16): same layout as 1-blue-band, on white. */
 .photo{height:1150px}
 .text{position:absolute;top:1150px;left:0;right:0;bottom:0;background:#fff;border-top:2px solid var(--rule);color:var(--blue);padding:56px var(--m) 0 var(--logo-col)}
 .cap{margin-top:24px;color:var(--ink)}

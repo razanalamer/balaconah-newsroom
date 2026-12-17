@@ -18,11 +18,9 @@ fonts:
     - family: Objektiv Mk1       # needs a server/app licence from Dalton Maag before it goes first
       files: {400: ObjektivMk1-Regular.ttf, 600: ObjektivMk1-SemiBold.ttf}
 
-templates:                       # only the blue template is used (Razan, 17 Dec 2026; decision A15)
+templates:                       # rotated in this order when publishing (Razan, 17 Dec 2026; decision A16)
   - 1-blue-band
-
-strip: أخبار                    # category strip; the design system allows only its four news strips
-
-colour_options:                  # same layout, other backgrounds; shown to Razan 2026-12-17, not yet chosen
   - 2-white
   - 3-beige
+
+strip: أخبار                    # category strip; the design system allows only its four news strips

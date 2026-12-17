@@ -1,6 +1,6 @@
 # Snapchat news templates
 
-One 1080×1920 (9:16) template for Balaconah's Snapchat news posts. Razan approved four on 17 December 2026, then kept only the blue one the same day (decision A15).
+One 1080×1920 (9:16) layout for Balaconah's Snapchat news posts in three background colours (decisions A15, A16, 17 December 2026).
 It adapts the 4:5 news templates in the Balaconah design system (claude.ai Design System artifact «Balaconah»): Canela Arabic headlines, Objektiv text, the official colours and the logo.
 
 `page.html` holds the structure; `base.css` the design-system styles; `1-blue-band.css` the layout. `newsroom.snapchat.design` fills them and renders the PNG.
@@ -8,12 +8,14 @@ It adapts the 4:5 news templates in the Balaconah design system (claude.ai Desig
 | Template | Layout |
 |---|---|
 | `1-blue-band` | Photo always 1080×1150 across the top, blue below with a white headline and caption |
+| `2-white` | Same layout on white; blue headline, blue logo, thin grey divider |
+| `3-beige` | Same layout on light beige; blue headline, blue logo |
 
 Try one: `uv run newsroom snap render --headline "…" --photo photo.jpg`.
 
 ## Rules
 
-- **One template:** every post uses `1-blue-band` (the rotation code stays, with one template in the list).
+- **Rotation:** posts take turns blue → white → beige, carrying on from the last colour used (Razan, 17 Dec 2026, decision A16).
 - **Snapchat safe area:** nothing important goes in the top 192px, the bottom 340px or the outer 65px on each side.
 - **No tag/strip** on the image (Razan, 17 Dec 2026).
 - **Headline** 60px, **caption** 38px. **No source line** on the image (the source goes in the Slack caption).
