@@ -30,6 +30,50 @@ services:
       - key: MONID_API_KEY        # social media scan; leave unset to turn it off
         sync: false
 
+  # Snapchat newsroom: always-on web service for the «تعديل» button in #balaconah-snapchat (decision A14,
+  # ~$7/month). Slack's Interactivity Request URL: https://<this service>.onrender.com/slack/events
+  - type: web
+    name: balaconah-snapchat
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    dockerCommand: sh -c "alembic upgrade head && newsroom snap serve"
+    plan: starter
+    region: frankfurt
+    branch: main
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: balaconah-newsroom-db
+          property: connectionString
+      - key: NEWSROOM_ENV
+        value: prod
+      - key: LOG_LEVEL
+        value: INFO
+      - key: SLACK_BOT_TOKEN
+        sync: false
+      - key: SLACK_SIGNING_SECRET  # Slack app → Basic Information → Signing Secret
+        sync: false
+      - key: SLACK_SNAPCHAT_CHANNEL
+        value: C0CUHNE3P9N         # #balaconah-snapchat (private; the bot must be invited)
+
+  # Daily clean-up: drop photo bytes older than 3 days (kept only for «تعديل»). Billed per second.
+  - type: cron
+    name: balaconah-snapchat-prune
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    dockerCommand: newsroom snap prune
+    schedule: "30 0 * * *"      # 03:30 Riyadh, every day
+    plan: 0.5c-512mb
+    region: frankfurt
+    branch: main
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: balaconah-newsroom-db
+          property: connectionString
+
 databases:
   - name: balaconah-newsroom-db
     databaseName: newsroom

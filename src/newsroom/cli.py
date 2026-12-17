@@ -3,6 +3,9 @@
 newsroom run [--dry-run]        full pipeline (dry run posts to the Slack test channel)
 newsroom sources check          fetch every configured feed once and report status
 newsroom snap render ...        design one Snapchat news post as a 1080×1920 PNG
+newsroom snap send --posts F   check, design and send a batch of Snapchat posts to Slack
+newsroom snap serve            web service for the «تعديل» button in Slack
+newsroom snap prune            drop old photo bytes kept for «تعديل»
 """
 
 from __future__ import annotations
@@ -171,3 +174,114 @@ def snap_render(
     )
     for name in [template] if template else load_settings().templates:
         typer.echo(render_post(post, name, out_dir / f"{name}.png"))
+
+
+def _load_bytes(ref: str, base: Path) -> bytes:
+    """A post's photo or logo: a URL, or a file path relative to the posts file."""
+    if ref.startswith(("http://", "https://")):
+        import httpx
+
+        from newsroom.snapchat.slack import fetch_bytes
+
+        with httpx.Client(headers={"User-Agent": "BalaconahNewsroom/1.0"}) as http:
+            return fetch_bytes(ref, http)
+    path = Path(ref)
+    return (path if path.is_absolute() else base / path).read_bytes()
+
+
+@snap_app.command("send")
+def snap_send(
+    posts: Annotated[
+        Path,
+        typer.Option(
+            exists=True,
+            dir_okay=False,
+            help="YAML list of posts: headline, caption, photo, logo (path or URL), source, source_urls.",
+        ),
+    ],
+    slot: Annotated[str, typer.Option(help="Send time in Riyadh, as in config/snapchat.yaml.")] = "06:00",
+    dry_run: Annotated[
+        bool, typer.Option(help="Check photos and design the PNGs into outbox/; send nothing.")
+    ] = False,
+) -> None:
+    """Check, design and send a batch of Snapchat posts to #balaconah-snapchat."""
+    import yaml
+
+    from newsroom.snapchat.design import load_settings
+    from newsroom.snapchat.photos import PhotoError, prepare_logo, prepare_photo
+    from newsroom.snapchat.slack import OutgoingPost, resolve_channel, send_posts
+
+    settings = load_settings()
+    if slot not in settings.schedule.send_times_riyadh:
+        raise typer.BadParameter(f"slot must be one of {settings.schedule.send_times_riyadh}")
+    entries = yaml.safe_load(posts.read_text(encoding="utf-8")) or []
+    outgoing = [
+        OutgoingPost(
+            headline=e["headline"],
+            caption=e.get("caption", ""),
+            photo=_load_bytes(e["photo"], posts.parent),
+            company_logo=_load_bytes(e["logo"], posts.parent) if e.get("logo") else None,
+            source=e.get("source", ""),
+            source_urls=list(e.get("source_urls", [])),
+        )
+        for e in entries
+    ]
+    today = datetime.now(RIYADH).date()
+    if dry_run:
+        from newsroom.snapchat.design import SnapPost, render_post
+
+        out_dir = Path("outbox/snapchat") / f"{today:%Y%m%d}-{slot[:2]}"
+        tmp = out_dir / "src"
+        tmp.mkdir(parents=True, exist_ok=True)
+        for n, p in enumerate(outgoing, start=1):
+            try:
+                photo, _ = prepare_photo(p.photo)
+                logo = prepare_logo(p.company_logo) if p.company_logo else None
+            except PhotoError as exc:
+                typer.echo(f"post {n}: {exc}", err=True)
+                raise typer.Exit(code=1) from exc
+            (tmp / f"{n:02d}.jpg").write_bytes(photo)
+            logo_path = None
+            if logo:
+                logo_path = tmp / f"{n:02d}-logo.png"
+                logo_path.write_bytes(logo)
+            post = SnapPost(
+                headline=p.headline,
+                caption=p.caption,
+                published=today,
+                photo=tmp / f"{n:02d}.jpg",
+                company_logo=logo_path,
+            )
+            typer.echo(render_post(post, settings.templates[0], out_dir / f"{n:02d}.png"))
+        return
+
+    env = get_env()
+    if not env.slack_bot_token:
+        raise typer.BadParameter("SLACK_BOT_TOKEN is not set; use --dry-run to design without sending.")
+    from slack_sdk import WebClient
+
+    client = WebClient(token=env.slack_bot_token)
+    channel = resolve_channel(env.slack_snapchat_channel)
+    with session_scope() as s:
+        rows = send_posts(s, client, channel, outgoing, today, slot)
+    typer.echo(f"sent {len(rows)} posts to {channel}")
+
+
+@snap_app.command("serve")
+def snap_serve() -> None:
+    """Run the web service that answers the «تعديل» button (always-on Render service)."""
+    from newsroom.snapchat.server import serve
+
+    serve()
+
+
+@snap_app.command("prune")
+def snap_prune() -> None:
+    """Drop photo and logo bytes older than slack.photo_retention_days (the text is kept)."""
+    from newsroom.snapchat.design import load_settings
+    from newsroom.snapchat.slack import prune_photos
+
+    days = load_settings().slack.photo_retention_days
+    with session_scope() as s:
+        n = prune_photos(s, days, datetime.now(RIYADH))
+    typer.echo(f"pruned photos from {n} posts older than {days} days")

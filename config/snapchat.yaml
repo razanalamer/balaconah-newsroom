@@ -32,4 +32,8 @@ editorial:                       # Razan, 17-18 Dec 2026 (decision A20)
   excluded_regions: [uae]        # ALWAYS ignore UAE-centric news (stories set in or about the UAE)
   mix: [business_and_brand, fun_pop_culture_and_brand]   # a healthy mix of both every day
 
+slack:                           # delivery (decision A14; mock-up approved by Razan 2026-12-18)
+  channel: "#balaconah-snapchat"   # private channel: the bot must be invited (/invite). SLACK_SNAPCHAT_CHANNEL overrides
+  photo_retention_days: 3        # photo/logo bytes kept this long for «تعديل»; the text is kept
+
 strip: أخبار                    # category strip; the design system allows only its four news strips

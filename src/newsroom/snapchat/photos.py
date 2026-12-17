@@ -1,0 +1,115 @@
+"""Photo checks for Snapchat posts: no low-quality images, no empty margins.
+
+Razan's rules (17-18 Dec 2026): never publish a low-quality photo, and never leave black or blank bands
+(letterboxing, dark stage backdrops) at the photo's edges. Deterministic Pillow code, no LLM.
+"""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from PIL import Image, ImageOps, ImageStat
+
+# The photo area of the template (design.py / base.css): the image is scaled to cover it.
+PHOTO_W, PHOTO_H = 1080, 1150
+MAX_BYTES = 20 * 1024 * 1024
+
+
+class PhotoError(ValueError):
+    """The photo can't be used; the message is shown to the editor in Slack, in Arabic."""
+
+
+@dataclass(frozen=True)
+class PhotoInfo:
+    width: int
+    height: int
+    trimmed: Box  # pixels removed from (left, top, right, bottom)
+
+
+Box = tuple[int, int, int, int]
+
+
+def _mean(img: Image.Image, box: Box) -> float:
+    return float(ImageStat.Stat(img.crop(box)).mean[0])
+
+
+def dark_band_edges(img: Image.Image, step: int = 2, max_fraction: float = 0.2) -> Box:
+    """Pixels of dark margin on each edge (left, top, right, bottom).
+
+    A margin is a dark strip (mean brightness under 40) that ends in a sharp jump to a bright picture,
+    like the black stage above a signing photo or a letterbox bar. Dark backgrounds that fade gradually
+    into the subject (a product shot on black, a dark graphic) are part of the picture and are kept.
+    """
+    gray = img.convert("L")
+    w, h = gray.size
+
+    def scan(limit: int, box_at: Callable[[int], Box]) -> int:
+        n, total = 0, 0.0
+        while n + step <= limit and (m := _mean(gray, box_at(n))) < 40:
+            total += m
+            n += step
+        if n == 0:
+            return 0
+        band = total / (n // step)
+        after = sum(_mean(gray, box_at(n + k)) for k in range(0, 8, step)) / (8 // step)
+        return n if after - band >= 80 else 0
+
+    max_x, max_y = int(w * max_fraction), int(h * max_fraction)
+    left = scan(max_x, lambda n: (n, 0, n + step, h))
+    right = scan(max_x, lambda n: (w - n - step, 0, w - n, h))
+    top = scan(max_y, lambda n: (0, n, w, n + step))
+    bottom = scan(max_y, lambda n: (0, h - n - step, w, h - n))
+    return left, top, right, bottom
+
+
+def prepare_photo(data: bytes) -> tuple[bytes, PhotoInfo]:
+    """Trim dark edge bands, then make sure the photo covers 1080×1150 without being enlarged.
+
+    Returns the photo as high-quality JPEG. Raises PhotoError when it is too small: low-quality images are
+    never published (find a bigger original, or upscale it before sending).
+    """
+    if len(data) > MAX_BYTES:
+        raise PhotoError("حجم الصورة كبير جدًا (أكثر من 20 ميغابايت).")
+    try:
+        opened = Image.open(io.BytesIO(data))
+        opened.load()
+    except Exception as exc:  # noqa: BLE001
+        raise PhotoError("تعذّر فتح الصورة. تأكد أن الرابط يؤدي إلى ملف صورة مباشرة.") from exc
+    img: Image.Image = ImageOps.exif_transpose(opened).convert("RGB")
+    left, top, right, bottom = dark_band_edges(img)
+    if any((left, top, right, bottom)):
+        img = img.crop((left, top, img.width - right, img.height - bottom))
+    scale = max(PHOTO_W / img.width, PHOTO_H / img.height)
+    if scale > 1.0:
+        raise PhotoError(
+            f"دقة الصورة منخفضة ({img.width}×{img.height}). نحتاج صورة لا تقل عن {PHOTO_W}×{PHOTO_H} "
+            "بعد قصّ الهوامش، حتى لا تظهر مشوّشة."
+        )
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=92)
+    return out.getvalue(), PhotoInfo(img.width, img.height, (left, top, right, bottom))
+
+
+def prepare_logo(data: bytes) -> bytes:
+    """Trim the transparent or white margin around a logo so it fills its white box; returns PNG."""
+    try:
+        opened = Image.open(io.BytesIO(data))
+        opened.load()
+    except Exception as exc:  # noqa: BLE001
+        raise PhotoError("تعذّر فتح الشعار. استخدم رابط PNG أو JPG مباشر.") from exc
+    img: Image.Image = opened.convert("RGBA")
+    alpha_box = img.getchannel("A").getbbox()
+    if alpha_box:
+        img = img.crop(alpha_box)
+    white = Image.new("RGBA", img.size, (255, 255, 255, 255))
+    diff = ImageOps.invert(Image.alpha_composite(white, img).convert("L"))
+    box = diff.point(lambda v: 255 if v > 12 else 0).getbbox()
+    if box:
+        img = img.crop(box)
+    if max(img.size) < 200:
+        raise PhotoError("الشعار صغير جدًا. نحتاج شعارًا بعرض 200 بكسل على الأقل.")
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()

@@ -13,6 +13,9 @@ database migrations and runs `newsroom run` once. A scheduler starts it every wo
 | Postgres 16 `balaconah-newsroom-db`, Frankfurt | `basic-256mb` + storage | ≈ $6–7/month |
 | Render workspace | Hobby | $0 |
 
+| Web service `balaconah-snapchat` (the «تعديل» button), Docker, Frankfurt | `starter`, always on | ≈ $7/month |
+| Cron job `balaconah-snapchat-prune`, daily 03:30 Riyadh | `0.5c-512mb`, per second | ≈ $0.05/month |
+
 Schedule: `0 3 * * 0-4` (UTC) = Sunday–Thursday 06:00 Riyadh.
 
 ### One-time setup
@@ -32,6 +35,24 @@ Schedule: `0 3 * * 0-4` (UTC) = Sunday–Thursday 06:00 Riyadh.
 3. **Install to Workspace** → copy the **Bot User OAuth Token** (`xoxb-…`).
 4. In Slack, invite the bot to the channels: `/invite @Balaconah Newsroom` in `#balaconah-newsroom`, `#newsroom-test` and `#newsroom-ops` (create the last two first).
 5. Optional: to point the pipeline at a different channel without a code change, set `SLACK_BRIEFING_CHANNEL` (or `SLACK_TEST_CHANNEL`, `SLACK_OPS_CHANNEL`) in the cron job's **Environment** in Render. Use the channel name or its ID (in Slack, click the channel name; the ID is at the bottom of the window, e.g. `C0123ABCD`).
+
+### Snapchat newsroom in Slack (#balaconah-snapchat)
+
+Posts arrive in the approved layout: an intro message, then one message per post with the designed image and
+two buttons, «تعديل» and «تحميل الصورة». «تعديل» opens a window (headline, caption, new photo link, new logo
+link); on save the post is re-designed and its image replaced in the same message.
+
+1. Slack app → **OAuth & Permissions** → Bot Token Scopes → add `files:write` (next to `chat:write`) →
+   **Reinstall to Workspace**. The token stays the same.
+2. Slack app → **Basic Information** → copy the **Signing Secret** → Render → `balaconah-snapchat` →
+   **Environment** → `SLACK_SIGNING_SECRET`.
+3. Slack app → **Interactivity & Shortcuts** → turn **On** → Request URL
+   `https://balaconah-snapchat.onrender.com/slack/events` (the service's own URL, shown at the top of its page
+   in Render) → **Save Changes**.
+4. In `#balaconah-snapchat` (a private channel): `/invite @Balaconah Newsroom`.
+5. Test: `newsroom snap send --posts posts.yaml --slot 06:00 --dry-run` designs the PNGs into `outbox/`
+   without sending; drop `--dry-run` to send. A photo smaller than 1080×1150 (after dark margins are trimmed)
+   stops the whole send before anything reaches Slack.
 
 ### Day-to-day
 

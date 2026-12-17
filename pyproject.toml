@@ -19,10 +19,17 @@ dependencies = [
   "structlog>=24.4",
   "tenacity>=9.0",
   "playwright>=1.66.0",
+  "slack-bolt>=1.21",
+  "pillow>=11",
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff", "mypy", "types-PyYAML"]
+dev = [
+    "pytest>=8",
+    "ruff",
+    "mypy",
+    "types-PyYAML",
+]
 
 [project.scripts]
 newsroom = "newsroom.cli:app"

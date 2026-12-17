@@ -58,11 +58,17 @@ class Editorial(BaseModel):
     mix: list[str] = Field(default_factory=lambda: ["business_and_brand", "fun_pop_culture_and_brand"])
 
 
+class SlackDelivery(BaseModel):
+    channel: str = "#balaconah-snapchat"
+    photo_retention_days: int = Field(default=3, ge=1)
+
+
 class SnapchatSettings(BaseModel):
     fonts: dict[str, list[FontFace]]
     templates: list[str]
     schedule: Schedule = Field(default_factory=Schedule)
     editorial: Editorial = Field(default_factory=Editorial)
+    slack: SlackDelivery = Field(default_factory=SlackDelivery)
     strip: str = "أخبار"
 
 
