@@ -43,9 +43,15 @@ class FontFace(BaseModel):
     latin_files: dict[int, str] = Field(default_factory=dict)
 
 
+class Schedule(BaseModel):
+    days: list[str] = Field(default_factory=lambda: ["sun", "mon", "tue", "wed", "thu", "fri", "sat"])
+    min_posts_per_day: int = Field(default=15, ge=1)
+
+
 class SnapchatSettings(BaseModel):
     fonts: dict[str, list[FontFace]]
     templates: list[str]
+    schedule: Schedule = Field(default_factory=Schedule)
     strip: str = "أخبار"
 
 

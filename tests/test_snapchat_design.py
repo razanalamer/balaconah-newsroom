@@ -93,3 +93,9 @@ def test_company_logo_and_strip(tmp_path: Path) -> None:
     page = build_html(post, "beige")
     assert 'class="co-logo"' in page and "شراكة جديدة" not in page  # no tags on the image
     assert 'class="co-logo"' not in build_html(post.model_copy(update={"company_logo": None}), "beige")
+
+
+def test_schedule_runs_all_week_with_daily_target() -> None:
+    schedule = load_settings().schedule
+    assert len(schedule.days) == 7  # Snapchat runs every day (decision A18)
+    assert schedule.min_posts_per_day >= 15

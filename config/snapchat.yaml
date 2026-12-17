@@ -21,4 +21,8 @@ fonts:
 templates:                       # the one template for all news (Razan, 17 Dec 2026; decision A17)
   - beige
 
+schedule:                        # Razan, 17 Dec 2026 (decision A18)
+  days: [sun, mon, tue, wed, thu, fri, sat]   # all week, unlike the Sun–Thu main briefing
+  min_posts_per_day: 15
+
 strip: أخبار                    # category strip; the design system allows only its four news strips
