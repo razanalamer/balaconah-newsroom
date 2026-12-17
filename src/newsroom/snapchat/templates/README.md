@@ -1,25 +1,24 @@
 # Snapchat news templates
 
-Four 1080×1920 (9:16) templates for Balaconah's Snapchat news posts, approved by Razan on 17 December 2026.
-They adapt the 4:5 news templates in the Balaconah design system (claude.ai Design System artifact «Balaconah»): Canela Arabic headlines, Objektiv text, the official colours, the «أخبار» strip and the logo.
+One 1080×1920 (9:16) template for Balaconah's Snapchat news posts. Razan approved four on 17 December 2026, then kept only the blue one the same day (decision A15).
+It adapts the 4:5 news templates in the Balaconah design system (claude.ai Design System artifact «Balaconah»): Canela Arabic headlines, Objektiv text, the official colours, the news strips and the logo.
 
-`page.html` holds the structure shared by all four; `base.css` the shared design-system styles; each template adds one stylesheet. `newsroom.snapchat.design` fills them and renders the PNG.
+`page.html` holds the structure; `base.css` the design-system styles; `1-blue-band.css` the layout. `newsroom.snapchat.design` fills them and renders the PNG.
 
 | Template | Layout |
 |---|---|
-| `1-blue-band` | Photo across the top, blue band below with a white headline and caption (like the appointment post) |
-| `2-green-beige-card` | Photo on a green ground, light-beige card overlapping its lower edge (like the partnership post) |
-| `3-paper-newspaper` | Photo across the top, paper ground below, blue headline, blue logo |
-| `4-photo-top-third-blue` | Shorter photo, more room for a larger headline on blue |
+| `1-blue-band` | Photo always 1080×880 across the top, blue below with a white headline and caption |
 
-Rendered samples are in `../samples/`. Try one: `uv run newsroom snap render --headline "…" --photo photo.jpg`.
+Try one: `uv run newsroom snap render --headline "…" --photo photo.jpg`.
 
 ## Rules
 
-- **Rotation:** publishing rotates through the four templates in order (1 → 2 → 3 → 4 → 1), carrying on from the last template used, so two posts in a row never share a layout (Razan, 17 Dec 2026).
+- **One template:** every post uses `1-blue-band` (the rotation code stays, with one template in the list).
 - **Snapchat safe area:** nothing important goes in the top 192px, the bottom 340px or the outer 65px on each side.
-- **Logo:** 90px wide (the design-system minimum), always in the same place: 72px from the left, 360px from the bottom.
-- **No logo on the photo.** The photo dominates the top of the frame; the headline and caption sit below it.
+- **Strip:** small (38px), top-right; one of «خبر تعيين», «خبر هوية», «شراكة جديدة», «أخبار».
+- **Headline** 60px, **caption** 38px. **No source line** on the image (the source goes in the Slack caption).
+- **Company logo:** a white tile on the photo, bottom-right, when the story is about one company.
+- **Balaconah logo:** 70px wide (smaller than the design system's 90px minimum, at Razan's request), 72px from the left, sitting on Snapchat's bottom margin line (340px from the bottom). Text never enters its column.
 - Design-system rules apply: square corners, no shadows or gradients, Western numerals (61.4), «» around names, months written as words.
 
 ## Fonts

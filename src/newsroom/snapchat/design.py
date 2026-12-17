@@ -58,7 +58,7 @@ class SnapPost(BaseModel):
 
     headline: str = Field(min_length=1)
     caption: str = ""
-    source: str = ""  # e.g. «وكالة بلومبرغ»
+    source: str = ""  # e.g. «وكالة بلومبرغ»; kept for the Slack credit line, not printed on the image
     published: date
     photo: Path
     company_logo: Path | None = None  # logo of the company the story is about, shown on the photo
@@ -152,8 +152,7 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
         raise ValueError(f"Unknown template {template!r}; expected one of {settings.templates}")
     display = resolve_font("display", settings.fonts["display"])
     text = resolve_font("text", settings.fonts["text"])
-    logo = "balaconah-logo-blue.png" if template == "3-paper-newspaper" else "balaconah-logo-white.png"
-    source = f"المصدر: {clean_text(post.source)} · " if post.source else ""
+    logo = "balaconah-logo-white.png"
     page = Template((TEMPLATES_DIR / "page.html").read_text(encoding="utf-8"))
     return page.substitute(
         font_faces=display.css + "\n" + text.css,
@@ -170,7 +169,6 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
         ),
         headline=headline_html(post.headline),
         caption=caption_html(post.caption),
-        source=html.escape(source + format_date_ar(post.published), quote=False),
         logo=data_uri(ASSETS_DIR / "logos" / logo),
     )
 

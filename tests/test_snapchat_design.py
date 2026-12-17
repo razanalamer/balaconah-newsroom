@@ -34,8 +34,8 @@ def _post(tmp_path: Path) -> SnapPost:
 
 
 def test_rotation_follows_the_approved_order() -> None:
-    names = load_settings().templates
-    assert len(names) == 4
+    assert load_settings().templates == ["1-blue-band"]  # only the blue template (Razan, decision A15)
+    names = ["a", "b", "c"]
     assert next_template(names, None) == names[0]
     assert [next_template(names, n) for n in names] == names[1:] + names[:1]
     assert next_template(names, "retired-template") == names[0]
@@ -55,7 +55,7 @@ def test_caption_bolds_names_and_escapes_html() -> None:
 @pytest.mark.parametrize("template", load_settings().templates)
 def test_every_template_builds(tmp_path: Path, template: str) -> None:
     page = build_html(_post(tmp_path), template)
-    assert "17 ديسمبر 2026م" in page
+    assert "وكالة بلومبرغ" not in page  # no source line on the image (Razan, decision A15)
     assert "<script>" not in page
     assert "snap-display" in page and "snap-text" in page
     assert "$" not in page.split("<style>")[0]
