@@ -46,6 +46,7 @@ class FontFace(BaseModel):
 class Schedule(BaseModel):
     days: list[str] = Field(default_factory=lambda: ["sun", "mon", "tue", "wed", "thu", "fri", "sat"])
     min_posts_per_day: int = Field(default=15, ge=1)
+    send_times_riyadh: list[str] = Field(default_factory=lambda: ["06:00", "18:00"])
 
 
 class Editorial(BaseModel):
