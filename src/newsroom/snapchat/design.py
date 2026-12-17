@@ -1,7 +1,7 @@
 """Fill the Snapchat news templates and render them to 1080×1920 PNG.
 
 Deterministic code, no LLM: the Content Strategist (or an editor in Slack) supplies the words and the
-photo; this module lays them out in one of four approved templates and takes a screenshot with
+photo; this module lays them out in the approved template (config/snapchat.yaml) and takes a screenshot with
 headless Chromium. Templates rotate in a fixed order so two posts in a row never share a layout.
 """
 
@@ -49,9 +49,6 @@ class SnapchatSettings(BaseModel):
     strip: str = "أخبار"
 
 
-# Templates that print the news-type label in a white band under the photo.
-STRIP_TEMPLATES = frozenset({"4-beige-strip"})
-
 # The only strips the Balaconah design system allows.
 Strip = Literal["خبر تعيين", "خبر هوية", "شراكة جديدة", "أخبار"]
 
@@ -76,7 +73,7 @@ def load_settings(path: Path = CONFIG_DIR / "snapchat.yaml") -> SnapchatSettings
 
 
 def next_template(templates: list[str], last_used: str | None) -> str:
-    """Rotation 1 → 2 → 3 → 4 → 1, continuing from the last template used."""
+    """Rotate through the configured templates, continuing from the last one used."""
     if last_used not in templates:
         return templates[0]
     return templates[(templates.index(last_used) + 1) % len(templates)]
@@ -157,19 +154,12 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
         raise ValueError(f"Unknown template {template!r}; expected one of {settings.templates}")
     display = resolve_font("display", settings.fonts["display"])
     text = resolve_font("text", settings.fonts["text"])
-    light = template.startswith(("2-white", "3-beige", "4-beige"))
-    logo = "balaconah-logo-blue.png" if light else "balaconah-logo-white.png"
+    logo = "balaconah-logo-blue.png"  # blue logo on the beige template
     co_logo = (
         f'<div class="co-logo"><img src="{data_uri(post.company_logo)}" alt=""></div>'
         if post.company_logo
         else ""
     )
-    news_strip = ""
-    if template in STRIP_TEMPLATES:
-        # White band under the photo: orange news-type label + the company's logo (Razan, 17 Dec 2026).
-        label = html.escape(post.strip or settings.strip)
-        news_strip = f'<div class="news-strip"><span class="label">{label}</span>{co_logo}</div>'
-        co_logo = ""
     page = Template((TEMPLATES_DIR / "page.html").read_text(encoding="utf-8"))
     return page.substitute(
         font_faces=display.css + "\n" + text.css,
@@ -179,7 +169,6 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
         template_css=(TEMPLATES_DIR / f"{template}.css").read_text(encoding="utf-8"),
         photo=data_uri(post.photo),
         company_logo=co_logo,
-        news_strip=news_strip,
         headline=headline_html(post.headline),
         caption=caption_html(post.caption),
         logo=data_uri(ASSETS_DIR / "logos" / logo),

@@ -160,7 +160,9 @@ def snap_render(
     photo: Annotated[Path, typer.Option(exists=True, dir_okay=False, help="The story's photo.")],
     caption: Annotated[str, typer.Option(help="One or two lines under the headline.")] = "",
     source: Annotated[str, typer.Option(help="Source name, e.g. «وكالة بلومبرغ».")] = "",
-    template: Annotated[str | None, typer.Option(help="Template name; default: all four.")] = None,
+    template: Annotated[
+        str | None, typer.Option(help="Template name; default: all configured.")
+    ] = None,
     out_dir: Annotated[Path, typer.Option(help="Where the PNGs go.")] = Path("outbox/snapchat"),
 ) -> None:
     """Design one Snapchat news post in Balaconah's templates (no Slack, no database)."""

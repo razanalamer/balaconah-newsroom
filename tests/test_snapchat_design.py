@@ -34,7 +34,7 @@ def _post(tmp_path: Path) -> SnapPost:
 
 
 def test_rotation_follows_the_approved_order() -> None:
-    assert load_settings().templates == ["1-blue-band", "2-white", "3-beige"]  # decision A16
+    assert load_settings().templates == ["beige"]  # decision A17
     names = ["a", "b", "c"]
     assert next_template(names, None) == names[0]
     assert [next_template(names, n) for n in names] == names[1:] + names[:1]
@@ -71,7 +71,7 @@ def test_unknown_template_is_rejected(tmp_path: Path) -> None:
     reason="needs a Chromium for Playwright",
 )
 def test_render_is_exactly_1080_by_1920(tmp_path: Path) -> None:
-    out = render_png(build_html(_post(tmp_path), "1-blue-band"), tmp_path / "post.png")
+    out = render_png(build_html(_post(tmp_path), "beige"), tmp_path / "post.png")
     header = out.read_bytes()[:24]
     width, height = int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
     assert (width, height) == (1080, 1920)
@@ -90,6 +90,6 @@ def test_company_logo_and_strip(tmp_path: Path) -> None:
     post = SnapPost(
         headline="خبر", published=date(2026, 12, 17), photo=photo, company_logo=photo, strip="شراكة جديدة"
     )
-    page = build_html(post, "1-blue-band")
+    page = build_html(post, "beige")
     assert 'class="co-logo"' in page and "شراكة جديدة" not in page  # no tags on the image
-    assert 'class="co-logo"' not in build_html(post.model_copy(update={"company_logo": None}), "1-blue-band")
+    assert 'class="co-logo"' not in build_html(post.model_copy(update={"company_logo": None}), "beige")

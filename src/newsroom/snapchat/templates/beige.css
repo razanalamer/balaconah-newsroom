@@ -1,7 +1,7 @@
-/* Colour in the publishing rotation (Razan, 17 Dec 2026, decision A16): same layout as 1-blue-band, on the design system's light beige. */
+/* The one Snapchat news template (Razan, 17 Dec 2026, decision A17): photo on top, beige text area below. */
 .photo{height:1150px}
 .text{position:absolute;top:1150px;left:0;right:0;bottom:0;background:var(--beige-l);color:var(--blue);padding:56px var(--m) 0 var(--logo-col)}
 .cap{margin-top:24px;color:var(--ink)}
-/* Trial (Razan, 17 Dec 2026): smaller brand-logo box at the top right of the photo, flush with the edge,
+/* Smaller brand-logo box at the top right of the photo, flush with the edge,
    just below Snapchat's top safe margin (192px) so the app's header never covers it. */
 .co-logo{top:192px;bottom:auto;left:auto;right:0;width:200px;height:100px;padding:16px 20px}
