@@ -156,7 +156,7 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
         raise ValueError(f"Unknown template {template!r}; expected one of {allowed}")
     display = resolve_font("display", settings.fonts["display"])
     text = resolve_font("text", settings.fonts["text"])
-    logo = "balaconah-logo-blue.png" if template == "2-white" else "balaconah-logo-white.png"
+    logo = "balaconah-logo-blue.png" if template in ("2-white", "3-beige") else "balaconah-logo-white.png"
     page = Template((TEMPLATES_DIR / "page.html").read_text(encoding="utf-8"))
     return page.substitute(
         font_faces=display.css + "\n" + text.css,
