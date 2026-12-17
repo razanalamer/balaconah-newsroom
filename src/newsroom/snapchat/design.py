@@ -157,7 +157,7 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
         raise ValueError(f"Unknown template {template!r}; expected one of {settings.templates}")
     display = resolve_font("display", settings.fonts["display"])
     text = resolve_font("text", settings.fonts["text"])
-    light = template in ("2-white", "3-beige", "4-beige-strip")
+    light = template.startswith(("2-white", "3-beige", "4-beige"))
     logo = "balaconah-logo-blue.png" if light else "balaconah-logo-white.png"
     co_logo = (
         f'<div class="co-logo"><img src="{data_uri(post.company_logo)}" alt=""></div>'
