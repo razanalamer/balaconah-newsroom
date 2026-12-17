@@ -1,7 +1,7 @@
 # Snapchat news templates
 
 One 1080×1920 (9:16) template for Balaconah's Snapchat news posts. Razan approved four on 17 December 2026, then kept only the blue one the same day (decision A15).
-It adapts the 4:5 news templates in the Balaconah design system (claude.ai Design System artifact «Balaconah»): Canela Arabic headlines, Objektiv text, the official colours, the news strips and the logo.
+It adapts the 4:5 news templates in the Balaconah design system (claude.ai Design System artifact «Balaconah»): Canela Arabic headlines, Objektiv text, the official colours and the logo.
 
 `page.html` holds the structure; `base.css` the design-system styles; `1-blue-band.css` the layout. `newsroom.snapchat.design` fills them and renders the PNG.
 
@@ -15,7 +15,7 @@ Try one: `uv run newsroom snap render --headline "…" --photo photo.jpg`.
 
 - **One template:** every post uses `1-blue-band` (the rotation code stays, with one template in the list).
 - **Snapchat safe area:** nothing important goes in the top 192px, the bottom 340px or the outer 65px on each side.
-- **Strip:** small (38px), near the top-right corner (72px from the top, 40px from the right); one of «خبر تعيين», «خبر هوية», «شراكة جديدة», «أخبار».
+- **No tag/strip** on the image (Razan, 17 Dec 2026).
 - **Headline** 60px, **caption** 38px. **No source line** on the image (the source goes in the Slack caption).
 - **Company logo:** a white tile on the photo, bottom-right, when the story is about one company.
 - **Balaconah logo:** 70px wide (smaller than the design system's 90px minimum, at Razan's request), 72px from the left, 230px from the bottom (inside the cautious 340px Snapchat margin, at Razan's request). Text never enters its column.

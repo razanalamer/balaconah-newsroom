@@ -3,11 +3,10 @@
 *{margin:0;padding:0;box-sizing:border-box}
 body{width:1080px;height:1920px;direction:rtl;font-family:var(--font-text);position:relative;overflow:hidden;background:var(--paper)}
 .photo{position:absolute;left:0;right:0;top:0;background-position:center;background-size:cover;background-repeat:no-repeat}
-.strip{position:absolute;top:72px;right:40px;font-family:var(--font-display);font-weight:900;color:#fff;font-size:38px;line-height:1;padding:12px 20px 18px;background:var(--orange)}
 h1{font-family:var(--font-display);font-weight:900;font-size:60px;line-height:1.35}
 .cap{font-size:38px;line-height:1.7}
 .cap b{font-weight:600}
-/* Fixed spot, 230px from the bottom and 70px wide (Razan, 17 Dec 2026). Strip and logo sit a little inside the cautious Snapchat margins (top 192, bottom 340, sides 65) at her request.
+/* Fixed spot, 230px from the bottom and 70px wide (Razan, 17 Dec 2026). The logo sits a little inside the cautious Snapchat margins (top 192, bottom 340, sides 65) at her request.
    Text never enters the logo column: left 72 + logo 70 + 40 gap = --logo-col (182px). */
 .logo{position:absolute;left:72px;bottom:230px;width:70px;z-index:5}
 /* Company logo tile: on the photo, bottom-right, its lower edge at --co-y (set per template). */

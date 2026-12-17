@@ -91,5 +91,5 @@ def test_company_logo_and_strip(tmp_path: Path) -> None:
         headline="خبر", published=date(2026, 12, 17), photo=photo, company_logo=photo, strip="شراكة جديدة"
     )
     page = build_html(post, "1-blue-band")
-    assert 'class="co-logo"' in page and "شراكة جديدة" in page
+    assert 'class="co-logo"' in page and "شراكة جديدة" not in page  # no tags on the image
     assert 'class="co-logo"' not in build_html(post.model_copy(update={"company_logo": None}), "1-blue-band")

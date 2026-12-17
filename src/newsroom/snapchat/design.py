@@ -62,7 +62,9 @@ class SnapPost(BaseModel):
     published: date
     photo: Path
     company_logo: Path | None = None  # logo of the company the story is about, shown on the photo
-    strip: Strip | None = None  # defaults to settings.strip
+    strip: Strip | None = (
+        None  # category for the Slack caption; not printed on the image (Razan, 17 Dec 2026)
+    )
 
 
 @lru_cache
@@ -161,7 +163,6 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
         base_css=(TEMPLATES_DIR / "base.css").read_text(encoding="utf-8"),
         template_css=(TEMPLATES_DIR / f"{template}.css").read_text(encoding="utf-8"),
         photo=data_uri(post.photo),
-        strip=html.escape(post.strip or settings.strip),
         company_logo=(
             f'<div class="co-logo"><img src="{data_uri(post.company_logo)}" alt=""></div>'
             if post.company_logo
