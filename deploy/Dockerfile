@@ -14,8 +14,13 @@ COPY alembic.ini ./
 RUN uv sync --frozen --no-dev
 
 # Headless Chromium for the Snapchat news designs (1080×1920 PNGs), shared by all users.
+# Playwright's bundled Node needs libatomic1, which python:3.12-slim lacks; install it first
+# (otherwise: "libatomic.so.1: cannot open shared object file", exit 127).
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN /app/.venv/bin/playwright install --with-deps chromium
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && /app/.venv/bin/playwright install --with-deps chromium
 
 RUN useradd --create-home newsroom
 USER newsroom
