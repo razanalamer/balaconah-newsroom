@@ -2,6 +2,5 @@
 .photo{height:1150px}
 .text{position:absolute;top:1150px;left:0;right:0;bottom:0;background:var(--beige-l);color:var(--blue);padding:56px var(--m) 0 var(--logo-col)}
 .cap{margin-top:24px;color:var(--ink)}
-/* Smaller brand-logo box at the top right of the photo, flush with the edge,
-   just below Snapchat's top safe margin (192px) so the app's header never covers it. */
-.co-logo{top:192px;bottom:auto;left:auto;right:0;width:200px;height:100px;padding:16px 20px}
+/* Brand-logo box: base.css places it at the photo's bottom-left corner (left 0, flush with the photo's
+   bottom edge), back where it was (Razan, 18 Dec 2026). */
