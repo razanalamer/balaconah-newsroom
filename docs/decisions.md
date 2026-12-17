@@ -16,6 +16,7 @@
 | A11 | Hosting on Render (Blueprint in `render.yaml`): weekday cron job + Postgres 16 in Frankfurt, ≈ $7/month. Chosen 2026-12-01 because extend's Google Cloud access is unknown | Simplest managed option; can move to GCP later with the same image |
 | A12 | Social media scan (TikTok, Instagram, X) through Monid (monid.ai), pay per call, capped at $1 per run in code. Approved by Razan 2026-12-09 as a test on Monid's $1 free credit; funding it (≈ $5–20/month) needs a second OK once real costs are known | Razan wants hot topics caught within the first 1–2 days; social media moves before news sites |
 | A10 | Code lives in a private GitHub repo `balaconah-newsroom` under Razan's account. Approved 2026-12-01 | Razan's choice |
+| A13 | Snapchat news track: its own wider scope (all brand, influencer and business news; Saudi first, GCC second) and four 9:16 templates from the Balaconah design system in `templates/snapchat/`, rotated in order when publishing. Templates approved by Razan 2026-12-17 | Ready-to-publish visuals; rotation keeps the feed varied |
 
 ## Open (need Razan's approval)
 

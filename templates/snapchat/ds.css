@@ -1,0 +1,15 @@
+@font-face{font-family:Canela;font-weight:900;src:url(assets/fonts/CanelaArabic-Black.otf)}
+@font-face{font-family:Canela;font-weight:700;src:url(assets/fonts/CanelaArabic-Bold.otf)}
+@font-face{font-family:Canela;font-weight:500;src:url(assets/fonts/CanelaArabic-Medium.otf)}
+@font-face{font-family:Objektiv;font-weight:400;src:url(assets/fonts/ObjektivMk1Trial-Regular.ttf)}
+@font-face{font-family:Objektiv;font-weight:600;src:url(assets/fonts/ObjektivMk1Trial-SemiBold.ttf)}
+:root{--blue:#002da1;--orange:#f5511e;--green:#14b08e;--beige-l:#ede6d8;--paper:#f6f6f5;--ink:#141821;--rule:#dcdcda;--white:#fff;--m:72px}
+*{margin:0;padding:0;box-sizing:border-box}
+body{width:1080px;height:1920px;direction:rtl;font-family:Objektiv;position:relative;overflow:hidden;background:var(--paper)}
+.photo{position:absolute;left:0;right:0;top:0;background:url(photo.jpg) center/cover no-repeat}
+.strip{position:absolute;top:190px;right:var(--m);font-family:Canela;font-weight:900;color:#fff;font-size:64px;line-height:1;padding:22px 34px 30px;background:var(--orange)}
+h1{font-family:Canela;font-weight:900;font-size:80px;line-height:1.3}
+.cap{font-size:40px;line-height:1.75}
+.cap b,.cap strong{font-weight:600}
+.src{font-size:28px;line-height:1.6}
+.logo{position:absolute;left:var(--m);bottom:330px;width:110px}
