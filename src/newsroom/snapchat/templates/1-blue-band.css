@@ -1,4 +1,4 @@
-/* The only Snapchat template (Razan, 17 Dec 2026): photo always 1080×880 at the top, blue below. */
-.photo{height:880px}
-.text{position:absolute;top:880px;left:0;right:0;bottom:0;background:var(--blue);color:#fff;padding:56px var(--m) 0 var(--logo-col)}
+/* The only Snapchat template (Razan, 17 Dec 2026): photo always 1080×1000 at the top, blue below. */
+.photo{height:1000px}
+.text{position:absolute;top:1000px;left:0;right:0;bottom:0;background:var(--blue);color:#fff;padding:56px var(--m) 0 var(--logo-col)}
 .cap{margin-top:24px}

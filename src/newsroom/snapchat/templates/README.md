@@ -7,7 +7,7 @@ It adapts the 4:5 news templates in the Balaconah design system (claude.ai Desig
 
 | Template | Layout |
 |---|---|
-| `1-blue-band` | Photo always 1080×880 across the top, blue below with a white headline and caption |
+| `1-blue-band` | Photo always 1080×1000 across the top, blue below with a white headline and caption |
 
 Try one: `uv run newsroom snap render --headline "…" --photo photo.jpg`.
 
@@ -15,10 +15,10 @@ Try one: `uv run newsroom snap render --headline "…" --photo photo.jpg`.
 
 - **One template:** every post uses `1-blue-band` (the rotation code stays, with one template in the list).
 - **Snapchat safe area:** nothing important goes in the top 192px, the bottom 340px or the outer 65px on each side.
-- **Strip:** small (38px), top-right; one of «خبر تعيين», «خبر هوية», «شراكة جديدة», «أخبار».
+- **Strip:** small (38px), near the top-right corner (150px from the top, 48px from the right); one of «خبر تعيين», «خبر هوية», «شراكة جديدة», «أخبار».
 - **Headline** 60px, **caption** 38px. **No source line** on the image (the source goes in the Slack caption).
 - **Company logo:** a white tile on the photo, bottom-right, when the story is about one company.
-- **Balaconah logo:** 70px wide (smaller than the design system's 90px minimum, at Razan's request), 72px from the left, sitting on Snapchat's bottom margin line (340px from the bottom). Text never enters its column.
+- **Balaconah logo:** 70px wide (smaller than the design system's 90px minimum, at Razan's request), 72px from the left, 230px from the bottom (inside the cautious 340px Snapchat margin, at Razan's request). Text never enters its column.
 - Design-system rules apply: square corners, no shadows or gradients, Western numerals (61.4), «» around names, months written as words.
 
 ## Fonts
