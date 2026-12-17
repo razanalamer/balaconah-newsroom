@@ -1,0 +1,39 @@
+# Snapchat news track: design settings. Templates live in src/newsroom/snapchat/templates/.
+#
+# Fonts: each role lists faces in order of preference. A face is used only when ALL its files are found,
+# either in the package's assets/fonts/ or in the folder named by the SNAPCHAT_FONTS_DIR env var
+# (for licensed fonts that are kept out of the repo). Otherwise the next face is tried.
+# To switch the body text to a licensed Objektiv, add its files to SNAPCHAT_FONTS_DIR and move the
+# Objektiv entry to the top of `text`. No code change needed.
+fonts:
+  display:                       # headlines and the «أخبار» strip
+    - family: Canela Arabic      # Balaconah's headline face; used once licensed files are supplied
+      files: {900: CanelaArabic-Black.otf, 700: CanelaArabic-Bold.otf}
+    - family: IBM Plex Sans Arabic
+      files: {900: ibm-plex-sans-arabic-arabic-700-normal.woff2, 700: ibm-plex-sans-arabic-arabic-700-normal.woff2}
+  text:                          # captions and sources
+    - family: IBM Plex Sans Arabic   # free (SIL Open Font License); chosen by Razan 2026-12-17 until Objektiv is licensed
+      files: {400: ibm-plex-sans-arabic-arabic-400-normal.woff2, 600: ibm-plex-sans-arabic-arabic-600-normal.woff2}
+      latin_files: {400: ibm-plex-sans-arabic-latin-400-normal.woff2, 600: ibm-plex-sans-arabic-latin-600-normal.woff2}
+    - family: Objektiv Mk1       # needs a server/app licence from Dalton Maag before it goes first
+      files: {400: ObjektivMk1-Regular.ttf, 600: ObjektivMk1-SemiBold.ttf}
+
+templates:                       # the one template for all news (Razan, 17 Dec 2026; decision A17)
+  - beige
+
+schedule:                        # Razan, 17 Dec 2026 (decision A18)
+  days: [sun, mon, tue, wed, thu, fri, sat]   # all week, unlike the Sun–Thu main briefing
+  min_posts_per_day: 15
+  send_times_riyadh: ["06:00", "18:00"]   # twice a day, posts split across both runs (Razan, 18 Dec 2026, A21; morning time assumed)
+
+editorial:                       # Razan, 17-18 Dec 2026 (decision A20)
+  primary_region: saudi
+  secondary_regions: [kuwait, bahrain, qatar, oman]
+  excluded_regions: [uae]        # ALWAYS ignore UAE-centric news (stories set in or about the UAE)
+  mix: [business_and_brand, fun_pop_culture_and_brand]   # a healthy mix of both every day
+
+slack:                           # delivery (decision A14; mock-up approved by Razan 2026-12-18)
+  channel: "#balaconah-snapchat"   # private channel: the bot must be invited (/invite). SLACK_SNAPCHAT_CHANNEL overrides
+  photo_retention_days: 3        # photo/logo bytes kept this long for «تعديل»; the text is kept
+
+strip: أخبار                    # category strip; the design system allows only its four news strips

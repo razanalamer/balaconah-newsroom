@@ -17,6 +17,7 @@ from sqlalchemy import (
     Date,
     ForeignKey,
     Integer,
+    LargeBinary,
     Numeric,
     SmallInteger,
     Text,
@@ -206,3 +207,30 @@ class AgentCall(Base):
     stop_reason: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
+class SnapPostRow(Base):
+    """One Snapchat news post sent to Slack, kept so an editor can press «تعديل» and re-render it.
+
+    Photo and logo bytes are kept only a few days (``newsroom snap prune``); the text stays.
+    """
+
+    __tablename__ = "snap_posts"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    send_date: Mapped[date] = mapped_column(Date)  # Riyadh date of the send
+    slot: Mapped[str] = mapped_column(Text)  # "06:00" or "18:00" (Riyadh), from config/snapchat.yaml
+    position: Mapped[int] = mapped_column(SmallInteger)  # 1-based order within the send
+    total: Mapped[int] = mapped_column(SmallInteger)
+    headline: Mapped[str] = mapped_column(Text)
+    caption: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(Text, default="")
+    source_urls: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    template: Mapped[str] = mapped_column(Text)
+    photo: Mapped[bytes | None] = mapped_column(LargeBinary)
+    company_logo: Mapped[bytes | None] = mapped_column(LargeBinary)
+    slack_channel: Mapped[str | None] = mapped_column(Text)
+    slack_ts: Mapped[str | None] = mapped_column(Text)
+    slack_file_id: Mapped[str | None] = mapped_column(Text)
+    edited_by: Mapped[str | None] = mapped_column(Text)  # Slack user ID of the last editor
+    created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now(), onupdate=func.now())

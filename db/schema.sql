@@ -156,6 +156,32 @@ CREATE TABLE briefings (
   published_at    timestamptz
 );
 
+-- ── Snapchat posts sent to Slack (migration 0004) ────────────────────────
+-- Kept so an editor can press «تعديل» in Slack and re-render the post. Photo and logo bytes are
+-- cleared after a few days (`newsroom snap prune`); the text stays.
+CREATE TABLE snap_posts (
+  id              bigserial PRIMARY KEY,
+  send_date       date NOT NULL,                       -- Riyadh date of the send
+  slot            text NOT NULL,                       -- '06:00' or '18:00' Riyadh
+  position        smallint NOT NULL,                   -- 1-based order within the send
+  total           smallint NOT NULL,
+  headline        text NOT NULL,
+  caption         text NOT NULL DEFAULT '',
+  source          text NOT NULL DEFAULT '',
+  source_urls     text[] NOT NULL DEFAULT '{}',
+  template        text NOT NULL,
+  photo           bytea,                               -- prepared JPEG (dark margins trimmed)
+  company_logo    bytea,                               -- trimmed PNG
+  slack_channel   text,
+  slack_ts        text,
+  slack_file_id   text,
+  edited_by       text,                                -- Slack user ID of the last editor
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (send_date, slot, position)
+);
+CREATE INDEX snap_posts_slack_ts ON snap_posts (slack_channel, slack_ts);
+
 -- ── Balaconah archive (for "already covered?" and voice examples) ────────
 CREATE TABLE balaconah_archive (
   id              bigserial PRIMARY KEY,

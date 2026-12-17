@@ -41,6 +41,8 @@ class Env(BaseSettings):
     slack_briefing_channel: str | None = None
     slack_test_channel: str | None = None
     slack_ops_channel: str | None = None
+    slack_snapchat_channel: str | None = None  # overrides slack.channel in config/snapchat.yaml
+    slack_signing_secret: str | None = None  # verifies «تعديل» clicks sent to the Snapchat web service
 
     @field_validator("database_url")
     @classmethod

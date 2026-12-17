@@ -1,0 +1,6 @@
+/* The one Snapchat news template (Razan, 17 Dec 2026, decision A17): photo on top, beige text area below. */
+.photo{height:1150px}
+.text{position:absolute;top:1150px;left:0;right:0;bottom:0;background:var(--beige-l);color:var(--blue);padding:56px var(--m) 0 var(--logo-col)}
+.cap{margin-top:24px;color:var(--ink)}
+/* Brand-logo box: base.css places it at the photo's bottom-left corner (left 0, flush with the photo's
+   bottom edge), back where it was (Razan, 18 Dec 2026). */

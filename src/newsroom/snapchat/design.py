@@ -1,0 +1,220 @@
+"""Fill the Snapchat news templates and render them to 1080×1920 PNG.
+
+Deterministic code, no LLM: the Content Strategist (or an editor in Slack) supplies the words and the
+photo; this module lays them out in the approved template (config/snapchat.yaml) and takes a screenshot with
+headless Chromium. Templates rotate in a fixed order so two posts in a row never share a layout.
+"""
+
+from __future__ import annotations
+
+import base64
+import html
+import mimetypes
+import os
+import re
+from dataclasses import dataclass
+from datetime import date
+from functools import lru_cache
+from pathlib import Path
+from string import Template
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, Field
+
+from newsroom.config import CONFIG_DIR
+
+PACKAGE_DIR = Path(__file__).resolve().parent
+TEMPLATES_DIR = PACKAGE_DIR / "templates"
+ASSETS_DIR = PACKAGE_DIR / "assets"
+WIDTH, HEIGHT = 1080, 1920
+
+MONTHS_AR = (
+    "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+    "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
+)  # fmt: skip
+HINDI_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+NAME_RE = re.compile(r"«[^«»]+»")
+
+
+class FontFace(BaseModel):
+    family: str
+    files: dict[int, str]
+    latin_files: dict[int, str] = Field(default_factory=dict)
+
+
+class Schedule(BaseModel):
+    days: list[str] = Field(default_factory=lambda: ["sun", "mon", "tue", "wed", "thu", "fri", "sat"])
+    min_posts_per_day: int = Field(default=15, ge=1)
+    send_times_riyadh: list[str] = Field(default_factory=lambda: ["06:00", "18:00"])
+
+
+class Editorial(BaseModel):
+    """What the Snapchat newsroom covers (Razan, 17-18 Dec 2026); read by the future Snapchat agent."""
+
+    primary_region: str = "saudi"
+    secondary_regions: list[str] = Field(default_factory=lambda: ["kuwait", "bahrain", "qatar", "oman"])
+    excluded_regions: list[str] = Field(default_factory=lambda: ["uae"])
+    mix: list[str] = Field(default_factory=lambda: ["business_and_brand", "fun_pop_culture_and_brand"])
+
+
+class SlackDelivery(BaseModel):
+    channel: str = "#balaconah-snapchat"
+    photo_retention_days: int = Field(default=3, ge=1)
+
+
+class SnapchatSettings(BaseModel):
+    fonts: dict[str, list[FontFace]]
+    templates: list[str]
+    schedule: Schedule = Field(default_factory=Schedule)
+    editorial: Editorial = Field(default_factory=Editorial)
+    slack: SlackDelivery = Field(default_factory=SlackDelivery)
+    strip: str = "أخبار"
+
+
+# The only strips the Balaconah design system allows.
+Strip = Literal["خبر تعيين", "خبر هوية", "شراكة جديدة", "أخبار"]
+
+
+class SnapPost(BaseModel):
+    """The words and photo of one Snapchat news post."""
+
+    headline: str = Field(min_length=1)
+    caption: str = ""
+    source: str = ""  # e.g. «وكالة بلومبرغ»; kept for the Slack credit line, not printed on the image
+    published: date
+    photo: Path
+    company_logo: Path | None = None  # logo of the company the story is about, shown on the photo
+    strip: Strip | None = (
+        None  # category for the Slack caption; not printed on the image (Razan, 17 Dec 2026)
+    )
+
+
+@lru_cache
+def load_settings(path: Path = CONFIG_DIR / "snapchat.yaml") -> SnapchatSettings:
+    return SnapchatSettings.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
+def next_template(templates: list[str], last_used: str | None) -> str:
+    """Rotate through the configured templates, continuing from the last one used."""
+    if last_used not in templates:
+        return templates[0]
+    return templates[(templates.index(last_used) + 1) % len(templates)]
+
+
+def format_date_ar(d: date) -> str:
+    """Design-system date: Western numerals, month as a word, «م» suffix (17 ديسمبر 2026م)."""
+    return f"{d.day} {MONTHS_AR[d.month - 1]} {d.year}م"
+
+
+def clean_text(text: str) -> str:
+    """Western numerals only (the design system never mixes in ٠–٩), single spaces."""
+    return " ".join(text.translate(HINDI_DIGITS).split())
+
+
+# Numbers with a percent sign or currency, e.g. 93% or 535.6, kept left-to-right so 93% never shows as %93.
+PERCENT_RE = re.compile(r"\d[\d.,]*\s?%")
+
+
+def ltr_numbers(escaped: str) -> str:
+    return PERCENT_RE.sub(lambda m: f'<bdi dir="ltr">{m.group(0)}</bdi>', escaped)
+
+
+def headline_html(text: str) -> str:
+    return ltr_numbers(html.escape(clean_text(text), quote=False))
+
+
+def caption_html(text: str) -> str:
+    """Escape the caption and set every «name» in semibold, as the news templates do."""
+    escaped = html.escape(clean_text(text), quote=False)
+    return ltr_numbers(NAME_RE.sub(lambda m: f"<b>{m.group(0)}</b>", escaped))
+
+
+def data_uri(path: Path) -> str:
+    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+
+
+def _font_dirs() -> list[Path]:
+    extra = os.environ.get("SNAPCHAT_FONTS_DIR")
+    return ([Path(extra)] if extra else []) + [ASSETS_DIR / "fonts"]
+
+
+def _find(name: str) -> Path | None:
+    return next((d / name for d in _font_dirs() if (d / name).is_file()), None)
+
+
+@dataclass(frozen=True)
+class ResolvedFont:
+    family: str
+    css: str
+
+
+def resolve_font(role: str, faces: list[FontFace]) -> ResolvedFont:
+    """The first face whose files are all present, as @font-face rules with embedded data."""
+    for face in faces:
+        paths = {w: _find(f) for w, f in face.files.items()}
+        latin = {w: _find(f) for w, f in face.latin_files.items()}
+        if all(paths.values()) and all(latin.values()):
+            alias = f"snap-{role}"
+            rules = [
+                f"@font-face{{font-family:'{alias}';font-weight:{w};src:url('{data_uri(p)}')}}"
+                for w, p in paths.items()
+                if p
+            ] + [
+                f"@font-face{{font-family:'{alias}';font-weight:{w};unicode-range:U+0000-00FF;"
+                f"src:url('{data_uri(p)}')}}"
+                for w, p in latin.items()
+                if p
+            ]
+            return ResolvedFont(family=face.family, css="\n".join(rules))
+    raise FileNotFoundError(f"No font files found for the {role!r} role; check config/snapchat.yaml")
+
+
+def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None = None) -> str:
+    settings = settings or load_settings()
+    if template not in settings.templates:
+        raise ValueError(f"Unknown template {template!r}; expected one of {settings.templates}")
+    display = resolve_font("display", settings.fonts["display"])
+    text = resolve_font("text", settings.fonts["text"])
+    logo = "balaconah-logo-blue.png"  # blue logo on the beige template
+    co_logo = (
+        f'<div class="co-logo"><img src="{data_uri(post.company_logo)}" alt=""></div>'
+        if post.company_logo
+        else ""
+    )
+    page = Template((TEMPLATES_DIR / "page.html").read_text(encoding="utf-8"))
+    return page.substitute(
+        font_faces=display.css + "\n" + text.css,
+        font_display="'snap-display', sans-serif",
+        font_text="'snap-text', sans-serif",
+        base_css=(TEMPLATES_DIR / "base.css").read_text(encoding="utf-8"),
+        template_css=(TEMPLATES_DIR / f"{template}.css").read_text(encoding="utf-8"),
+        photo=data_uri(post.photo),
+        company_logo=co_logo,
+        headline=headline_html(post.headline),
+        caption=caption_html(post.caption),
+        logo=data_uri(ASSETS_DIR / "logos" / logo),
+    )
+
+
+def render_png(page_html: str, out: Path) -> Path:
+    """Screenshot the page at exactly 1080×1920 with headless Chromium."""
+    from playwright.sync_api import sync_playwright  # heavy import; only when rendering
+
+    executable = os.environ.get("CHROMIUM_EXECUTABLE") or None
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=executable)
+        try:
+            page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT}, device_scale_factor=1)
+            page.set_content(page_html, wait_until="load")
+            page.evaluate("document.fonts.ready")
+            page.screenshot(path=str(out), full_page=False)
+        finally:
+            browser.close()
+    return out
+
+
+def render_post(post: SnapPost, template: str, out: Path) -> Path:
+    return render_png(build_html(post, template), out)

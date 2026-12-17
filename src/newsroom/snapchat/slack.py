@@ -1,0 +1,425 @@
+"""Send Snapchat posts to Slack and re-render them from the «تعديل» window.
+
+Follows the Slack mock-up Razan approved on 18 Dec 2026: one intro message per send, then one message per
+post with its number, headline, caption, the designed image, a source line, and two buttons, «تعديل» and
+«تحميل الصورة». «تعديل» opens a window with the headline, caption, a new photo link and a new logo link.
+
+Block rendering is pure and unit-tested. Network work (Slack, photo downloads) goes through small
+functions that take their clients as arguments, so tests can pass fakes.
+"""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from functools import partial
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+import structlog
+from slack_sdk import WebClient
+from slack_sdk.errors import SlackApiError
+from sqlalchemy.orm import Session
+
+from newsroom.db.models import SnapPostRow
+from newsroom.snapchat.design import SnapPost, build_html, load_settings, render_png
+from newsroom.snapchat.photos import PhotoError, prepare_logo, prepare_photo
+
+log = structlog.get_logger()
+
+EDIT_ACTION = "snap_edit"
+DOWNLOAD_ACTION = "snap_download"
+EDIT_CALLBACK = "snap_edit_submit"
+RLM = "\u200f"  # keeps Arabic lines right-aligned in Slack even when they start with a number
+
+AR_WEEKDAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
+AR_MONTHS = [
+    "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+    "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
+]  # fmt: skip
+SLOT_NAMES = {"06:00": "الصباح", "18:00": "المساء"}
+
+# Copy limits for the edit window (Razan: headline about two lines, caption one sentence).
+MAX_HEADLINE = 90
+MAX_CAPTION = 160
+
+
+def day_label(d: date) -> str:
+    """«الجمعة 18 ديسمبر»: Western numerals, as in the design system and the approved mock-up."""
+    return f"{AR_WEEKDAYS[d.weekday()]} {d.day} {AR_MONTHS[d.month - 1]}"
+
+
+def slot_label(slot: str) -> str:
+    return SLOT_NAMES.get(slot, slot)
+
+
+def _esc(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _rtl(text: str) -> str:
+    return "\n".join(RLM + line if line else line for line in text.split("\n"))
+
+
+def _domain(url: str) -> str:
+    host = urlparse(url).netloc.lower()
+    return host.removeprefix("www.") or url
+
+
+def render_intro(send_date: date, slot: str, total: int) -> tuple[str, list[dict[str, Any]]]:
+    title = f"سناب بلكونة · {day_label(send_date)} · {slot_label(slot)}"
+    body = f"{total} منشورًا جاهزًا للنشر، تصلكم بالترتيب في الرسائل التالية."
+    blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": _rtl(f"*{_esc(title)}*\n{_esc(body)}")}}]
+    return title, blocks
+
+
+def render_post_blocks(
+    row_id: int,
+    position: int,
+    total: int,
+    headline: str,
+    caption: str,
+    source: str,
+    source_urls: Sequence[str],
+    file_id: str,
+    permalink: str,
+    edited_by: str | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    title = f"{position} من {total} · {headline}"
+    text = f"*{_esc(title)}*" + (f"\n{_esc(caption)}" if caption else "")
+    blocks: list[dict[str, Any]] = [
+        {"type": "section", "text": {"type": "mrkdwn", "text": _rtl(text)}},
+        {"type": "image", "slack_file": {"id": file_id}, "alt_text": headline[:2000]},
+    ]
+    credits = [f"<{u}|{_esc(_domain(u))}>" for u in source_urls[:3]] or ([_esc(source)] if source else [])
+    context = []
+    if credits:
+        context.append("المصدر: " + " · ".join(credits))
+    if edited_by:
+        context.append(f"عُدّل بواسطة <@{edited_by}>")
+    if context:
+        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": _rtl("\n".join(context))}]})
+    blocks.append(
+        {
+            "type": "actions",
+            "elements": [
+                {
+                    "type": "button",
+                    "action_id": EDIT_ACTION,
+                    "text": {"type": "plain_text", "text": "تعديل"},
+                    "value": str(row_id),
+                },
+                {
+                    "type": "button",
+                    "action_id": DOWNLOAD_ACTION,
+                    "text": {"type": "plain_text", "text": "تحميل الصورة"},
+                    "url": permalink,
+                },
+            ],
+        }
+    )
+    return title, blocks
+
+
+def edit_modal(row: SnapPostRow, channel: str) -> dict[str, Any]:
+    """The «تعديل» window, pre-filled with the post's current words (approved mock-up)."""
+
+    def text_input(
+        block_id: str, label: str, initial: str, hint: str, multiline: bool = False, optional: bool = False
+    ) -> dict[str, Any]:
+        element: dict[str, Any] = {"type": "plain_text_input", "action_id": "value", "multiline": multiline}
+        if initial:
+            element["initial_value"] = initial
+        return {
+            "type": "input",
+            "block_id": block_id,
+            "optional": optional,
+            "label": {"type": "plain_text", "text": label},
+            "hint": {"type": "plain_text", "text": hint},
+            "element": element,
+        }
+
+    def url_input(block_id: str, label: str, placeholder: str) -> dict[str, Any]:
+        return {
+            "type": "input",
+            "block_id": block_id,
+            "optional": True,
+            "label": {"type": "plain_text", "text": label},
+            "element": {
+                "type": "url_text_input",
+                "action_id": "value",
+                "placeholder": {"type": "plain_text", "text": placeholder},
+            },
+        }
+
+    return {
+        "type": "modal",
+        "callback_id": EDIT_CALLBACK,
+        "private_metadata": json.dumps({"id": row.id, "channel": channel}),
+        "title": {"type": "plain_text", "text": f"تعديل المنشور {row.position}"[:24]},
+        "submit": {"type": "plain_text", "text": "حفظ وإعادة التصميم"},
+        "close": {"type": "plain_text", "text": "إلغاء"},
+        "blocks": [
+            text_input("headline", "العنوان", row.headline, "سطران كحد أقصى"),
+            text_input("caption", "الوصف", row.caption, "جملة واحدة", multiline=True, optional=True),
+            url_input("photo_url", "رابط الصورة (اختياري)", "الصق رابط صورة جديدة"),
+            url_input("logo_url", "شعار الشركة (اختياري)", "الصق رابط شعار جديد"),
+        ],
+    }
+
+
+@dataclass
+class EditRequest:
+    row_id: int
+    channel: str
+    user: str
+    headline: str
+    caption: str
+    photo_url: str | None = None
+    logo_url: str | None = None
+    errors: dict[str, str] = field(default_factory=dict)
+
+
+def parse_submission(view: dict[str, Any], user: str) -> EditRequest:
+    """Read the window's fields; ``errors`` maps a block to an Arabic message shown under it."""
+    meta = json.loads(view["private_metadata"])
+    values = view["state"]["values"]
+
+    def get(block: str) -> str:
+        return str((values.get(block, {}).get("value", {}) or {}).get("value") or "").strip()
+
+    req = EditRequest(
+        row_id=int(meta["id"]),
+        channel=str(meta["channel"]),
+        user=user,
+        headline=" ".join(get("headline").split()),
+        caption=" ".join(get("caption").split()),
+        photo_url=get("photo_url") or None,
+        logo_url=get("logo_url") or None,
+    )
+    if not req.headline:
+        req.errors["headline"] = "العنوان مطلوب."
+    elif len(req.headline) > MAX_HEADLINE:
+        req.errors["headline"] = f"العنوان طويل ({len(req.headline)} حرفًا). الحد {MAX_HEADLINE} حرفًا تقريبًا."
+    if len(req.caption) > MAX_CAPTION:
+        req.errors["caption"] = (
+            f"الوصف طويل ({len(req.caption)} حرفًا). جملة واحدة لا تتجاوز {MAX_CAPTION} حرفًا."
+        )
+    for block, url in (("photo_url", req.photo_url), ("logo_url", req.logo_url)):
+        if url and urlparse(url).scheme not in {"http", "https"}:
+            req.errors[block] = "الرابط يجب أن يبدأ بـ https://"
+    return req
+
+
+# ── Rendering and Slack calls ────────────────────────────────────────────────────────────────────────
+
+
+def render_row_png(row: SnapPostRow, out: Path) -> Path:
+    """Design the post from the row's words and stored photo/logo bytes."""
+    if row.photo is None:
+        raise PhotoError("انتهت مدة حفظ الصورة الأصلية لهذا المنشور. أضف رابط صورة جديدة لإعادة التصميم.")
+    work = Path(tempfile.mkdtemp(prefix="snap-"))
+    photo = work / "photo.jpg"
+    photo.write_bytes(row.photo)
+    logo = None
+    if row.company_logo:
+        logo = work / "logo.png"
+        logo.write_bytes(row.company_logo)
+    post = SnapPost(
+        headline=row.headline,
+        caption=row.caption,
+        source=row.source,
+        published=row.send_date,
+        photo=photo,
+        company_logo=logo,
+    )
+    return render_png(build_html(post, row.template), out)
+
+
+def upload_png(client: WebClient, png: Path, title: str) -> tuple[str, str]:
+    """Upload the designed image (not shared to a channel yet); returns (file ID, permalink)."""
+    resp = client.files_upload_v2(file=str(png), filename=png.name, title=title[:250])
+    info = resp["file"]
+    return str(info["id"]), str(info.get("permalink") or info.get("url_private") or "")
+
+
+def _with_file_retry(call: Callable[[], Any], attempts: int = 6, wait: float = 2.0) -> Any:
+    """Slack needs a moment to process a new upload before a message can show it."""
+    for i in range(attempts):
+        try:
+            return call()
+        except SlackApiError as exc:
+            if (
+                exc.response.get("error") not in {"invalid_blocks", "invalid_blocks_format"}
+                or i == attempts - 1
+            ):
+                raise
+            time.sleep(wait)
+    return None
+
+
+def _post_message(client: WebClient, channel: str, text: str, blocks: list[dict[str, Any]]) -> Any:
+    return client.chat_postMessage(
+        channel=channel, text=text, blocks=blocks, unfurl_links=False, unfurl_media=False
+    )
+
+
+def _post_blocks(row: SnapPostRow, file_id: str, permalink: str) -> tuple[str, list[dict[str, Any]]]:
+    return render_post_blocks(
+        row.id,
+        row.position,
+        row.total,
+        row.headline,
+        row.caption,
+        row.source,
+        row.source_urls,
+        file_id,
+        permalink,
+        row.edited_by,
+    )
+
+
+@dataclass
+class OutgoingPost:
+    """One post to send: words plus raw photo and logo bytes (prepared and checked here)."""
+
+    headline: str
+    caption: str
+    photo: bytes
+    company_logo: bytes | None = None
+    source: str = ""
+    source_urls: list[str] = field(default_factory=list)
+
+
+def resolve_channel(override: str | None) -> str:
+    return (override or load_settings().slack.channel).lstrip("#")
+
+
+def send_posts(
+    session: Session,
+    client: WebClient,
+    channel: str,
+    posts: Sequence[OutgoingPost],
+    send_date: date,
+    slot: str,
+    template: str | None = None,
+) -> list[SnapPostRow]:
+    """Check every photo, design every post, then post the intro and one message per post.
+
+    Photos are checked first, so a low-quality photo stops the send before anything reaches Slack.
+    """
+    template = template or load_settings().templates[0]
+    prepared = []
+    for n, p in enumerate(posts, start=1):
+        try:
+            photo, info = prepare_photo(p.photo)
+            logo = prepare_logo(p.company_logo) if p.company_logo else None
+        except PhotoError as exc:
+            raise PhotoError(f"المنشور {n} («{p.headline[:40]}»): {exc}") from exc
+        if any(info.trimmed):
+            log.info("snap.photo_trimmed", position=n, trimmed=info.trimmed)
+        prepared.append((p, photo, logo))
+
+    total = len(prepared)
+    rows: list[SnapPostRow] = []
+    for n, (p, photo, logo) in enumerate(prepared, start=1):
+        row = SnapPostRow(
+            send_date=send_date,
+            slot=slot,
+            position=n,
+            total=total,
+            headline=p.headline,
+            caption=p.caption,
+            source=p.source,
+            source_urls=list(p.source_urls),
+            template=template,
+            photo=photo,
+            company_logo=logo,
+            slack_channel=channel,
+        )
+        session.add(row)
+        rows.append(row)
+    session.flush()  # assigns IDs for the «تعديل» buttons
+
+    with tempfile.TemporaryDirectory(prefix="snap-send-") as tmp:
+        pngs = [
+            render_row_png(r, Path(tmp) / f"{send_date:%Y%m%d}-{slot[:2]}-{r.position:02d}.png") for r in rows
+        ]
+        text, blocks = render_intro(send_date, slot, total)
+        client.chat_postMessage(channel=channel, text=text, blocks=blocks, unfurl_links=False)
+        for row, png in zip(rows, pngs, strict=True):
+            file_id, permalink = upload_png(client, png, row.headline)
+            fallback, post_blocks = _post_blocks(row, file_id, permalink)
+            resp = _with_file_retry(partial(_post_message, client, channel, fallback, post_blocks))
+            row.slack_ts = str(resp["ts"])
+            row.slack_channel = str(resp["channel"])
+            row.slack_file_id = file_id
+            session.flush()
+            log.info("snap.posted", position=row.position, ts=row.slack_ts)
+    return rows
+
+
+def fetch_bytes(url: str, http: httpx.Client) -> bytes:
+    try:
+        resp = http.get(url, follow_redirects=True, timeout=20.0)
+        resp.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise PhotoError("تعذّر تحميل الرابط. تأكد أنه رابط مباشر لملف صورة ومتاح للعامة.") from exc
+    return resp.content
+
+
+def apply_edit(
+    session: Session, client: WebClient, req: EditRequest, http: httpx.Client | None = None
+) -> SnapPostRow:
+    """Save the new words (and photo/logo), re-design the post and replace the image in its message."""
+    row = session.get(SnapPostRow, req.row_id)
+    if row is None or not row.slack_ts:
+        raise PhotoError("لم أجد هذا المنشور. ربما حُذف من قاعدة البيانات.")
+    own_http = http is None
+    http = http or httpx.Client(headers={"User-Agent": "BalaconahNewsroom/1.0"})
+    try:
+        if req.photo_url:
+            row.photo, _ = prepare_photo(fetch_bytes(req.photo_url, http))
+        if req.logo_url:
+            row.company_logo = prepare_logo(fetch_bytes(req.logo_url, http))
+    finally:
+        if own_http:
+            http.close()
+    row.headline, row.caption, row.edited_by = req.headline, req.caption, req.user
+    old_file = row.slack_file_id
+    with tempfile.TemporaryDirectory(prefix="snap-edit-") as tmp:
+        png = render_row_png(row, Path(tmp) / f"{row.send_date:%Y%m%d}-{row.slot[:2]}-{row.position:02d}.png")
+        file_id, permalink = upload_png(client, png, row.headline)
+    fallback, blocks = _post_blocks(row, file_id, permalink)
+    channel, ts = row.slack_channel or req.channel, str(row.slack_ts)
+    _with_file_retry(partial(client.chat_update, channel=channel, ts=ts, text=fallback, blocks=blocks))
+    row.slack_file_id = file_id
+    session.flush()
+    if old_file:
+        try:
+            client.files_delete(file=old_file)
+        except SlackApiError as exc:  # the old image is only clutter; never fail the edit for it
+            log.warning("snap.old_file_not_deleted", error=exc.response.get("error"))
+    log.info("snap.edited", row=row.id, user=req.user)
+    return row
+
+
+def prune_photos(session: Session, keep_days: int, now: datetime) -> int:
+    """Drop photo/logo bytes older than ``keep_days``; returns how many posts were pruned."""
+    from datetime import timedelta
+
+    from sqlalchemy import update
+
+    cutoff = (now - timedelta(days=keep_days)).date()
+    result = session.execute(
+        update(SnapPostRow)
+        .where(SnapPostRow.send_date < cutoff, SnapPostRow.photo.is_not(None))
+        .values(photo=None, company_logo=None)
+    )
+    return int(result.rowcount or 0)  # type: ignore[attr-defined]
