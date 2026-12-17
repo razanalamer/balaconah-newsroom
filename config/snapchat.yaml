@@ -22,3 +22,7 @@ templates:                       # only the blue template is used (Razan, 17 Dec
   - 1-blue-band
 
 strip: أخبار                    # category strip; the design system allows only its four news strips
+
+colour_options:                  # same layout, other backgrounds; shown to Razan 2026-12-17, not yet chosen
+  - 2-white
+  - 3-green

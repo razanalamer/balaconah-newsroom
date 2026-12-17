@@ -46,6 +46,7 @@ class FontFace(BaseModel):
 class SnapchatSettings(BaseModel):
     fonts: dict[str, list[FontFace]]
     templates: list[str]
+    colour_options: list[str] = Field(default_factory=list)  # under review, not used when publishing
     strip: str = "أخبار"
 
 
@@ -150,11 +151,12 @@ def resolve_font(role: str, faces: list[FontFace]) -> ResolvedFont:
 
 def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None = None) -> str:
     settings = settings or load_settings()
-    if template not in settings.templates:
-        raise ValueError(f"Unknown template {template!r}; expected one of {settings.templates}")
+    allowed = settings.templates + settings.colour_options
+    if template not in allowed:
+        raise ValueError(f"Unknown template {template!r}; expected one of {allowed}")
     display = resolve_font("display", settings.fonts["display"])
     text = resolve_font("text", settings.fonts["text"])
-    logo = "balaconah-logo-white.png"
+    logo = "balaconah-logo-blue.png" if template == "2-white" else "balaconah-logo-white.png"
     page = Template((TEMPLATES_DIR / "page.html").read_text(encoding="utf-8"))
     return page.substitute(
         font_faces=display.css + "\n" + text.css,
