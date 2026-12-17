@@ -17,7 +17,7 @@ Try one: `uv run newsroom snap render --headline "…" --photo photo.jpg`.
 - **Snapchat safe area:** nothing important goes in the top 192px, the bottom 340px or the outer 65px on each side.
 - **No tag/strip** on the image (Razan, 17 Dec 2026).
 - **Headline** 60px, **caption** 38px. **No source line** on the image (the source goes in the Slack caption).
-- **Company logo:** a white tile on the photo, always bottom-left, when the story is about one company.
+- **Company logo:** a white tile of the same size for every brand (260×130), flush with the photo's bottom-left corner, when the story is about one company.
 - **Balaconah logo:** 70px wide (smaller than the design system's 90px minimum, at Razan's request), 72px from the left, 120px from the bottom (inside the cautious 340px Snapchat margin, at Razan's request). Text never enters its column.
 - Design-system rules apply: square corners, no shadows or gradients, Western numerals (61.4), «» around names, months written as words.
 
