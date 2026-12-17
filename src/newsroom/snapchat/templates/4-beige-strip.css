@@ -1,0 +1,9 @@
+/* Trial template (Razan, 17 Dec 2026): beige for all news; a white band under the photo carries
+   the orange news-type label (right) and the company's logo (left); the text moves down under it. */
+:root{--band:130px}
+.photo{height:1150px}
+.news-strip{position:absolute;top:1150px;left:0;right:0;height:var(--band);background:#fff;z-index:4}
+.news-strip .label{position:absolute;right:var(--m);top:50%;transform:translateY(-50%);background:var(--orange);color:#fff;font-family:var(--font-text);font-weight:600;font-size:34px;line-height:1;padding:14px 24px 16px}
+.news-strip .co-logo{position:absolute;left:var(--m);top:14px;bottom:14px;height:auto;width:240px;padding:0;background:none;direction:ltr;justify-content:flex-start}
+.text{position:absolute;top:calc(1150px + var(--band));left:0;right:0;bottom:0;background:var(--beige-l);color:var(--blue);padding:52px var(--m) 0 var(--logo-col)}
+.cap{margin-top:24px;color:var(--ink)}
