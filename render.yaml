@@ -37,7 +37,7 @@ services:
     runtime: docker
     dockerfilePath: ./deploy/Dockerfile
     dockerContext: .
-    dockerCommand: sh -c "alembic upgrade head && newsroom snap serve"
+    dockerCommand: newsroom snap serve   # applies migrations, then serves (a quoted "sh -c ..." is not split by Render)
     plan: starter
     region: frankfurt
     branch: main
