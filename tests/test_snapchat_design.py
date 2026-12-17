@@ -75,3 +75,21 @@ def test_render_is_exactly_1080_by_1920(tmp_path: Path) -> None:
     header = out.read_bytes()[:24]
     width, height = int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
     assert (width, height) == (1080, 1920)
+
+
+def test_percentages_stay_left_to_right() -> None:
+    from newsroom.snapchat.design import caption_html, headline_html
+
+    assert '<bdi dir="ltr">93%</bdi>' in headline_html("دراسة: النسبة 93%")
+    assert '<bdi dir="ltr">55%</bdi>' in caption_html("من 55% إلى «الرياض»")
+
+
+def test_company_logo_and_strip(tmp_path: Path) -> None:
+    photo = tmp_path / "p.png"
+    photo.write_bytes(b"\x89PNG\r\n\x1a\n")
+    post = SnapPost(
+        headline="خبر", published=date(2026, 12, 17), photo=photo, company_logo=photo, strip="شراكة جديدة"
+    )
+    page = build_html(post, "1-blue-band")
+    assert 'class="co-logo"' in page and "شراكة جديدة" in page
+    assert 'class="co-logo"' not in build_html(post.model_copy(update={"company_logo": None}), "1-blue-band")

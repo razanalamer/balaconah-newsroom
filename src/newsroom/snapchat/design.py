@@ -17,6 +17,7 @@ from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from string import Template
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field
@@ -48,6 +49,10 @@ class SnapchatSettings(BaseModel):
     strip: str = "أخبار"
 
 
+# The only strips the Balaconah design system allows.
+Strip = Literal["خبر تعيين", "خبر هوية", "شراكة جديدة", "أخبار"]
+
+
 class SnapPost(BaseModel):
     """The words and photo of one Snapchat news post."""
 
@@ -56,6 +61,8 @@ class SnapPost(BaseModel):
     source: str = ""  # e.g. «وكالة بلومبرغ»
     published: date
     photo: Path
+    company_logo: Path | None = None  # logo of the company the story is about, shown on the photo
+    strip: Strip | None = None  # defaults to settings.strip
 
 
 @lru_cache
@@ -80,10 +87,22 @@ def clean_text(text: str) -> str:
     return " ".join(text.translate(HINDI_DIGITS).split())
 
 
+# Numbers with a percent sign or currency, e.g. 93% or 535.6, kept left-to-right so 93% never shows as %93.
+PERCENT_RE = re.compile(r"\d[\d.,]*\s?%")
+
+
+def ltr_numbers(escaped: str) -> str:
+    return PERCENT_RE.sub(lambda m: f'<bdi dir="ltr">{m.group(0)}</bdi>', escaped)
+
+
+def headline_html(text: str) -> str:
+    return ltr_numbers(html.escape(clean_text(text), quote=False))
+
+
 def caption_html(text: str) -> str:
     """Escape the caption and set every «name» in semibold, as the news templates do."""
     escaped = html.escape(clean_text(text), quote=False)
-    return NAME_RE.sub(lambda m: f"<b>{m.group(0)}</b>", escaped)
+    return ltr_numbers(NAME_RE.sub(lambda m: f"<b>{m.group(0)}</b>", escaped))
 
 
 def data_uri(path: Path) -> str:
@@ -143,8 +162,13 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
         base_css=(TEMPLATES_DIR / "base.css").read_text(encoding="utf-8"),
         template_css=(TEMPLATES_DIR / f"{template}.css").read_text(encoding="utf-8"),
         photo=data_uri(post.photo),
-        strip=html.escape(settings.strip),
-        headline=html.escape(clean_text(post.headline), quote=False),
+        strip=html.escape(post.strip or settings.strip),
+        company_logo=(
+            f'<div class="co-logo"><img src="{data_uri(post.company_logo)}" alt=""></div>'
+            if post.company_logo
+            else ""
+        ),
+        headline=headline_html(post.headline),
         caption=caption_html(post.caption),
         source=html.escape(source + format_date_ar(post.published), quote=False),
         logo=data_uri(ASSETS_DIR / "logos" / logo),
