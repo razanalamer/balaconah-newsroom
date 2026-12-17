@@ -2,12 +2,16 @@
 
 newsroom run [--dry-run]        full pipeline (dry run posts to the Slack test channel)
 newsroom sources check          fetch every configured feed once and report status
+newsroom snap render ...        design one Snapchat news post as a 1080×1920 PNG
 """
 
 from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Annotated
+from zoneinfo import ZoneInfo
 
 import structlog
 import typer
@@ -19,9 +23,13 @@ from newsroom.llm import LLM
 from newsroom.orchestration.editor_in_chief import EditorInChief, RunDeps, build_collectors
 from newsroom.publishing.slack import SlackPublisher
 
+RIYADH = ZoneInfo("Asia/Riyadh")
+
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 sources_app = typer.Typer(no_args_is_help=True)
 app.add_typer(sources_app, name="sources")
+snap_app = typer.Typer(no_args_is_help=True)
+app.add_typer(snap_app, name="snap")
 
 
 def _configure_logging() -> None:
@@ -144,3 +152,22 @@ def slack_check(
 
 if __name__ == "__main__":
     app()
+
+
+@snap_app.command("render")
+def snap_render(
+    headline: Annotated[str, typer.Option(help="Arabic headline, names inside «».")],
+    photo: Annotated[Path, typer.Option(exists=True, dir_okay=False, help="The story's photo.")],
+    caption: Annotated[str, typer.Option(help="One or two lines under the headline.")] = "",
+    source: Annotated[str, typer.Option(help="Source name, e.g. «وكالة بلومبرغ».")] = "",
+    template: Annotated[str | None, typer.Option(help="Template name; default: all four.")] = None,
+    out_dir: Annotated[Path, typer.Option(help="Where the PNGs go.")] = Path("outbox/snapchat"),
+) -> None:
+    """Design one Snapchat news post in Balaconah's templates (no Slack, no database)."""
+    from newsroom.snapchat.design import SnapPost, load_settings, render_post
+
+    post = SnapPost(
+        headline=headline, caption=caption, source=source, photo=photo, published=datetime.now(RIYADH).date()
+    )
+    for name in [template] if template else load_settings().templates:
+        typer.echo(render_post(post, name, out_dir / f"{name}.png"))

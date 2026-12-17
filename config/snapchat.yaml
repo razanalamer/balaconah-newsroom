@@ -1,0 +1,27 @@
+# Snapchat news track: design settings. Templates live in src/newsroom/snapchat/templates/.
+#
+# Fonts: each role lists faces in order of preference. A face is used only when ALL its files are found,
+# either in the package's assets/fonts/ or in the folder named by the SNAPCHAT_FONTS_DIR env var
+# (for licensed fonts that are kept out of the repo). Otherwise the next face is tried.
+# To switch the body text to a licensed Objektiv, add its files to SNAPCHAT_FONTS_DIR and move the
+# Objektiv entry to the top of `text`. No code change needed.
+fonts:
+  display:                       # headlines and the «أخبار» strip
+    - family: Canela Arabic      # Balaconah's headline face; used once licensed files are supplied
+      files: {900: CanelaArabic-Black.otf, 700: CanelaArabic-Bold.otf}
+    - family: IBM Plex Sans Arabic
+      files: {900: ibm-plex-sans-arabic-arabic-700-normal.woff2, 700: ibm-plex-sans-arabic-arabic-700-normal.woff2}
+  text:                          # captions and sources
+    - family: IBM Plex Sans Arabic   # free (SIL Open Font License); chosen by Razan 2026-12-17 until Objektiv is licensed
+      files: {400: ibm-plex-sans-arabic-arabic-400-normal.woff2, 600: ibm-plex-sans-arabic-arabic-600-normal.woff2}
+      latin_files: {400: ibm-plex-sans-arabic-latin-400-normal.woff2, 600: ibm-plex-sans-arabic-latin-600-normal.woff2}
+    - family: Objektiv Mk1       # needs a server/app licence from Dalton Maag before it goes first
+      files: {400: ObjektivMk1-Regular.ttf, 600: ObjektivMk1-SemiBold.ttf}
+
+templates:                       # rotated in this order when publishing (Razan, 2026-12-17)
+  - 1-blue-band
+  - 2-green-beige-card
+  - 3-paper-newspaper
+  - 4-photo-top-third-blue
+
+strip: أخبار                    # category strip; the design system allows only its four news strips

@@ -13,6 +13,10 @@ COPY migrations ./migrations
 COPY alembic.ini ./
 RUN uv sync --frozen --no-dev
 
+# Headless Chromium for the Snapchat news designs (1080×1920 PNGs), shared by all users.
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN /app/.venv/bin/playwright install --with-deps chromium
+
 RUN useradd --create-home newsroom
 USER newsroom
 ENV PATH="/app/.venv/bin:$PATH"
