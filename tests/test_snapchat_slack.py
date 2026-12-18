@@ -145,31 +145,33 @@ def test_edit_window_is_prefilled_and_round_trips() -> None:
     state = {
         "headline": {"value": {"value": "  عنوان   جديد "}},
         "caption": {"value": {"value": "وصف قصير."}},
-        "photo_url": {"value": {"value": "https://example.com/p.jpg"}},
-        "logo_url": {"value": {"value": None}},
-    }
+        "photo": {"value": {"type": "file_input", "files": [
+            {"id": "F9", "url_private_download": "https://files.slack.com/files-pri/T/F9/download/p.jpg"}]}},
+        "logo": {"value": {"type": "file_input", "files": []}},
+    }  # fmt: skip
     req = snap.parse_submission(
         {"private_metadata": view["private_metadata"], "state": {"values": state}}, "U9"
     )
     assert (req.row_id, req.channel, req.user) == (7, "C1", "U9")
-    assert (req.headline, req.photo_url, req.logo_url, req.errors) == (
+    assert view["blocks"][2]["element"]["type"] == "file_input"
+    assert view["blocks"][2]["element"]["max_files"] == 1
+    assert (req.headline, req.photo_file, req.logo_file, req.errors) == (
         "عنوان جديد",
-        "https://example.com/p.jpg",
+        "https://files.slack.com/files-pri/T/F9/download/p.jpg",
         None,
         {},
     )
 
 
-def test_edit_window_rejects_long_copy_and_bad_links() -> None:
+def test_edit_window_rejects_long_copy() -> None:
     state = {
         "headline": {"value": {"value": "كلمة " * 30}},
         "caption": {"value": {"value": "و" * 200}},
-        "photo_url": {"value": {"value": "ftp://x/y.jpg"}},
     }
     req = snap.parse_submission(
         {"private_metadata": json.dumps({"id": 1, "channel": "C"}), "state": {"values": state}}, "U"
     )
-    assert set(req.errors) == {"headline", "caption", "photo_url"}
+    assert set(req.errors) == {"headline", "caption"}
 
 
 # ── Send and edit flows ──────────────────────────────────────────────────────────────────────────────
@@ -270,9 +272,16 @@ def test_edit_redesigns_and_replaces_the_image(stub_render: list[SnapPostRow]) -
     session, slack = FakeSession(), FakeSlack()
     session.rows.append(row())
     new_photo = jpeg(1500, 1700, top_band=60)
-    http = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=new_photo)))
+    seen: list[str] = []
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        seen.append(req.headers.get("authorization", ""))
+        return httpx.Response(200, content=new_photo, headers={"content-type": "image/jpeg"})
+
+    http = httpx.Client(transport=httpx.MockTransport(answer))
+    slack.token = "xoxb-test"  # type: ignore[attr-defined]
     req = snap.EditRequest(row_id=7, channel="C1", user="U9", headline="عنوان مُعدّل", caption="وصف.",
-                           photo_url="https://example.com/new.jpg")  # fmt: skip
+                           photo_file="https://files.slack.com/files-pri/T/F9/download/new.jpg")  # fmt: skip
     r = snap.apply_edit(session, slack, req, http)  # type: ignore[arg-type]
     assert (r.headline, r.edited_by, r.slack_file_id) == ("عنوان مُعدّل", "U9", "F1")
     assert (
@@ -282,6 +291,7 @@ def test_edit_redesigns_and_replaces_the_image(stub_render: list[SnapPostRow]) -
     assert update["ts"] == "111.1" and update["blocks"][1]["slack_file"]["id"] == "F1"
     assert "<@U9>" in update["blocks"][2]["elements"][0]["text"]
     assert ("delete", {"file": "FOLD"}) in slack.calls
+    assert seen == ["Bearer xoxb-test"]  # the upload is fetched with the bot token
 
 
 def test_edit_with_an_unreachable_photo_changes_nothing(stub_render: list[SnapPostRow]) -> None:
@@ -289,13 +299,24 @@ def test_edit_with_an_unreachable_photo_changes_nothing(stub_render: list[SnapPo
     session.rows.append(row())
     http = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(404)))
     req = snap.EditRequest(row_id=7, channel="C1", user="U9", headline="جديد", caption="",
-                           photo_url="https://example.com/missing.jpg")  # fmt: skip
-    with pytest.raises(PhotoError, match="تعذّر تحميل الرابط"):
+                           photo_file="https://files.slack.com/files-pri/T/F9/download/x.jpg")  # fmt: skip
+    with pytest.raises(PhotoError, match="تعذّر تحميل الملف المرفوع"):
         snap.apply_edit(session, slack, req, http)  # type: ignore[arg-type]
     assert session.rows[0].headline == "«كنتاكي» تطلق قائمة «دكتور دوم»" and slack.calls == []
 
 
-def test_edit_after_the_photo_was_pruned_asks_for_a_new_link() -> None:
+def test_edit_without_files_read_scope_says_so(stub_render: list[SnapPostRow]) -> None:
+    session, slack = FakeSession(), FakeSlack()
+    session.rows.append(row())
+    page = httpx.Response(200, content=b"<html>sign in</html>", headers={"content-type": "text/html"})
+    http = httpx.Client(transport=httpx.MockTransport(lambda req: page))
+    req = snap.EditRequest(row_id=7, channel="C1", user="U9", headline="جديد", caption="",
+                           logo_file="https://files.slack.com/files-pri/T/F9/download/l.png")  # fmt: skip
+    with pytest.raises(PhotoError, match="files:read"):
+        snap.apply_edit(session, slack, req, http)  # type: ignore[arg-type]
+
+
+def test_edit_after_the_photo_was_pruned_asks_for_a_new_photo() -> None:
     with pytest.raises(PhotoError, match="انتهت مدة حفظ الصورة"):
         REAL_RENDER_ROW_PNG(row(photo=None), Path("unused.png"))
 
