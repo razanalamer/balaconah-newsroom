@@ -1,4 +1,4 @@
-# Launch set, Fri 18 Dec 2026: the approved v3 sample (15 posts).
+# Launch set, Fri 18 Dec 2026: the approved v3 sample (15 posts) plus 7 stories from 17 Dec.
 # Render shell: newsroom snap send --posts config/snapchat-launch/posts.yaml --slot 18:00
 - headline: "«كنتاكي» تطلق قائمة «دكتور دوم» في السعودية"
   caption: "برغر بخبز أسود ومجسمات «الكولونيل» احتفاءً بفيلم «أفنجرز: دومزداي»."
@@ -61,3 +61,28 @@
 - headline: "صفقات الفلل في السعودية تقفز 130% في نوفمبر"
   caption: "مقابل تراجع تداولات الأراضي على أساس سنوي."
   photo: 15-villas.jpg
+- headline: "«موسم الرياض» يرفع صورة المملكة لدى الزوار الدوليين إلى 93%"
+  caption: "مقارنة بـ55% قبل الموسم، بحسب دراسة جديدة."
+  photo: 16-riyadh-season.jpg
+  logo: 16-riyadh-season-logo.png
+- headline: "«آنيا تايلور جوي» ترتدي «آشي ستوديو» في جولة «ديون»"
+  caption: "من مجموعة خريف 2026 للمصمم السعودي «محمد آشي»."
+  photo: 17-ashi-studio.jpg
+  logo: 17-ashi-studio-logo.png
+- headline: "«تيك توك» تطلق مساعدًا ذكيًا لحملات المعلنين"
+  caption: "يساعد في إعداد الحملات واختيار صناع المحتوى المناسبين."
+  photo: 18-tiktok.jpg
+  logo: 18-tiktok-logo.png
+- headline: "«الخطوط الكويتية» ناقلًا رسميًا لـ«كأس السوبر السعودي»"
+  caption: "تقام البطولة في «الكويت» من 19 إلى 23 ديسمبر."
+  photo: 19-kuwait-airways.jpg
+  logo: 19-kuwait-airways-logo.png
+- headline: "تكريم «نون للمجوهرات» في جوائز الأزياء السعودية"
+  caption: "العلامة التي أسستها الأميرة «نورة الفيصل»."
+  photo: 20-nuun-jewels.jpg
+- headline: "«دجاج التنمية» يطلق علامة جديدة لخدمات الطعام"
+  caption: "«التنمية فود سوليوشنز» تخدم المطاعم والفنادق في الخليج."
+  photo: 21-tanmiah.jpg
+- headline: "السعودية تتصدر تمويل الشركات الناشئة في المنطقة"
+  caption: "535.6 مليون دولار جمعتها 33 شركة سعودية خلال أسبوع."
+  photo: 22-startup-funding.jpg
