@@ -42,7 +42,7 @@ Posts arrive in the approved layout: an intro message, then one message per post
 two buttons, «تعديل» and «تحميل الصورة». «تعديل» opens a window (headline, caption, new photo link, new logo
 link); on save the post is re-designed and its image replaced in the same message.
 
-1. Slack app → **OAuth & Permissions** → Bot Token Scopes → add `files:write` (next to `chat:write`) →
+1. Slack app → **OAuth & Permissions** → Bot Token Scopes → add `files:write` and `files:read` (next to `chat:write`; `files:read` lets «تعديل» read uploaded photos) →
    **Reinstall to Workspace**. The token stays the same.
 2. Slack app → **Basic Information** → copy the **Signing Secret** → Render → `balaconah-snapchat` →
    **Environment** → `SLACK_SIGNING_SECRET`.

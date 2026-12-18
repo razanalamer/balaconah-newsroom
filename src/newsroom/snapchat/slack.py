@@ -35,6 +35,7 @@ log = structlog.get_logger()
 
 EDIT_ACTION = "snap_edit"
 DOWNLOAD_ACTION = "snap_download"
+UPLOAD_FILETYPES = ("jpg", "jpeg", "png", "webp")
 EDIT_CALLBACK = "snap_edit_submit"
 RLM = "\u200f"  # keeps Arabic lines right-aligned in Slack even when they start with a number
 
@@ -156,16 +157,18 @@ def edit_modal(row: SnapPostRow, channel: str) -> dict[str, Any]:
             "element": element,
         }
 
-    def url_input(block_id: str, label: str, placeholder: str) -> dict[str, Any]:
+    def file_input(block_id: str, label: str, hint: str) -> dict[str, Any]:
         return {
             "type": "input",
             "block_id": block_id,
             "optional": True,
             "label": {"type": "plain_text", "text": label},
+            "hint": {"type": "plain_text", "text": hint},
             "element": {
-                "type": "url_text_input",
+                "type": "file_input",
                 "action_id": "value",
-                "placeholder": {"type": "plain_text", "text": placeholder},
+                "filetypes": list(UPLOAD_FILETYPES),
+                "max_files": 1,
             },
         }
 
@@ -179,8 +182,8 @@ def edit_modal(row: SnapPostRow, channel: str) -> dict[str, Any]:
         "blocks": [
             text_input("headline", "العنوان", row.headline, "سطران كحد أقصى"),
             text_input("caption", "الوصف", row.caption, "جملة واحدة", multiline=True, optional=True),
-            url_input("photo_url", "رابط الصورة (اختياري)", "الصق رابط صورة جديدة"),
-            url_input("logo_url", "شعار الشركة (اختياري)", "الصق رابط شعار جديد"),
+            file_input("photo", "صورة جديدة (اختياري)", "ارفع صورة JPG أو PNG بدقة عالية"),
+            file_input("logo", "شعار الشركة (اختياري)", "ارفع الشعار بصيغة PNG أو JPG"),
         ],
     }
 
@@ -192,8 +195,8 @@ class EditRequest:
     user: str
     headline: str
     caption: str
-    photo_url: str | None = None
-    logo_url: str | None = None
+    photo_file: str | None = None  # url_private_download of a file uploaded in the window
+    logo_file: str | None = None
     errors: dict[str, str] = field(default_factory=dict)
 
 
@@ -201,6 +204,13 @@ def parse_submission(view: dict[str, Any], user: str) -> EditRequest:
     """Read the window's fields; ``errors`` maps a block to an Arabic message shown under it."""
     meta = json.loads(view["private_metadata"])
     values = view["state"]["values"]
+
+    def uploaded(block: str) -> str | None:
+        files = (values.get(block, {}).get("value", {}) or {}).get("files") or []
+        if not files:
+            return None
+        f = files[0]
+        return str(f.get("url_private_download") or f.get("url_private") or "") or None
 
     def get(block: str) -> str:
         return str((values.get(block, {}).get("value", {}) or {}).get("value") or "").strip()
@@ -211,8 +221,8 @@ def parse_submission(view: dict[str, Any], user: str) -> EditRequest:
         user=user,
         headline=" ".join(get("headline").split()),
         caption=" ".join(get("caption").split()),
-        photo_url=get("photo_url") or None,
-        logo_url=get("logo_url") or None,
+        photo_file=uploaded("photo"),
+        logo_file=uploaded("logo"),
     )
     if not req.headline:
         req.errors["headline"] = "العنوان مطلوب."
@@ -222,9 +232,6 @@ def parse_submission(view: dict[str, Any], user: str) -> EditRequest:
         req.errors["caption"] = (
             f"الوصف طويل ({len(req.caption)} حرفًا). جملة واحدة لا تتجاوز {MAX_CAPTION} حرفًا."
         )
-    for block, url in (("photo_url", req.photo_url), ("logo_url", req.logo_url)):
-        if url and urlparse(url).scheme not in {"http", "https"}:
-            req.errors[block] = "الرابط يجب أن يبدأ بـ https://"
     return req
 
 
@@ -234,7 +241,9 @@ def parse_submission(view: dict[str, Any], user: str) -> EditRequest:
 def render_row_png(row: SnapPostRow, out: Path) -> Path:
     """Design the post from the row's words and stored photo/logo bytes."""
     if row.photo is None:
-        raise PhotoError("انتهت مدة حفظ الصورة الأصلية لهذا المنشور. أضف رابط صورة جديدة لإعادة التصميم.")
+        raise PhotoError(
+            "انتهت مدة حفظ الصورة الأصلية لهذا المنشور. ارفع صورة جديدة من «تعديل» لإعادة التصميم."
+        )
     work = Path(tempfile.mkdtemp(prefix="snap-"))
     photo = work / "photo.jpg"
     photo.write_bytes(row.photo)
@@ -385,6 +394,21 @@ def fetch_bytes(url: str, http: httpx.Client) -> bytes:
     return resp.content
 
 
+def fetch_slack_file(url: str, token: str, http: httpx.Client) -> bytes:
+    """Download a file someone uploaded in the «تعديل» window (needs the files:read scope)."""
+    try:
+        resp = http.get(
+            url, headers={"Authorization": f"Bearer {token}"}, follow_redirects=True, timeout=60.0
+        )
+        resp.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise PhotoError("تعذّر تحميل الملف المرفوع من Slack. حاول رفعه مرة أخرى.") from exc
+    if resp.headers.get("content-type", "").startswith("text/html"):
+        # Slack answers a missing scope with its sign-in page, not an error code
+        raise PhotoError("لا يملك التطبيق صلاحية قراءة الملفات المرفوعة (files:read).")
+    return resp.content
+
+
 def apply_edit(
     session: Session, client: WebClient, req: EditRequest, http: httpx.Client | None = None
 ) -> SnapPostRow:
@@ -395,10 +419,11 @@ def apply_edit(
     own_http = http is None
     http = http or httpx.Client(headers={"User-Agent": "BalaconahNewsroom/1.0"})
     try:
-        if req.photo_url:
-            row.photo, _ = prepare_photo(fetch_bytes(req.photo_url, http))
-        if req.logo_url:
-            row.company_logo = prepare_logo(fetch_bytes(req.logo_url, http))
+        token = str(getattr(client, "token", "") or "")
+        if req.photo_file:
+            row.photo, _ = prepare_photo(fetch_slack_file(req.photo_file, token, http))
+        if req.logo_file:
+            row.company_logo = prepare_logo(fetch_slack_file(req.logo_file, token, http))
     finally:
         if own_http:
             http.close()

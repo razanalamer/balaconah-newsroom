@@ -76,7 +76,7 @@ def prepare_photo(data: bytes) -> tuple[bytes, PhotoInfo]:
         opened = Image.open(io.BytesIO(data))
         opened.load()
     except Exception as exc:  # noqa: BLE001
-        raise PhotoError("تعذّر فتح الصورة. تأكد أن الرابط يؤدي إلى ملف صورة مباشرة.") from exc
+        raise PhotoError("تعذّر فتح الصورة. تأكد أن الملف صورة JPG أو PNG.") from exc
     img: Image.Image = ImageOps.exif_transpose(opened).convert("RGB")
     left, top, right, bottom = dark_band_edges(img)
     if any((left, top, right, bottom)):
@@ -98,7 +98,7 @@ def prepare_logo(data: bytes) -> bytes:
         opened = Image.open(io.BytesIO(data))
         opened.load()
     except Exception as exc:  # noqa: BLE001
-        raise PhotoError("تعذّر فتح الشعار. استخدم رابط PNG أو JPG مباشر.") from exc
+        raise PhotoError("تعذّر فتح الشعار. استخدم ملف PNG أو JPG.") from exc
     img: Image.Image = opened.convert("RGBA")
     alpha_box = img.getchannel("A").getbbox()
     if alpha_box:
