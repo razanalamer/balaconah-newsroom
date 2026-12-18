@@ -1,0 +1,63 @@
+# Launch set, Fri 18 Dec 2026: the approved v3 sample (15 posts).
+# Render shell: newsroom snap send --posts config/snapchat-launch/posts.yaml --slot 18:00
+- headline: "«كنتاكي» تطلق قائمة «دكتور دوم» في السعودية"
+  caption: "برغر بخبز أسود ومجسمات «الكولونيل» احتفاءً بفيلم «أفنجرز: دومزداي»."
+  photo: 01-kfc-doom.jpg
+  logo: 01-kfc-doom-logo.png
+- headline: "«صندوق الاستثمارات العامة» يطلق «سافي إنترتينمنت»"
+  caption: "بقيادة «أندرو ويلسون»، وتضم «إلكترونيك آرتس» تحت مظلتها."
+  photo: 02-savvy.jpg
+  logo: 02-savvy-logo.png
+- headline: "«إم بي سي ميديا سوليوشنز» تعيّن «فهد المغربي» رئيسًا تنفيذيًا"
+  caption: "قاد «تيك توك» في السعودية سابقًا، وينضم من «دبليو بي بي ميديا»."
+  photo: 03-mbc-media-solutions.jpg
+  logo: 03-mbc-media-solutions-logo.png
+  source_urls: ["https://english.alarabiya.net/views/business/media/2026/12/17/mbc-media-solutions-appoints-fahad-almaghrabi-as-new-ceo"]
+- headline: "«ديون 3» يواجه «أفنجرز: دومزداي» في شباك التذاكر"
+  caption: "مواجهة «دونزداي» بعد حجوزات مسبقة تجاوزت 100 مليون دولار."
+  photo: 04-dunesday.jpg
+- headline: "«مياه الهلال» شراكة بـ450 مليون ريال مع «صحتين»"
+  caption: "عقد لخمس سنوات بطاقة 40 مليون عبوة شهريًا."
+  photo: 05-hilal-water.jpg
+  logo: 05-hilal-water-logo.png
+  source_urls: ["https://www.aleqt.com/%D8%A7%D9%84%D8%A3%D8%AE%D8%A8%D8%A7%D8%B1/450-%D9%85%D9%84%D9%8A%D9%88%D9%86-%D8%B1%D9%8A%D8%A7%D9%84-%D9%82%D9%8A%D9%85%D8%A9-%D8%B4%D8%B1%D8%A7%D9%83%D8%A9-%D8%B5%D8%AD%D8%AA%D9%8A%D9%86-%D9%84%D9%84%D9%85%D9%8A%D8%A7%D9%87-%D8%A7%D9%84%D9%85%D8%B9%D8%A8%D8%A3%D8%A9-%D9%85%D8%B9-%D8%A7%D9%84%D9%87%D9%84%D8%A7%D9%84-%D8%A7%D9%84%D8%B3%D8%B9%D9%88%D8%AF%D9%8A-17704"]
+- headline: "«طيران الرياض» تتسلم أولى طائراتها ضيقة البدن من «أفيليس»"
+  caption: "تسلمتها في 11 ديسمبر ضمن خطة توسيع أسطولها."
+  photo: 06-riyadh-air.jpg
+  logo: 06-riyadh-air-logo.png
+- headline: "«شيك شاك» و«بوب مارت» يطلقان وجبة «نيوتا»"
+  caption: "مقتنيات حصرية جديدة كل أسبوع حتى 4 يناير في مطاعمها بالكويت."
+  photo: 07-shake-shack-pop-mart.jpg
+  logo: 07-shake-shack-pop-mart-logo.png
+- headline: "«إس إيه بي» تطلق برنامجًا لتطوير كبار القيادات السعودية"
+  caption: "توسّع جهودها من المهارات التقنية إلى القيادة التنفيذية."
+  photo: 08-sap.jpg
+  logo: 08-sap-logo.png
+- headline: "شركة «منزل» السعودية تجمع 61.4 مليون دولار"
+  caption: "جولة بقيادة «بيكو كابيتال» لتوسيع خدمات سكن العاملين."
+  photo: 09-mnzil.jpg
+  logo: 09-mnzil-logo.png
+  source_urls: ["https://waya.media/arabi/%D9%85%D9%86%D8%B2%D9%84-%D8%A7%D9%84%D8%B3%D8%B9%D9%88%D8%AF%D9%8A%D8%A9-%D8%AA%D8%AC%D9%85%D8%B9-61-4-%D9%85%D9%84%D9%8A%D9%88%D9%86-%D8%AF%D9%88%D9%84%D8%A7%D8%B1-%D9%81%D9%8A-%D8%AC/"]
+- headline: "شركة «هيوماين» توقّع عقدين لتشغيل مراكز بياناتها"
+  caption: "ست محطات كهرباء متنقلة لتشغيل مراكز الذكاء الاصطناعي قبل اكتمال المحطات الدائمة."
+  photo: 10-humain.jpg
+  logo: 10-humain-logo.png
+- headline: "«المنتدى السعودي للإعلام» يطلق «مختبر الإعلام»"
+  caption: "مبادرة ضمن نسخة 2027 من المنتدى لتعزيز التغطية المتخصصة."
+  photo: 11-media-lab.jpg
+  source_urls: ["https://www.aleqt.com/%D8%A7%D9%84%D8%A3%D8%AE%D8%A8%D8%A7%D8%B1/%D8%A7%D9%84%D9%85%D9%86%D8%AA%D8%AF%D9%89-%D8%A7%D9%84%D8%B3%D8%B9%D9%88%D8%AF%D9%8A-%D9%84%D9%84%D8%A5%D8%B9%D9%84%D8%A7%D9%85-%D9%8A%D8%B7%D9%84%D9%82-%D9%85%D8%AE%D8%AA%D8%A8%D8%B1-%D8%A7%D9%84%D8%A5%D8%B9%D9%84%D8%A7%D9%85-%D9%84%D8%A8%D9%86%D8%A7%D8%A1-%D8%A5%D8%B9%D9%84%D8%A7%D9%85-%D8%B3%D8%B9%D9%88%D8%AF%D9%8A-%D9%85%D8%AA%D8%AE%D8%B5%D8%B5-17696"]
+- headline: "«تي بي دبليو إيه رعد» الوكالة الأكثر تتويجًا في المنطقة"
+  caption: "حصدت 5 ذهبيات في جوائز «وكالة العام» من «كامبين الشرق الأوسط»."
+  photo: 12-tbwa-raad.jpg
+  logo: 12-tbwa-raad-logo.png
+  source_urls: ["https://roastbrief.us/tbwaraad-named-best-integrated-marketing-agency-and-best-holding-company-network-uae-at-campaign-middle-east-agency-of-the-year-2026/"]
+- headline: "«ستارت سمارت» تحتفل بعشر سنوات من دعم رواد الأعمال"
+  caption: "أطلقتها «مجتمع جميل»، ووقّعت مذكرة تفاهم مع «اتحاد الغرف السعودية»."
+  photo: 13-start-smart.jpg
+  logo: 13-start-smart-logo.png
+- headline: "«العيون الساهرة» يكتسح شباك التذاكر السعودي"
+  caption: "32.9 مليون ريال في أسبوعه الثاني، والأفلام السعودية تحصد 84% من الإيرادات."
+  photo: 14-al-oyoun-al-sahera.jpg
+- headline: "صفقات الفلل في السعودية تقفز 130% في نوفمبر"
+  caption: "مقابل تراجع تداولات الأراضي على أساس سنوي."
+  photo: 15-villas.jpg
