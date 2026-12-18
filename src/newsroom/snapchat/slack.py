@@ -72,9 +72,20 @@ def _domain(url: str) -> str:
     return host.removeprefix("www.") or url
 
 
+def _count_posts(n: int) -> str:
+    """«N منشورًا جاهزًا» in correct Arabic counting grammar for any N."""
+    if n == 1:
+        return "منشور واحد جاهز"
+    if n == 2:
+        return "منشوران جاهزان"
+    if 3 <= n % 100 <= 10:
+        return f"{n} منشورات جاهزة"
+    return f"{n} منشورًا جاهزًا"
+
+
 def render_intro(send_date: date, slot: str, total: int) -> tuple[str, list[dict[str, Any]]]:
     title = f"سناب بلكونة · {day_label(send_date)} · {slot_label(slot)}"
-    body = f"{total} منشورًا جاهزًا للنشر، تصلكم بالترتيب في الرسائل التالية."
+    body = f"{_count_posts(total)} للنشر، تصلكم بالترتيب في الرسائل التالية."
     blocks = [{"type": "section", "text": {"type": "mrkdwn", "text": _rtl(f"*{_esc(title)}*\n{_esc(body)}")}}]
     return title, blocks
 
