@@ -87,7 +87,21 @@ def test_intro_names_the_day_slot_and_count() -> None:
     text, blocks = snap.render_intro(date(2026, 12, 18), "06:00", 8)
     assert text == "سناب بلكونة · الجمعة 18 ديسمبر · الصباح"
     body = blocks[0]["text"]["text"]
-    assert body.startswith(RLM) and "8 منشورًا جاهزًا للنشر" in body
+    assert body.startswith(RLM) and "8 منشورات جاهزة للنشر" in body
+
+
+@pytest.mark.parametrize(
+    ("n", "phrase"),
+    [
+        (1, "منشور واحد جاهز"),
+        (2, "منشوران جاهزان"),
+        (10, "10 منشورات جاهزة"),
+        (15, "15 منشورًا جاهزًا"),
+        (103, "103 منشورات جاهزة"),
+    ],
+)
+def test_intro_count_grammar(n: int, phrase: str) -> None:
+    assert f"{phrase} للنشر" in snap.render_intro(date(2026, 12, 18), "18:00", n)[1][0]["text"]["text"]
 
 
 def test_post_message_has_number_image_source_and_both_buttons() -> None:
