@@ -198,6 +198,18 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
     )
 
 
+# Keeps one post's render well inside a 512 MB Render instance (the full launch set ran out of memory).
+_LEAN_CHROMIUM_ARGS = (
+    "--single-process",
+    "--no-zygote",
+    "--disable-gpu",
+    "--disable-dev-shm-usage",
+    "--disable-extensions",
+    "--disable-background-networking",
+    "--js-flags=--max-old-space-size=128",
+)
+
+
 def render_png(page_html: str, out: Path) -> Path:
     """Screenshot the page at exactly 1080×1920 with headless Chromium."""
     from playwright.sync_api import sync_playwright  # heavy import; only when rendering
@@ -205,7 +217,7 @@ def render_png(page_html: str, out: Path) -> Path:
     executable = os.environ.get("CHROMIUM_EXECUTABLE") or None
     out.parent.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=executable)
+        browser = p.chromium.launch(executable_path=executable, args=list(_LEAN_CHROMIUM_ARGS))
         try:
             page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT}, device_scale_factor=1)
             page.set_content(page_html, wait_until="load")
