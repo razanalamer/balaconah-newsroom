@@ -474,6 +474,12 @@ def snap_revise(
             attached = [fetch_slack_file(u, env.slack_bot_token, deps.http) for u in file or []]
             plan = revise_post(s, config, opts, deps, row, text, attached)
             if not plan.is_edit_request:
+                if plan.is_praise:  # a compliment: ❤ instead of 👀 (Razan, 19 Dec 2026)
+                    for call, name in ((client.reactions_remove, "eyes"), (client.reactions_add, "heart")):
+                        try:
+                            call(channel=channel, timestamp=ts, name=name)
+                        except Exception:  # noqa: BLE001, S112 - reactions are only a courtesy
+                            continue
                 typer.echo("not an edit request")
                 return
             req = EditRequest(

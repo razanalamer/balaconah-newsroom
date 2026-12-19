@@ -16,7 +16,7 @@ from newsroom.snapchat import agent as ag
 from newsroom.snapchat import revise as rv
 from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP, before_after, fit_photo
 from newsroom.snapchat.rebrand import BG, RebrandLayout
-from newsroom.snapchat.server import edit_reply
+from newsroom.snapchat.server import edit_reply, is_praise
 
 
 def jpeg(w: int, h: int, colour: tuple[int, int, int] = (5, 10, 60)) -> bytes:
@@ -181,3 +181,10 @@ def test_attached_picture_becomes_the_photo() -> None:
     rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "استخدم هذي", attached=[mine])  # type: ignore[arg-type]
     img = Image.open(io.BytesIO(r.photo or b"")).convert("RGB")
     assert img.getpixel((5, img.height // 2))[0] > 90  # the attached picture's colour, not the old navy
+
+
+def test_praise_gets_a_heart_not_an_edit() -> None:
+    for t in ["حلو", "حلو مره", "يعطيك العافية", "شطور 😍", "Nice!", "❤️❤️", "كفو", "أبدعت", "شاطرين", "شاطرة"]:
+        assert is_praise(t), t
+    for t in ["حلو بس كبّر الشعار", "غيّر العنوان", "الشعارات ناقصة", "حلو، خل الصورة كاملة"]:
+        assert not is_praise(t), t
