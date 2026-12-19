@@ -153,10 +153,6 @@ def slack_check(
     raise typer.Exit(code=1 if bad else 0)
 
 
-if __name__ == "__main__":
-    app()
-
-
 @snap_app.command("render")
 def snap_render(
     headline: Annotated[str, typer.Option(help="Arabic headline, names inside «».")],
@@ -398,3 +394,8 @@ def snap_prune() -> None:
     with session_scope() as s:
         n = prune_photos(s, days, datetime.now(RIYADH))
     typer.echo(f"pruned photos from {n} posts older than {days} days")
+
+
+# Last, so every command above is registered (`snap run` starts `python -m newsroom.cli snap prepare`).
+if __name__ == "__main__":
+    app()

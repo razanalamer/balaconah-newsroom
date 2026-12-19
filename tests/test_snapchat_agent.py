@@ -246,3 +246,13 @@ def test_snap_run_dry_run_prepares_in_a_child_process(tmp_path, monkeypatch) -> 
     assert result.exit_code == 0, result.output
     assert calls and calls[0][3:5] == ["snap", "prepare"]
     assert "/preview/" in result.output and "01.png" in result.output
+
+
+def test_python_m_newsroom_cli_knows_every_snap_command() -> None:
+    import subprocess
+    import sys
+
+    out = subprocess.run(
+        [sys.executable, "-m", "newsroom.cli", "snap", "--help"], capture_output=True, text=True, check=True
+    ).stdout
+    assert "prepare" in out and "run" in out
