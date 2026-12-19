@@ -95,13 +95,19 @@ def test_white_logos_are_refused() -> None:
 
 
 class FakeLLM:
-    def __init__(self, picks: list[ag.SnapPick]) -> None:
+    def __init__(self, picks: list[ag.SnapPick], text_on_top: bool = False) -> None:
         self.picks = picks
-        self.user = ""
+        self.user: Any = ""
+        self.text_on_top = text_on_top
+        self.checks = 0
 
     def parse(
-        self, *, agent: str, system: list[str], user: str, output_model: Any, session: Any, run_id: Any
+        self, *, agent: str, system: list[str], user: Any, output_model: Any, session: Any, run_id: Any
     ) -> Any:
+        if agent == "snapchat_photo_check":
+            assert user[0]["type"] == "image" and output_model is ag.TopBandCheck
+            self.checks += 1
+            return ag.TopBandCheck(has_text=self.text_on_top)
         assert agent == "snapchat_editor" and "UAE" in system[0]
         self.user = user
         return ag.SnapSelection(picks=self.picks)
@@ -177,6 +183,24 @@ def test_full_run_skips_stories_without_a_good_photo() -> None:
     assert all(p.logo_found for p in out)  # KFC from the library, NewCo from its website
     assert out[1].post.source_urls == ["https://pub.com/newco"]
     assert "[1]" in llm.user and "evening" in llm.user
+    assert llm.checks == 2  # every published photo had its top band checked for text
+
+    # A photo with text under Snapchat's top buttons is never used (Razan, 19 Dec 2026).
+    texty = FakeLLM(picks, text_on_top=True)
+    deps.llm = texty
+    assert ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19)) == []  # type: ignore[arg-type]
+
+
+def test_top_band_matches_the_templates_crop() -> None:
+    from newsroom.snapchat.photos import SNAP_SAFE_TOP, top_band
+
+    img = Image.new("RGB", (2000, 1150), (255, 255, 255))
+    img.paste((0, 0, 0), (0, 0, 2000, 100))  # dark strip at the very top
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    band = Image.open(io.BytesIO(top_band(buf.getvalue())))
+    assert band.size == (1080, SNAP_SAFE_TOP + 48)
+    assert band.getpixel((540, 20))[0] < 40 and band.getpixel((540, 200))[0] > 215
 
 
 def test_bing_links_and_big_photos_are_handled() -> None:

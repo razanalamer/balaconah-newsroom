@@ -41,10 +41,10 @@ from newsroom.collectors.monid import build_monid_collector
 from newsroom.collectors.rss import GoogleNewsCollector, RSSCollector
 from newsroom.config import CONFIG_DIR, Config, SocialOpts
 from newsroom.db.models import SnapPostRow
-from newsroom.llm import LLMProtocol
+from newsroom.llm import LLMError, LLMProtocol
 from newsroom.schemas import RawItemIn
 from newsroom.snapchat.design import LEAN_CHROMIUM_ARGS
-from newsroom.snapchat.photos import PhotoError, prepare_logo, prepare_photo
+from newsroom.snapchat.photos import SNAP_SAFE_TOP, PhotoError, prepare_logo, prepare_photo, top_band
 from newsroom.snapchat.slack import OutgoingPost
 
 log = structlog.get_logger()
@@ -115,6 +115,13 @@ class SnapPick(BaseModel):
 
 class SnapSelection(BaseModel):
     picks: list[SnapPick] = Field(description="Best first. No two picks about the same story.")
+
+
+class TopBandCheck(BaseModel):
+    has_text: bool = Field(
+        description="True if ANY text is visible in the strip: words, letters, numbers, a logo wordmark, "
+        "a caption, a sign, a screenshot or a watermark, in any language and of any size."
+    )
 
 
 # ── Candidates ──────────────────────────────────────────────────────────────────────────────────────
@@ -344,8 +351,46 @@ def bigger_variants(url: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def best_photo(urls: Sequence[str], http: httpx.Client, max_upscale: float) -> tuple[bytes, str] | None:
-    """The first candidate (in order, bigger variants first) that passes the photo checks."""
+TOP_TEXT_PROMPT = (
+    f"This strip is the top {SNAP_SAFE_TOP}px (plus a small margin) of a Snapchat news story's photo. "
+    "Snapchat's own buttons cover it, so no text may appear there. Is any text visible in it?"
+)
+
+
+def top_has_text(llm: LLMProtocol, session: Session, photo: bytes) -> bool:
+    """Ask Claude whether the part of the photo under Snapchat's top buttons shows any text."""
+    data = base64.standard_b64encode(top_band(photo)).decode()
+    try:
+        check = llm.parse(
+            agent="snapchat_photo_check",
+            system=[
+                "You check news photos for a Snapchat publisher. Answer only about the image you are given."
+            ],
+            user=[
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
+                {"type": "text", "text": TOP_TEXT_PROMPT},
+            ],
+            output_model=TopBandCheck,
+            session=session,
+            run_id=None,
+        )
+    except LLMError as exc:  # unchecked photos are not published: treat as failing the check
+        log.warning("snap.agent.top_check_failed", error=str(exc)[:200])
+        return True
+    return check.has_text
+
+
+def best_photo(
+    urls: Sequence[str],
+    http: httpx.Client,
+    max_upscale: float,
+    text_on_top: Callable[[bytes], bool] | None = None,
+) -> tuple[bytes, str] | None:
+    """The first candidate (in order, bigger variants first) that passes the photo checks.
+
+    ``text_on_top`` rejects a photo with text where Snapchat's top buttons would cover it; the next
+    candidate photo is tried instead (Razan, 19 Dec 2026).
+    """
     for u in urls[:8]:
         for v in bigger_variants(u):
             try:
@@ -353,9 +398,12 @@ def best_photo(urls: Sequence[str], http: httpx.Client, max_upscale: float) -> t
                 if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image"):
                     continue
                 photo, _ = prepare_photo(resp.content, max_upscale=max_upscale)
-                return photo, v
             except (httpx.HTTPError, PhotoError):
                 continue
+            if text_on_top is not None and text_on_top(photo):
+                log.info("snap.agent.text_on_top", url=v[:200])
+                break  # same picture in another size would fail too; try the next one
+            return photo, v
     return None
 
 
@@ -611,7 +659,12 @@ def prepare_posts(
         except Exception as exc:  # noqa: BLE001
             log.info("snap.agent.page_failed", ref=pick.ref, error=str(exc)[:200])
             continue
-        got = best_photo(photo_urls, deps.http, opts.max_photo_upscale)
+        got = best_photo(
+            photo_urls,
+            deps.http,
+            opts.max_photo_upscale,
+            text_on_top=lambda ph: top_has_text(deps.llm, session, ph),
+        )
         if got is None:
             log.info("snap.agent.no_good_photo", ref=pick.ref, headline=pick.headline)
             continue

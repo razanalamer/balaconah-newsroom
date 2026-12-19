@@ -14,6 +14,8 @@ from PIL import Image, ImageFilter, ImageOps, ImageStat
 
 # The photo area of the template (design.py / base.css): the image is scaled to cover it.
 PHOTO_W, PHOTO_H = 1080, 1150
+# Snapchat's own buttons sit over the top 192px of the story: no text may appear there (Razan, 19 Dec 2026).
+SNAP_SAFE_TOP = 192
 MAX_BYTES = 20 * 1024 * 1024
 MAX_PIXELS = 60_000_000
 WORK_SIDE = 2 * PHOTO_H  # decode target for draft(); JPEG keeps at least this on the short side
@@ -110,6 +112,23 @@ def prepare_photo(data: bytes, max_upscale: float = 1.0) -> tuple[bytes, PhotoIn
     out = io.BytesIO()
     img.save(out, format="JPEG", quality=92)
     return out.getvalue(), PhotoInfo(img.width, img.height, (left, top, right, bottom))
+
+
+def top_band(photo: bytes, height: int = SNAP_SAFE_TOP + 48) -> bytes:
+    """The strip of a prepared photo that lands under Snapchat's top buttons, as a small JPEG.
+
+    Mirrors the template's ``background-size: cover; background-position: center`` crop to 1080×1150, then
+    keeps the top ``height`` px (the 192px safe zone plus a little room for letters that cross its edge).
+    """
+    img = Image.open(io.BytesIO(photo)).convert("RGB")
+    scale = max(PHOTO_W / img.width, PHOTO_H / img.height)
+    w, h = img.width * scale, img.height * scale
+    left, top = (w - PHOTO_W) / 2 / scale, (h - PHOTO_H) / 2 / scale
+    band = img.crop((round(left), round(top), round(left + PHOTO_W / scale), round(top + height / scale)))
+    band = band.resize((PHOTO_W, height), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    band.save(out, format="JPEG", quality=85)
+    return out.getvalue()
 
 
 def prepare_logo(data: bytes) -> bytes:
