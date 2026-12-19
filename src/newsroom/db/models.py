@@ -232,5 +232,11 @@ class SnapPostRow(Base):
     slack_ts: Mapped[str | None] = mapped_column(Text)
     slack_file_id: Mapped[str | None] = mapped_column(Text)
     edited_by: Mapped[str | None] = mapped_column(Text)  # Slack user ID of the last editor
+    # The team's call (Razan, 19 Dec 2026): 'published' or 'rejected'; the story finder learns from it.
+    decision: Mapped[str | None] = mapped_column(Text)
+    decision_reason: Mapped[str | None] = mapped_column(Text)  # off_scope | old | design | other
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    decided_by: Mapped[str | None] = mapped_column(Text)  # Slack user ID
+    decided_at: Mapped[datetime | None] = mapped_column(TZ)
     created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now(), onupdate=func.now())

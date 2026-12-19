@@ -1,8 +1,9 @@
 """Send Snapchat posts to Slack and re-render them from the «تعديل» window.
 
 Follows the Slack mock-up Razan approved on 18 Dec 2026: one intro message per send, then one message per
-post with its number, headline, caption, the designed image, a source line, and two buttons, «تعديل» and
-«تحميل الصورة». «تعديل» opens a window with the headline, caption, a new photo link and a new logo link.
+post with its number, headline, caption, the designed image, a source line, and the buttons «تعديل»,
+«تحميل الصورة», «✅ نُشر» and «✖️ لن يُنشر» (the team's decision, 19 Dec 2026; the story agent learns from
+it). «تعديل» opens a window with the headline, caption, a new photo, a new logo and the decision.
 
 Block rendering is pure and unit-tested. Network work (Slack, photo downloads) goes through small
 functions that take their clients as arguments, so tests can pass fakes.
@@ -15,7 +16,7 @@ import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,19 @@ EDIT_ACTION = "snap_edit"
 DOWNLOAD_ACTION = "snap_download"
 UPLOAD_FILETYPES = ("jpg", "jpeg", "png", "webp")
 EDIT_CALLBACK = "snap_edit_submit"
+# The team's decision on each post (Razan, 19 Dec 2026): one tap for «نُشر», a short form for «لن يُنشر».
+PUBLISH_ACTION = "snap_published"
+REJECT_ACTION = "snap_rejected"
+UNDO_ACTION = "snap_undo_decision"
+REJECT_CALLBACK = "snap_reject_submit"
+PUBLISHED, REJECTED = "published", "rejected"
+REASONS = {
+    "off_scope": "الخبر خارج اهتمامنا",
+    "old": "الخبر قديم أو منشور سابقًا",
+    "design": "الصورة أو التصميم غير مناسب",
+    "other": "سبب آخر",
+}
+MAX_NOTE = 300
 RLM = "\u200f"  # keeps Arabic lines right-aligned in Slack even when they start with a number
 
 AR_WEEKDAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
@@ -102,6 +116,9 @@ def render_post_blocks(
     file_id: str,
     permalink: str,
     edited_by: str | None = None,
+    decision: str | None = None,
+    decision_reason: str | None = None,
+    decided_by: str | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     title = f"{position} من {total} · {headline}"
     text = f"*{_esc(title)}*" + (f"\n{_esc(caption)}" if caption else "")
@@ -117,26 +134,144 @@ def render_post_blocks(
         context.append(f"عُدّل بواسطة <@{edited_by}>")
     if context:
         blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": _rtl("\n".join(context))}]})
-    blocks.append(
-        {
-            "type": "actions",
-            "elements": [
-                {
-                    "type": "button",
-                    "action_id": EDIT_ACTION,
-                    "text": {"type": "plain_text", "text": "تعديل"},
-                    "value": str(row_id),
+    if decision:
+        blocks.append(
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": _rtl(decision_line(decision, decision_reason, decided_by)),
                 },
-                {
-                    "type": "button",
-                    "action_id": DOWNLOAD_ACTION,
-                    "text": {"type": "plain_text", "text": "تحميل الصورة"},
-                    "url": permalink,
-                },
-            ],
+            }
+        )
+
+    def button(action: str, label: str, style: str | None = None, **extra: str) -> dict[str, Any]:
+        b: dict[str, Any] = {
+            "type": "button",
+            "action_id": action,
+            "text": {"type": "plain_text", "text": label},
         }
-    )
+        if style:
+            b["style"] = style
+        if "url" not in extra:
+            b["value"] = str(row_id)
+        return b | extra
+
+    elements = [button(EDIT_ACTION, "تعديل"), button(DOWNLOAD_ACTION, "تحميل الصورة", url=permalink)]
+    if decision:
+        elements.append(button(UNDO_ACTION, "تراجع"))
+    else:
+        elements += [
+            button(PUBLISH_ACTION, "✅ نُشر", "primary"),
+            button(REJECT_ACTION, "✖️ لن يُنشر", "danger"),
+        ]
+    blocks.append({"type": "actions", "elements": elements})
     return title, blocks
+
+
+def decision_line(decision: str, reason: str | None, user: str | None) -> str:
+    """«✅ نُشر · سجّله @رزان» or «✖️ لن يُنشر (الخبر خارج اهتمامنا) · سجّله @رزان»."""
+    if decision == PUBLISHED:
+        text = "✅ نُشر"
+    else:
+        text = "✖️ لن يُنشر" + (f" ({REASONS[reason]})" if reason in REASONS else "")
+    return text + (f" · سجّله <@{user}>" if user else "")
+
+
+def permalink_from_blocks(blocks: Sequence[dict[str, Any]]) -> str:
+    """The image link kept on the «تحميل الصورة» button, so a message can be redrawn without new uploads."""
+    for block in blocks:
+        for el in block.get("elements") or []:
+            if isinstance(el, dict) and el.get("action_id") == DOWNLOAD_ACTION:
+                return str(el.get("url") or "")
+    return ""
+
+
+def _reason_options() -> list[dict[str, Any]]:
+    return [{"text": {"type": "plain_text", "text": t}, "value": k} for k, t in REASONS.items()]
+
+
+def reject_modal(row: SnapPostRow, channel: str, permalink: str) -> dict[str, Any]:
+    """The short «لماذا لن يُنشر؟» form (both fields optional; approved mock-up, 19 Dec 2026)."""
+    return {
+        "type": "modal",
+        "callback_id": REJECT_CALLBACK,
+        "private_metadata": json.dumps({"id": row.id, "channel": channel, "permalink": permalink}),
+        "title": {"type": "plain_text", "text": "لماذا لن يُنشر؟"},
+        "submit": {"type": "plain_text", "text": "حفظ"},
+        "close": {"type": "plain_text", "text": "إلغاء"},
+        "blocks": [
+            {
+                "type": "input",
+                "block_id": "reason",
+                "optional": True,
+                "label": {"type": "plain_text", "text": "السبب (اختياري)"},
+                "element": {"type": "radio_buttons", "action_id": "value", "options": _reason_options()},
+            },
+            {
+                "type": "input",
+                "block_id": "note",
+                "optional": True,
+                "label": {"type": "plain_text", "text": "ملاحظة (اختياري)"},
+                "element": {
+                    "type": "plain_text_input",
+                    "action_id": "value",
+                    "max_length": MAX_NOTE,
+                    "placeholder": {"type": "plain_text", "text": "مثال: لا نغطي أخبار العقار"},
+                },
+            },
+        ],
+    }
+
+
+@dataclass
+class DecisionRequest:
+    row_id: int
+    channel: str
+    user: str
+    decision: str | None  # None clears it («تراجع»)
+    reason: str | None = None
+    note: str | None = None
+    permalink: str = ""
+
+
+def parse_reject(view: dict[str, Any], user: str) -> DecisionRequest:
+    meta = json.loads(view["private_metadata"])
+    values = view["state"]["values"]
+    picked = (values.get("reason", {}).get("value", {}) or {}).get("selected_option") or {}
+    note = str((values.get("note", {}).get("value", {}) or {}).get("value") or "").strip()
+    return DecisionRequest(
+        row_id=int(meta["id"]),
+        channel=str(meta["channel"]),
+        user=user,
+        decision=REJECTED,
+        reason=str(picked["value"]) if picked.get("value") in REASONS else None,
+        note=note[:MAX_NOTE] or None,
+        permalink=str(meta.get("permalink") or ""),
+    )
+
+
+def record_decision(row: SnapPostRow, req: DecisionRequest, now: datetime) -> None:
+    row.decision = req.decision
+    row.decision_reason = req.reason if req.decision == REJECTED else None
+    row.decision_note = req.note if req.decision == REJECTED else None
+    row.decided_by = req.user if req.decision else None
+    row.decided_at = now if req.decision else None
+
+
+def apply_decision(session: Session, client: WebClient, req: DecisionRequest, now: datetime) -> SnapPostRow:
+    """Save the decision and redraw the post's message (same image, new status line and buttons)."""
+    row = session.get(SnapPostRow, req.row_id)
+    if row is None or not row.slack_ts or not row.slack_file_id:
+        raise PhotoError("لم أجد هذا المنشور. ربما حُذف من قاعدة البيانات.")
+    record_decision(row, req, now)
+    session.flush()
+    fallback, blocks = _post_blocks(row, row.slack_file_id, req.permalink)
+    client.chat_update(
+        channel=row.slack_channel or req.channel, ts=row.slack_ts, text=fallback, blocks=blocks
+    )
+    log.info("snap.decision", row=row.id, decision=req.decision, reason=req.reason, user=req.user)
+    return row
 
 
 def edit_modal(row: SnapPostRow, channel: str) -> dict[str, Any]:
@@ -184,7 +319,26 @@ def edit_modal(row: SnapPostRow, channel: str) -> dict[str, Any]:
             text_input("caption", "الوصف", row.caption, "جملة واحدة", multiline=True, optional=True),
             file_input("photo", "صورة جديدة (اختياري)", "ارفع صورة JPG أو PNG بدقة عالية"),
             file_input("logo", "شعار الشركة (اختياري)", "ارفع الشعار بصيغة PNG أو JPG"),
+            radio_input("decision", "هل نُشر؟", DECISION_CHOICES, row.decision or "none"),
+            radio_input("reason", "إن لم يُنشر، لماذا؟ (اختياري)", REASONS, row.decision_reason),
         ],
+    }
+
+
+DECISION_CHOICES = {"none": "لم نقرّر بعد", PUBLISHED: "✅ نُشر", REJECTED: "✖️ لن يُنشر"}
+
+
+def radio_input(block_id: str, label: str, choices: dict[str, str], initial: str | None) -> dict[str, Any]:
+    options = [{"text": {"type": "plain_text", "text": t}, "value": k} for k, t in choices.items()]
+    element: dict[str, Any] = {"type": "radio_buttons", "action_id": "value", "options": options}
+    if initial in choices:
+        element["initial_option"] = next(o for o in options if o["value"] == initial)
+    return {
+        "type": "input",
+        "block_id": block_id,
+        "optional": True,
+        "label": {"type": "plain_text", "text": label},
+        "element": element,
     }
 
 
@@ -197,6 +351,8 @@ class EditRequest:
     caption: str
     photo_file: str | None = None  # url_private_download of a file uploaded in the window
     logo_file: str | None = None
+    decision: str | None = None  # published | rejected | None (not decided)
+    reason: str | None = None
     errors: dict[str, str] = field(default_factory=dict)
 
 
@@ -215,6 +371,10 @@ def parse_submission(view: dict[str, Any], user: str) -> EditRequest:
     def get(block: str) -> str:
         return str((values.get(block, {}).get("value", {}) or {}).get("value") or "").strip()
 
+    def picked(block: str) -> str | None:
+        option = (values.get(block, {}).get("value", {}) or {}).get("selected_option") or {}
+        return str(option["value"]) if option.get("value") else None
+
     req = EditRequest(
         row_id=int(meta["id"]),
         channel=str(meta["channel"]),
@@ -223,6 +383,8 @@ def parse_submission(view: dict[str, Any], user: str) -> EditRequest:
         caption=" ".join(get("caption").split()),
         photo_file=uploaded("photo"),
         logo_file=uploaded("logo"),
+        decision=d if (d := picked("decision")) in (PUBLISHED, REJECTED) else None,
+        reason=r if (r := picked("reason")) in REASONS else None,
     )
     if not req.headline:
         req.errors["headline"] = "العنوان مطلوب."
@@ -302,6 +464,9 @@ def _post_blocks(row: SnapPostRow, file_id: str, permalink: str) -> tuple[str, l
         file_id,
         permalink,
         row.edited_by,
+        row.decision,
+        row.decision_reason,
+        row.decided_by,
     )
 
 
@@ -428,6 +593,13 @@ def apply_edit(
         if own_http:
             http.close()
     row.headline, row.caption, row.edited_by = req.headline, req.caption, req.user
+    if (req.decision, req.reason if req.decision == REJECTED else None) != (
+        row.decision,
+        row.decision_reason,
+    ):
+        decision = DecisionRequest(req.row_id, req.channel, req.user, req.decision, req.reason)
+        decision.note = row.decision_note if req.decision == REJECTED else None
+        record_decision(row, decision, datetime.now(UTC))
     old_file = row.slack_file_id
     with tempfile.TemporaryDirectory(prefix="snap-edit-") as tmp:
         png = render_row_png(row, Path(tmp) / f"{row.send_date:%Y%m%d}-{row.slot[:2]}-{row.position:02d}.png")

@@ -185,6 +185,37 @@ def recently_sent(session: Session, today: date, days: int) -> tuple[set[str], s
     return urls, titles, [r.headline for r in rows]
 
 
+def team_decisions(session: Session, today: date, days: int = 30, limit: int = 60) -> str:
+    """The team's recent calls in #balaconah-snapchat, newest first, for the editor to learn from.
+
+    Posts rejected only for their photo or design say nothing about the kind of story, so they are left out.
+    """
+    rows = session.scalars(
+        select(SnapPostRow)
+        .where(SnapPostRow.send_date >= today - timedelta(days=days), SnapPostRow.decision.is_not(None))
+        .order_by(SnapPostRow.decided_at.desc())
+        .limit(limit * 2)
+    ).all()
+    published = [r.headline for r in rows if r.decision == "published"][:limit]
+    rejected = []
+    for r in rows:
+        if r.decision != "rejected" or r.decision_reason == "design":
+            continue
+        why = {"off_scope": "not our kind of story", "old": "old or already covered"}.get(
+            r.decision_reason or "", ""
+        )
+        extra = "; ".join(x for x in (why, r.decision_note or "") if x)
+        rejected.append(r.headline + (f" ({extra})" if extra else ""))
+    if not published and not rejected:
+        return ""
+    pub = "\n".join(f"- {h}" for h in published) or "- (none yet)"
+    rej = "\n".join(f"- {h}" for h in rejected[:limit]) or "- (none yet)"
+    return (
+        f"TEAM DECISIONS, last {days} days (what Balaconah actually published, and what it chose not to):\n"
+        f"PUBLISHED:\n{pub}\nNOT PUBLISHED:\n{rej}\n\n"
+    )
+
+
 # ── The one Claude call ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -211,6 +242,8 @@ WHAT TO PICK (Razan's rules)
 - Prefer stories with a real news photo (a product, a person, an event); skip opinion pieces, listicles,
   market-price tables, crime, politics, war, religion and anything sensitive.
 - Never pick two items about the same story, and never repeat a story already sent (listed by the user).
+- Learn the team's taste from TEAM DECISIONS when given: favour the kinds of stories they published and
+  steer away from the kinds they chose not to publish (and from the reasons they gave).
 - Examples Razan named as exactly the kind of story she wants:
 {ex}
 
@@ -229,7 +262,9 @@ HOW TO WRITE (Arabic, Balaconah style)
 OUTPUT: a ranked list of picks, best first, each with the candidate's ref."""
 
 
-def user_prompt(cands: Sequence[Candidate], count: int, recent: Sequence[str], slot: str) -> str:
+def user_prompt(
+    cands: Sequence[Candidate], count: int, recent: Sequence[str], slot: str, decisions: str = ""
+) -> str:
     lines = []
     for c in cands:
         it = c.item
@@ -240,6 +275,7 @@ def user_prompt(cands: Sequence[Candidate], count: int, recent: Sequence[str], s
     label = "morning" if slot < "12:00" else "evening"
     return (
         f"This is the {label} send. Rank up to {count} picks (we will publish about half of them).\n\n"
+        f"{decisions}"
         f"ALREADY SENT (don't repeat these stories):\n{sent}\n\n"
         f"CANDIDATES:\n" + "\n".join(lines)
     )
@@ -630,7 +666,9 @@ def prepare_posts(
     selection = deps.llm.parse(
         agent="snapchat_editor",
         system=[system_prompt(config.editorial_profile, snap_editorial, opts.examples)],
-        user=user_prompt(cands, round(count * opts.picks_factor), recent, slot),
+        user=user_prompt(
+            cands, round(count * opts.picks_factor), recent, slot, team_decisions(session, today)
+        ),
         output_model=SnapSelection,
         session=session,
         run_id=None,
