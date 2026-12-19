@@ -444,6 +444,7 @@ def snap_revise(
     ts: Annotated[str, typer.Option(help="Timestamp of the reply.")],
     user: Annotated[str, typer.Option(help="Slack user ID of whoever replied.")],
     text: Annotated[str, typer.Option(help="What the reply says.")],
+    file: Annotated[list[str] | None, typer.Option(help="Images attached to the reply (Slack URLs).")] = None,
 ) -> None:
     """Change a post as a team member asked in its thread (run by the web service)."""
     from slack_sdk import WebClient
@@ -451,7 +452,7 @@ def snap_revise(
     from newsroom.snapchat.agent import default_deps, load_agent_opts
     from newsroom.snapchat.photos import PhotoError
     from newsroom.snapchat.revise import RevisionError, post_in_thread, revise_post, thread_ts_list
-    from newsroom.snapchat.slack import EditRequest, apply_edit
+    from newsroom.snapchat.slack import EditRequest, apply_edit, fetch_slack_file
 
     env = get_env()
     if not env.slack_bot_token:
@@ -470,7 +471,8 @@ def snap_revise(
             if row is None:
                 typer.echo("no post in this thread")
                 return
-            plan = revise_post(s, config, opts, deps, row, text)
+            attached = [fetch_slack_file(u, env.slack_bot_token, deps.http) for u in file or []]
+            plan = revise_post(s, config, opts, deps, row, text, attached)
             if not plan.is_edit_request:
                 typer.echo("not an edit request")
                 return
