@@ -116,8 +116,27 @@ def clean_text(text: str) -> str:
 PERCENT_RE = re.compile(r"\d[\d.,]*\s?%")
 
 
+# Runs of Latin words (brand names kept in English, e.g. «Ashi Studio», «Avengers: Doomsday») are isolated
+# left-to-right so their word order and punctuation never flip inside the Arabic line. Tags are skipped.
+_ENTITY = r"&[a-z]+;|&#\d+;"
+_LATIN_TOKEN = rf"(?:[A-Za-z0-9'’.:/\\-]|{_ENTITY})"
+LATIN_RUN_RE = re.compile(rf"(<[^>]*>|{_ENTITY})|([A-Za-z]{_LATIN_TOKEN}*(?: [A-Za-z0-9]{_LATIN_TOKEN}*)*)")
+
+
+def _ltr_latin(escaped: str) -> str:
+    def sub(m: re.Match[str]) -> str:
+        if m.group(1):
+            return m.group(1)
+        run = m.group(2)
+        core = run.rstrip(".:,'’-")
+        return f'<bdi dir="ltr">{core}</bdi>{run[len(core) :]}'
+
+    return LATIN_RUN_RE.sub(sub, escaped)
+
+
 def ltr_numbers(escaped: str) -> str:
-    return PERCENT_RE.sub(lambda m: f'<bdi dir="ltr">{m.group(0)}</bdi>', escaped)
+    escaped = PERCENT_RE.sub(lambda m: f'<bdi dir="ltr">{m.group(0)}</bdi>', escaped)
+    return _ltr_latin(escaped)
 
 
 def headline_html(text: str) -> str:
@@ -199,7 +218,7 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
 
 
 # Keeps one post's render well inside a 512 MB Render instance (the full launch set ran out of memory).
-_LEAN_CHROMIUM_ARGS = (
+LEAN_CHROMIUM_ARGS = (
     "--single-process",
     "--no-zygote",
     "--disable-gpu",
@@ -217,7 +236,7 @@ def render_png(page_html: str, out: Path) -> Path:
     executable = os.environ.get("CHROMIUM_EXECUTABLE") or None
     out.parent.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=executable, args=list(_LEAN_CHROMIUM_ARGS))
+        browser = p.chromium.launch(executable_path=executable, args=list(LEAN_CHROMIUM_ARGS))
         try:
             page = browser.new_page(viewport={"width": WIDTH, "height": HEIGHT}, device_scale_factor=1)
             page.set_content(page_html, wait_until="load")

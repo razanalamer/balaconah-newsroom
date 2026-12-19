@@ -1,0 +1,18 @@
+# Known brand logos for Snapchat posts, matched by the company's domain or name (letters/digits only,
+# case-insensitive). Add a PNG here and a line below to give a brand a reliable logo.
+kfc.png: [kfc, kfc.com, kfc.com.sa, كنتاكي]
+mbc.png: [mbc, mbc group, mbc.net, mbcgroup.tv, mbc media solutions, إم بي سي]
+sap.png: [sap, sap.com]
+al-hilal.png: [al hilal, alhilal, alhilal.com, الهلال, مياه الهلال, al hilal water]
+riyadh-air.png: [riyadh air, riyadhair, riyadhair.com, طيران الرياض]
+shake-shack.png: [shake shack, shakeshack, shakeshack.com, شيك شاك]
+tbwa-raad.png: [tbwa raad, tbwaraad, tbwaraad.com, tbwa]
+community-jameel.png: [community jameel, communityjameel.org, مجتمع جميل]
+mnzil.png: [mnzil, mnzil.com, منزل]
+humain.png: [humain, humain.com, هيوماين]
+savvy.png: [savvy games, savvy games group, savvygames.com, savvy entertainment, سافي]
+riyadh-season.png: [riyadh season, riyadhseason, riyadhseason.com, موسم الرياض]
+kuwait-airways.png: [kuwait airways, kuwaitairways.com, الخطوط الكويتية]
+ashi-studio.png: [ashi studio, ashistudio, ashistudio.com, آشي ستوديو]
+tiktok.png: [tiktok, tiktok.com, تيك توك]
+tanmiah.png: [tanmiah, tanmiah.com, التنمية, tanmiah food]

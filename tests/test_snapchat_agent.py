@@ -1,0 +1,178 @@
+"""Snapchat story agent: candidate filtering, photo and logo finding, and one full offline run."""
+
+from __future__ import annotations
+
+import io
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+import httpx
+from PIL import Image
+
+from newsroom.config import load_config
+from newsroom.schemas import RawItemIn
+from newsroom.snapchat import agent as ag
+from newsroom.snapchat.photos import prepare_photo
+
+NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+
+
+def jpeg(w: int, h: int) -> bytes:
+    img = Image.blend(
+        Image.effect_noise((w, h), 60).convert("RGB"), Image.new("RGB", (w, h), (200, 180, 160)), 0.5
+    )
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=95)
+    return out.getvalue()
+
+
+def png_logo(color: tuple[int, int, int, int] = (0, 45, 161, 255)) -> bytes:
+    img = Image.new("RGBA", (760, 360), (255, 255, 255, 0))
+    img.paste(color, (80, 80, 680, 280))
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
+def item(n: int, url: str, title: str, hours_ago: float = 1) -> RawItemIn:
+    return RawItemIn(
+        source_key=f"src{n}", url=url, title=title, published_at=NOW - timedelta(hours=hours_ago)
+    )
+
+
+def test_small_news_photos_are_upscaled_within_the_limit_only() -> None:
+    photo, info = prepare_photo(jpeg(1200, 630), max_upscale=2.0)
+    assert Image.open(io.BytesIO(photo)).size[1] >= 1150 and info.trimmed == (0, 0, 0, 0)
+    for too_small in (jpeg(800, 450),):
+        try:
+            prepare_photo(too_small, max_upscale=2.0)
+        except ValueError:
+            pass
+        else:  # pragma: no cover
+            raise AssertionError("a 800×450 photo must be refused")
+
+
+def test_candidates_skip_old_sent_and_duplicate_stories() -> None:
+    items = [
+        item(1, "https://a/1", "KFC launches Doom menu - Arab News"),
+        item(2, "https://b/2", "KFC launches Doom menu - Gulf News"),  # same story, other outlet
+        item(3, "https://a/3", "Old story", hours_ago=40),
+        item(4, "https://a/4", "Already sent"),
+        item(5, "https://a/5", "Fresh story"),
+    ]
+    cands = ag.pick_candidates(items, NOW - timedelta(hours=30), {"https://a/4"}, set(), 10)
+    assert [c.item.url for c in cands] == ["https://a/1", "https://a/5"] or [c.item.url for c in cands] == [
+        "https://a/5",
+        "https://a/1",
+    ]
+    assert [c.ref for c in cands] == [1, 2]
+
+
+def test_page_images_and_bigger_variants() -> None:
+    html = (
+        '<meta property="og:image" content="https://cdn.x/wp-content/uploads/2026/12/p-1200x675.jpg">'
+        '<script type="application/ld+json">{"image": {"url": "https://cdn.x/big.jpg"}}</script>'
+        '<img src="/inline.png" width="1600">'
+    )
+    urls = ag.page_images(html, "https://site.com/a/b")
+    assert urls == ["https://cdn.x/wp-content/uploads/2026/12/p-1200x675.jpg", "https://cdn.x/big.jpg",
+                    "https://site.com/inline.png"]  # fmt: skip
+    assert ag.bigger_variants(urls[0])[0] == "https://cdn.x/wp-content/uploads/2026/12/p.jpg"
+    assert ag.bigger_variants("https://pbs.twimg.com/media/A.jpg?name=small")[0].endswith("name=orig")
+
+
+def test_logo_library_matches_domain_or_name() -> None:
+    lib = ag.LogoLibrary.load()
+    assert lib.find("KFC", None) is not None
+    assert lib.find(None, "https://www.riyadhair.com/") is not None
+    assert lib.find("Unknown Co", "unknown.example") is None
+
+
+def test_white_logos_are_refused() -> None:
+    assert ag.usable_logo(png_logo(), "image/png", "x.png") is not None
+    assert ag.usable_logo(png_logo((255, 255, 255, 255)), "image/png", "x.png") is None
+
+
+class FakeLLM:
+    def __init__(self, picks: list[ag.SnapPick]) -> None:
+        self.picks = picks
+        self.user = ""
+
+    def parse(
+        self, *, agent: str, system: list[str], user: str, output_model: Any, session: Any, run_id: Any
+    ) -> Any:
+        assert agent == "snapchat_editor" and "UAE" in system[0]
+        self.user = user
+        return ag.SnapSelection(picks=self.picks)
+
+
+class FakeCollector:
+    key = "fake"
+
+    def __init__(self, items: list[RawItemIn]) -> None:
+        self.items = items
+
+    def collect(self, since: datetime) -> list[RawItemIn]:
+        return self.items
+
+
+class FakeScalars:
+    def all(self) -> list[Any]:
+        return []
+
+
+class FakeSession:
+    def scalars(self, _q: Any) -> FakeScalars:
+        return FakeScalars()
+
+
+def test_full_run_skips_stories_without_a_good_photo() -> None:
+    pages = {
+        "https://pub.com/kfc": '<meta property="og:image" content="https://img.pub.com/kfc.jpg">',
+        "https://pub.com/tiny": '<meta property="og:image" content="https://img.pub.com/tiny.jpg">',
+        "https://pub.com/newco": '<meta property="og:image" content="https://img.pub.com/newco.jpg">',
+        "https://newco.sa": '<header><img class="site-logo" src="/logo.png"></header>',
+    }
+    images = {
+        "https://img.pub.com/kfc.jpg": jpeg(1600, 1200),
+        "https://img.pub.com/tiny.jpg": jpeg(400, 300),
+        "https://img.pub.com/newco.jpg": jpeg(1200, 630),
+        "https://newco.sa/logo.png": png_logo(),
+    }
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        url = str(req.url).rstrip("/")
+        if url in pages:
+            return httpx.Response(200, text=pages[url], headers={"content-type": "text/html"})
+        if url in images:
+            ctype = "image/png" if url.endswith(".png") else "image/jpeg"
+            return httpx.Response(200, content=images[url], headers={"content-type": ctype})
+        return httpx.Response(404)
+
+    picks = [
+        ag.SnapPick(ref=1, headline="«كنتاكي» تطلق قائمة جديدة", caption="وصف.", region="saudi", kind="fun",
+                    single_company=True, company_name_en="KFC", company_domain="kfc.com.sa"),
+        ag.SnapPick(ref=2, headline="صورة صغيرة", caption="وصف.", region="saudi", kind="business",
+                    single_company=False),
+        ag.SnapPick(ref=3, headline="شركة «نيوكو» تجمع تمويلًا", caption="وصف.", region="saudi",
+                    kind="business", single_company=True, company_name_en="NewCo", company_domain="newco.sa"),
+    ]  # fmt: skip
+    items = [
+        item(1, "https://pub.com/kfc", "KFC menu"),
+        item(2, "https://pub.com/tiny", "Tiny photo story"),
+        item(3, "https://pub.com/newco", "NewCo raises"),
+    ]
+    llm = FakeLLM(picks)
+    deps = ag.AgentDeps(
+        llm=llm,
+        collectors=[FakeCollector(items)],
+        http=httpx.Client(transport=httpx.MockTransport(answer), follow_redirects=True),
+        library=ag.LogoLibrary.load(),
+        now=lambda: NOW,
+    )
+    opts = ag.AgentOpts(posts_per_slot={"18:00": 5})
+    out = ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19))  # type: ignore[arg-type]
+    assert [p.post.headline for p in out] == ["«كنتاكي» تطلق قائمة جديدة", "شركة «نيوكو» تجمع تمويلًا"]
+    assert all(p.logo_found for p in out)  # KFC from the library, NewCo from its website
+    assert out[1].post.source_urls == ["https://pub.com/newco"]
+    assert "[1]" in llm.user and "evening" in llm.user
