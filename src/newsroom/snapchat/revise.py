@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from newsroom.config import Config
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
-from newsroom.snapchat.photos import fit_photo, prepare_photo
+from newsroom.snapchat.photos import before_after, fit_photo, prepare_photo
 
 log = structlog.get_logger()
 
@@ -35,10 +35,17 @@ class RevisionPlan(BaseModel):
         description="The headline after the change; the current one if not asked to change."
     )
     caption: str = Field(description="The caption after the change; the current one if not asked to change.")
-    photo: Literal["keep", "whole", "other"] = Field(
-        description="keep = same picture. whole = show the WHOLE current picture uncropped (e.g. logos, a "
-        "before/after or text cut off, 'not clear', 'show all of it'). other = use a different photo "
-        "of the story (e.g. 'change the photo', 'wrong person', 'bad quality')."
+    photo: Literal["keep", "whole", "before_after", "attached", "other"] = Field(
+        description="keep = same picture. whole = show the WHOLE current picture uncropped (e.g. logos or "
+        "text cut off, 'not clear', 'show all of it'). before_after = the current picture shows an old and a "
+        "new logo side by side and the team wants them stacked, old on top and new below with a divider "
+        "(like a rebrand example they attach). attached = use the image the team attached AS the post's "
+        "photo. other = use a different photo of the story (e.g. 'change the photo', 'wrong person')."
+    )
+    drop_logo: bool = Field(
+        default=False,
+        description="True when the team asks to remove the company-logo box (e.g. the photo already shows "
+        "the logo, 'no need to repeat the logo').",
     )
     reply: str = Field(description="One short Arabic sentence telling the team what you changed.")
 
@@ -52,12 +59,33 @@ class RevisionError(Exception):
     """Told to the team in the thread, in Arabic."""
 
 
-def revision_prompt(row: SnapPostRow, request: str) -> str:
-    return (
+def revision_prompt(
+    row: SnapPostRow, request: str, attached: Sequence[bytes] = ()
+) -> str | list[dict[str, Any]]:
+    """The post, the reply, and (as images, so Claude can see an example layout) what the reply attached."""
+    text = (
         f"CURRENT POST\nheadline: {row.headline}\ncaption: {row.caption}\n"
+        f"company logo box: {'yes' if row.company_logo else 'no'}\n"
         f"source: {', '.join(row.source_urls or [])}\n\n"
         f"THE TEAM'S REPLY IN THE POST'S THREAD:\n{request}"
+        + (f"\n\nThe reply attached {len(attached)} image(s), shown above." if attached else "")
     )
+    if not attached:
+        return text
+    blocks: list[dict[str, Any]] = []
+    if row.photo:
+        blocks += [{"type": "text", "text": "The post's current photo:"}, _image(row.photo)]
+    blocks += [_image(a) for a in attached[:2]]
+    return [*blocks, {"type": "text", "text": text}]
+
+
+def _image(data: bytes) -> dict[str, Any]:
+    import base64
+
+    from newsroom.snapchat.photos import preview_jpeg
+
+    b64 = base64.standard_b64encode(preview_jpeg(data)).decode()
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}}
 
 
 def post_in_thread(
@@ -81,25 +109,33 @@ def revise_post(
     deps: ag.AgentDeps,
     row: SnapPostRow,
     request: str,
+    attached: Sequence[bytes] = (),
 ) -> RevisionPlan:
     """Work out and apply the change to the row's words and photo (rendering and Slack come after)."""
     snap_editorial = ag._snapchat_yaml().get("editorial") or {}
     plan = deps.llm.parse(
         agent="snapchat_editor",
         system=[ag.system_prompt(config.editorial_profile, snap_editorial, opts.examples), REVISE_RULES],
-        user=revision_prompt(row, request),
+        user=revision_prompt(row, request, attached),
         output_model=RevisionPlan,
         session=session,
         run_id=None,
     )
     if not plan.is_edit_request:
         return plan
-    if plan.photo == "whole":
+    if plan.photo in ("whole", "before_after"):
         if row.photo is None:
             raise RevisionError("انتهت مدة حفظ الصورة الأصلية لهذا المنشور. ارفع الصورة من «تعديل».")
-        row.photo, _ = prepare_photo(fit_photo(row.photo), max_upscale=opts.max_photo_upscale)
+        redo = fit_photo if plan.photo == "whole" else before_after
+        row.photo, _ = prepare_photo(redo(row.photo), max_upscale=opts.max_photo_upscale)
+    elif plan.photo == "attached":
+        if not attached:
+            raise RevisionError("لم أجد صورة مرفقة في ردّك. أرفق الصورة مع الرد نفسه.")
+        row.photo, _ = prepare_photo(attached[0], max_upscale=opts.max_photo_upscale)
     elif plan.photo == "other":
         row.photo = other_photo(session, deps, row, plan)
+    if plan.drop_logo:
+        row.company_logo = None
     row.headline, row.caption = plan.headline.strip(), plan.caption.strip()
     return plan
 

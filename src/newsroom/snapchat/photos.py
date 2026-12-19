@@ -137,11 +137,7 @@ def fit_photo(data: bytes) -> bytes:
     left plain (Razan, 19 Dec 2026: "the logos aren't clear"). Returns JPEG for ``prepare_photo``."""
     img = Image.open(io.BytesIO(data)).convert("RGB")
     w, h = img.size
-    px = img.load()
-    assert px is not None
-    edge: list[tuple[int, int, int]] = [px[x, y] for x in range(0, w, max(1, w // 20)) for y in (0, h - 1)]  # type: ignore[misc]
-    edge += [px[x, y] for y in range(0, h, max(1, h // 20)) for x in (0, w - 1)]  # type: ignore[misc]
-    colour = tuple(sorted(c[i] for c in edge)[len(edge) // 2] for i in range(3))
+    colour = _edge_colour(img)
     aspect = PHOTO_W / PHOTO_H
     if w / h > aspect:  # wide: add room above and below
         cw, ch = w, round(w / aspect)
@@ -151,6 +147,79 @@ def fit_photo(data: bytes) -> bytes:
     top = max((ch - h) // 2, min(min_top, ch - h))
     canvas = Image.new("RGB", (cw, ch), colour)
     canvas.paste(img, ((cw - w) // 2, top))
+    out = io.BytesIO()
+    canvas.save(out, format="JPEG", quality=95)
+    return out.getvalue()
+
+
+def _edge_colour(img: Image.Image) -> tuple[int, int, int]:
+    w, h = img.size
+    px = img.load()
+    assert px is not None
+    edge: list[tuple[int, int, int]] = [px[x, y] for x in range(0, w, max(1, w // 20)) for y in (0, h - 1)]  # type: ignore[misc]
+    edge += [px[x, y] for y in range(0, h, max(1, h // 20)) for x in (0, w - 1)]  # type: ignore[misc]
+    r, g, b = (sorted(c[i] for c in edge)[len(edge) // 2] for i in range(3))
+    return r, g, b
+
+
+def _main_block(img: Image.Image, bg: tuple[int, int, int]) -> Image.Image:
+    """The biggest piece of content in a picture: its tallest run of rows that differ from the
+    background (a logo, without the small "old"/"new" label under it)."""
+    mask = _difference(img, bg).point(lambda v: 255 if v > 40 else 0)
+    box = mask.getbbox()
+    if not box:
+        return img
+    rows = [any(mask.getpixel((x, y)) for x in range(box[0], box[2], 4)) for y in range(img.height)]
+    best, start = (0, 0), None
+    for y, on in enumerate([*rows, False]):
+        if on and start is None:
+            start = y
+        elif not on and start is not None:
+            if y - start > best[1] - best[0]:
+                best = (start, y)
+            start = None
+    top, bottom = best
+    cols = mask.crop((0, top, img.width, bottom)).getbbox() or (0, 0, img.width, 0)
+    return img.crop((cols[0], top, cols[2], bottom))
+
+
+def _difference(img: Image.Image, bg: tuple[int, int, int]) -> Image.Image:
+    from PIL import ImageChops
+
+    return ImageChops.difference(img, Image.new("RGB", img.size, bg)).convert("L")
+
+
+def before_after(data: bytes) -> bytes:
+    """Razan's rebrand layout (19 Dec 2026, from her example): the old logo on top, the new one below,
+    split by a thin line with a chevron, on the picture's own background, with the top band plain.
+    Takes a side-by-side picture (old on the left, new on the right). Returns JPEG for ``prepare_photo``."""
+    img = Image.open(io.BytesIO(data)).convert("RGB")
+    bg = _edge_colour(img)
+    old = _main_block(img.crop((0, 0, img.width // 2, img.height)), bg)
+    new = _main_block(img.crop((img.width // 2, 0, img.width, img.height)), bg)
+    cw, ch = PHOTO_W * 2, PHOTO_H * 2
+    canvas = Image.new("RGB", (cw, ch), bg)
+    top = (SNAP_SAFE_TOP + 80) * 2
+    slot_h = (ch - top - 160) // 2 - 60
+    line_y = top + slot_h + 60
+    for logo, y0 in ((old, top), (new, line_y + 60)):
+        scale = min(cw * 0.62 / logo.width, slot_h * 0.8 / logo.height)
+        logo = logo.resize(
+            (max(1, round(logo.width * scale)), max(1, round(logo.height * scale))), Image.Resampling.LANCZOS
+        )
+        canvas.paste(logo, ((cw - logo.width) // 2, y0 + (slot_h - logo.height) // 2))
+    from PIL import ImageDraw
+
+    lum = sum(bg) / 3
+    shift = 60 if lum < 128 else -40
+    line = (*(min(255, max(0, c + shift)) for c in bg),)
+    draw = ImageDraw.Draw(canvas)
+    mid, chev = cw // 2, 44
+    draw.line(
+        [(0, line_y), (mid - chev, line_y), (mid, line_y + chev), (mid + chev, line_y), (cw, line_y)],
+        fill=line,
+        width=10,
+    )
     out = io.BytesIO()
     canvas.save(out, format="JPEG", quality=95)
     return out.getvalue()

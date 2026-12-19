@@ -58,7 +58,8 @@ def suggestion_links(event: dict[str, Any], snap_channel: str | None) -> list[st
 
 def edit_reply(event: dict[str, Any], snap_channel: str | None) -> bool:
     """A person's reply inside a thread of the Snapchat channel: maybe a request to change that post."""
-    if event.get("subtype") or event.get("bot_id") or not event.get("thread_ts"):
+    # A reply with a picture attached arrives as subtype "file_share" (Razan's first try, 19 Dec 2026).
+    if event.get("subtype") not in (None, "file_share") or event.get("bot_id") or not event.get("thread_ts"):
         return False
     if event.get("thread_ts") == event.get("ts") or not str(event.get("text") or "").strip():
         return False
@@ -75,6 +76,9 @@ def run_revision(event: dict[str, Any]) -> None:
     cmd = [sys.executable, "-m", "newsroom.cli", "snap", "revise", "--channel", str(event["channel"])]
     cmd += ["--thread-ts", str(event["thread_ts"]), "--ts", str(event["ts"])]
     cmd += ["--user", str(event.get("user", "")), "--text", str(event.get("text") or "")[:1000]]
+    for f in (event.get("files") or [])[:2]:
+        if str(f.get("mimetype", "")).startswith("image/") and f.get("url_private_download"):
+            cmd += ["--file", str(f["url_private_download"])]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
     log.info("snap.revise.done", code=result.returncode, out=result.stdout[-300:], err=result.stderr[-500:])
 

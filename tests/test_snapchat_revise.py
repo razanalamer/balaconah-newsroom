@@ -13,7 +13,7 @@ from newsroom.config import load_config
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat import revise as rv
-from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP, fit_photo
+from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP, before_after, fit_photo
 from newsroom.snapchat.server import edit_reply
 
 
@@ -38,6 +38,7 @@ def test_only_peoples_replies_in_threads_of_the_channel_count() -> None:
     assert not edit_reply(reply | {"thread_ts": None}, "C1")  # a top-level message is a suggestion
     assert not edit_reply(reply | {"bot_id": "B1"}, "C1")
     assert not edit_reply(reply | {"subtype": "message_changed"}, "C1")
+    assert edit_reply(reply | {"subtype": "file_share"}, "C1")  # a reply with a picture attached
     assert not edit_reply(reply | {"channel": "C2"}, "C1")
     assert not edit_reply(reply | {"text": " "}, "C1")
 
@@ -109,3 +110,54 @@ def test_new_words_are_saved() -> None:
     photo = r.photo
     rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, "غيّر العنوان")  # type: ignore[arg-type]
     assert (r.headline, r.caption, r.photo) == ("جديد", "نص جديد", photo)
+
+
+def side_by_side() -> bytes:
+    """A rebrand picture: old logo on the left, new logo on the right, light background."""
+    img = Image.new("RGB", (1200, 675), (240, 240, 235))
+    img.paste((200, 20, 20), (100, 250, 500, 420))
+    img.paste((20, 20, 200), (700, 280, 1100, 400))
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=95)
+    return out.getvalue()
+
+
+def test_before_after_stacks_old_logo_above_new() -> None:
+    out = Image.open(io.BytesIO(before_after(side_by_side()))).convert("RGB")
+    assert abs(out.width / out.height - PHOTO_W / PHOTO_H) < 0.01
+    top = out.crop((0, 0, out.width, round((SNAP_SAFE_TOP + 40) / PHOTO_H * out.height)))
+    lo, hi = top.convert("L").getextrema()
+    assert hi - lo < 12  # nothing under Snapchat's buttons
+    red_rows = [
+        y
+        for y in range(out.height)
+        if out.getpixel((out.width // 2, y))[0] > 150 > out.getpixel((out.width // 2, y))[2]
+    ]
+    blue_rows = [
+        y
+        for y in range(out.height)
+        if out.getpixel((out.width // 2, y))[2] > 150 > out.getpixel((out.width // 2, y))[0]
+    ]
+    assert red_rows and blue_rows and max(red_rows) < min(blue_rows)  # old on top, new below
+
+
+def test_before_after_and_drop_logo() -> None:
+    plan = rv.RevisionPlan(
+        is_edit_request=True, headline="قديم", caption="نص", photo="before_after", drop_logo=True, reply="تم"
+    )
+    r = row()
+    r.photo = side_by_side()
+    r.company_logo = b"logo"
+    before = r.photo
+    rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, "حط الشعارات فوق بعض")  # type: ignore[arg-type]
+    assert r.photo != before and r.company_logo is None
+
+
+def test_attached_picture_becomes_the_photo() -> None:
+    plan = rv.RevisionPlan(is_edit_request=True, headline="قديم", caption="نص", photo="attached", reply="تم")
+    r = row()
+    mine = jpeg(1600, 1700, (120, 30, 30))
+    d = deps(plan)
+    rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "استخدم هذي", attached=[mine])  # type: ignore[arg-type]
+    img = Image.open(io.BytesIO(r.photo or b"")).convert("RGB")
+    assert img.getpixel((5, img.height // 2))[0] > 90  # the attached picture's colour, not the old navy
