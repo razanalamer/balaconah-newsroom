@@ -340,3 +340,55 @@ def test_wide_black_band_is_trimmed() -> None:
     img.paste((0, 0, 0), (0, 0, 490, 2200))  # a quarter of the width, like a phone video frame
     left, _, right, _ = dark_band_edges(img)
     assert 480 <= left <= 492 and right == 0
+
+
+def test_several_companies_get_a_row_of_logos(tmp_path: Path) -> None:
+    from newsroom.snapchat.photos import logo_row_count
+
+    lib = ag.LogoLibrary()
+    for k in ("alahli", "alnassr"):
+        (tmp_path / f"{k}.png").write_bytes(png_logo())
+        lib.by_key[ag._logo_key(k)] = tmp_path / f"{k}.png"
+    base = dict(ref=1, headline="h", caption="c", region="saudi", kind="fun", single_company=False)
+    pick = ag.SnapPick(**base, companies=[ag.CompanyRef(name_en="alahli"), ag.CompanyRef(name_en="alnassr")])  # type: ignore[arg-type]
+    row = ag.find_logo(pick, lib, httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404))))
+    assert row is not None and logo_row_count(row) == 2
+    assert Image.open(io.BytesIO(row)).size == (800, 260)  # two 200×130 tiles at 2x
+    # A row with a missing logo looks wrong: no logos at all then.
+    gap = pick.model_copy(update={"companies": [*pick.companies, ag.CompanyRef(name_en="nobody")]})
+    assert (
+        ag.find_logo(gap, lib, httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404))))
+        is None
+    )
+
+
+def test_film_posts_find_and_show_the_poster() -> None:
+    poster, still = jpeg(1000, 1400), jpeg(1600, 900)
+    files = {"https://img/still.jpg": still, "https://img/poster.jpg": poster}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = files.get(str(req.url))
+        return (
+            httpx.Response(200, content=body, headers={"content-type": "image/jpeg"})
+            if body
+            else httpx.Response(404)
+        )
+
+    class PosterLLM:
+        asked = 0
+
+        def parse(
+            self, *, agent: str, system: Any, user: Any, output_model: Any, session: Any, run_id: Any
+        ) -> Any:
+            assert output_model is ag.PosterCheck and "«العمدة»" in user[1]["text"]
+            self.asked += 1
+            return ag.PosterCheck(is_poster=True)
+
+    llm = PosterLLM()
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    got = ag.find_poster(list(files), "العمدة", http, llm, FakeSession())  # type: ignore[arg-type]
+    assert got is not None and got[1] == "https://img/poster.jpg"
+    assert llm.asked == 1  # the landscape still is never a poster, so Claude isn't asked about it
+    for background in (still, None):  # over the story photo, or over a blurred copy of the poster
+        out = Image.open(io.BytesIO(ag.with_poster(background, got[0])))
+        assert out.size[0] >= 1000

@@ -23,6 +23,7 @@ import yaml
 from pydantic import BaseModel, Field
 
 from newsroom.config import CONFIG_DIR
+from newsroom.snapchat.photos import ROW_CELL_W, logo_row_count
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = PACKAGE_DIR / "templates"
@@ -197,11 +198,12 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
     display = resolve_font("display", settings.fonts["display"])
     text = resolve_font("text", settings.fonts["text"])
     logo = "balaconah-logo-blue.png"  # blue logo on the beige template
-    co_logo = (
-        f'<div class="co-logo"><img src="{data_uri(post.company_logo)}" alt=""></div>'
-        if post.company_logo
-        else ""
-    )
+    co_logo = ""
+    if post.company_logo:
+        n = logo_row_count(post.company_logo.read_bytes())
+        attrs = f'class="co-logo row" style="width:{n * ROW_CELL_W}px"' if n > 1 else 'class="co-logo"'
+        co_logo = f'<div {attrs}><img src="{data_uri(post.company_logo)}" alt=""></div>'
+
     page = Template((TEMPLATES_DIR / "page.html").read_text(encoding="utf-8"))
     return page.substitute(
         font_faces=display.css + "\n" + text.css,

@@ -33,6 +33,7 @@ from urllib.parse import quote, unquote, urljoin, urlparse
 import httpx
 import structlog
 import yaml
+from PIL import Image, ImageFilter
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -46,8 +47,11 @@ from newsroom.llm import LLMError, LLMProtocol
 from newsroom.schemas import RawItemIn
 from newsroom.snapchat.design import LEAN_CHROMIUM_ARGS
 from newsroom.snapchat.photos import (
+    PHOTO_H,
+    PHOTO_W,
     SNAP_SAFE_TOP,
     PhotoError,
+    logo_row,
     prepare_logo,
     prepare_photo,
     preview_jpeg,
@@ -102,6 +106,11 @@ def load_agent_opts(path: Path | None = None) -> AgentOpts:
 # ── Claude's output ─────────────────────────────────────────────────────────────────────────────────
 
 
+class CompanyRef(BaseModel):
+    name_en: str = Field(description="Usual Latin-script name, as on its English Wikipedia page.")
+    domain: str | None = Field(default=None, description="Its own website domain, or null if unsure.")
+
+
 class SnapPick(BaseModel):
     ref: int = Field(description="The candidate's ref number exactly as given.")
     headline: str = Field(description="Arabic headline, 8-10 words, at most about 60 characters.")
@@ -120,9 +129,27 @@ class SnapPick(BaseModel):
         default=None, description="That company's own website domain, e.g. kfc.com.sa, or null if unsure."
     )
 
+    companies: list[CompanyRef] = Field(
+        default_factory=list,
+        description="When the story is about 2-4 named companies, brands or clubs (e.g. the clubs in a "
+        "tournament, two brands in a collab): each of them, in the order the copy names them. Else empty.",
+    )
+    title_work: str | None = Field(
+        default=None,
+        description="When the story is about a film, series, play, show, album or game: its title as on "
+        "its poster (any language). Its official poster then goes on the post. Else null.",
+    )
+
 
 class SnapSelection(BaseModel):
     picks: list[SnapPick] = Field(description="Best first. No two picks about the same story.")
+
+
+class PosterCheck(BaseModel):
+    is_poster: bool = Field(
+        description="True only if the image is the official poster or key art of the named title "
+        "(designed artwork with its title), not a still, a photo of people, or a news graphic."
+    )
 
 
 class PhotoCheck(BaseModel):
@@ -277,6 +304,10 @@ HOW TO WRITE (Arabic, Balaconah style)
   them. Use the Arabic name only when the brand itself uses it in Saudi Arabia
   (e.g. «الهلال», «طيران الرياض»).
   Keep each English name inside «» and the rest of the line Arabic.
+
+LOGOS AND POSTERS (Razan, 19 Dec 2026)
+- A story about several companies, brands or clubs shows all their logos in a row: list them in companies.
+- A story about a film, series, play, show, album or game shows its official poster: set title_work.
 
 OUTPUT: a ranked list of picks, best first, each with the candidate's ref."""
 
@@ -609,13 +640,21 @@ def usable_logo(data: bytes, content_type: str, url: str) -> bytes | None:
 _INFOBOX_LOGO = re.compile(
     r"\|\s*logo\s*=\s*(?:\[\[)?(?:File:|Image:)?\s*([^|\]\n{}]+?\.(?:svg|png|jpe?g|gif))", re.I
 )
+_INFOBOX_IMAGE = re.compile(
+    r"\|\s*(?:image|crest)\s*=\s*(?:\[\[)?(?:File:|Image:)?\s*([^|\]\n{}]+?\.(?:svg|png|jpe?g|gif))", re.I
+)
+_CREST_NAME = re.compile(r"logo|crest|badge|emblem|شعار", re.I)
 WIKI_HEADERS = {"User-Agent": "BalaconahNewsroom/1.0 (automated newsroom; logo lookup)"}
 
 
 def infobox_logo_file(wikitext: str) -> str | None:
     """The file named in a Wikipedia infobox's ``logo =`` field, e.g. "McDonald's Golden Arches.svg"."""
     m = _INFOBOX_LOGO.search(wikitext)
-    return m.group(1).strip() if m else None
+    if m:
+        return m.group(1).strip()
+    # Sports clubs keep their crest in ``image =`` (e.g. "Nassr FC Logo.svg"); take it only when named so.
+    m = _INFOBOX_IMAGE.search(wikitext)
+    return m.group(1).strip() if m and _CREST_NAME.search(m.group(1)) else None
 
 
 def wikipedia_logo(name: str, http: httpx.Client) -> bytes | None:
@@ -658,16 +697,15 @@ def wikipedia_logo(name: str, http: httpx.Client) -> bytes | None:
     return None
 
 
-def find_logo(pick: SnapPick, library: LogoLibrary, http: httpx.Client) -> bytes | None:
-    if not pick.single_company:
-        return None
-    if (known := library.find(pick.company_name_en, pick.company_domain)) is not None:
+def logo_for(name: str | None, domain: str | None, library: LogoLibrary, http: httpx.Client) -> bytes | None:
+    """One company's logo: the shipped library, then its Wikipedia infobox, then its own website."""
+    if (known := library.find(name, domain)) is not None:
         return known
-    if pick.company_name_en and (wiki := wikipedia_logo(pick.company_name_en, http)) is not None:
+    if name and (wiki := wikipedia_logo(name, http)) is not None:
         return wiki
-    if not pick.company_domain:
+    if not domain:
         return None
-    home = f"https://{pick.company_domain.removeprefix('https://').removeprefix('http://').strip('/')}"
+    home = f"https://{domain.removeprefix('https://').removeprefix('http://').strip('/')}"
     try:
         page = http.get(home, headers=BROWSER_HEADERS)
         page.raise_for_status()
@@ -683,6 +721,82 @@ def find_logo(pick: SnapPick, library: LogoLibrary, http: httpx.Client) -> bytes
         except httpx.HTTPError:
             continue
     return None
+
+
+def find_logo(pick: SnapPick, library: LogoLibrary, http: httpx.Client) -> bytes | None:
+    """The single company's logo, or a row of every company's logo for a story about 2-4 of them
+    (Razan, 19 Dec 2026). A row is only used when every logo was found: a row with a gap looks wrong."""
+    if len(pick.companies) >= 2:
+        logos = [logo_for(c.name_en, c.domain, library, http) for c in pick.companies[:4]]
+        found = [lg for lg in logos if lg is not None]
+        if len(found) == len(logos):
+            try:
+                return logo_row([prepare_logo(lg) for lg in found])
+            except PhotoError:
+                return None
+        log.info("snap.agent.logo_row_incomplete", found=len(found), wanted=len(logos))
+        return None
+    if not pick.single_company:
+        return None
+    return logo_for(pick.company_name_en, pick.company_domain, library, http)
+
+
+POSTER_PROMPT = "Is this image the official poster or key art of «{title}»?"
+
+
+def find_poster(
+    urls: Sequence[str], title: str, http: httpx.Client, llm: LLMProtocol, session: Session
+) -> tuple[bytes, str] | None:
+    """The story's official poster among its images (Razan, 19 Dec 2026: a post about a film, show or
+    play must show its real poster). Returns (image bytes, URL) or None."""
+    for u in urls[:6]:
+        try:
+            resp = http.get(u, headers=BROWSER_HEADERS)
+            if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image"):
+                continue
+            img = Image.open(io.BytesIO(resp.content)).convert("RGB")
+        except (httpx.HTTPError, OSError):
+            continue
+        if min(img.size) < 500 or img.height < img.width * 0.9:  # posters are big and upright
+            continue
+        img.thumbnail((768, 768))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=85)
+        data = base64.standard_b64encode(buf.getvalue()).decode()
+        try:
+            check = llm.parse(
+                agent="snapchat_photo_check",
+                system=["You check images for a Snapchat news publisher. Answer only about the image given."],
+                user=[
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
+                    {"type": "text", "text": POSTER_PROMPT.format(title=title)},
+                ],
+                output_model=PosterCheck,
+                session=session,
+                run_id=None,
+            )
+        except LLMError as exc:
+            log.warning("snap.agent.poster_check_failed", error=str(exc)[:200])
+            return None
+        if check.is_poster:
+            return resp.content, u
+    return None
+
+
+def with_poster(photo: bytes | None, poster: bytes) -> bytes:
+    """The poster as a card over the lower part of the story photo (the approved tweet-card style); with
+    no other photo, over a blurred copy of itself so the top stays free of readable text."""
+    from newsroom.snapchat.embeds import overlay_card
+
+    if photo is None:
+        img = Image.open(io.BytesIO(poster)).convert("RGB")
+        scale = max(PHOTO_W / img.width, PHOTO_H / img.height)
+        img = img.resize((round(img.width * scale), round(img.height * scale)), Image.Resampling.LANCZOS)
+        img = img.filter(ImageFilter.GaussianBlur(40))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=90)
+        photo = buf.getvalue()
+    return overlay_card(photo, poster)
 
 
 # ── The run ─────────────────────────────────────────────────────────────────────────────────────────
@@ -766,16 +880,26 @@ def prepare_posts(
         except Exception as exc:  # noqa: BLE001
             log.info("snap.agent.page_failed", ref=pick.ref, error=str(exc)[:200])
             continue
+        poster: tuple[bytes, str] | None = None
+        if pick.title_work:
+            poster = find_poster(photo_urls, pick.title_work, deps.http, deps.llm, session)
+            if poster is None:  # a film/show post must show its real poster (Razan, 19 Dec 2026)
+                log.info("snap.agent.no_poster", ref=pick.ref, title=pick.title_work)
+                continue
+            photo_urls = [u for u in photo_urls if u != poster[1]]
         got = best_photo(
             photo_urls,
             deps.http,
             opts.max_photo_upscale,
             reject=partial(photo_rejected, deps.llm, session, headline=pick.headline, caption=pick.caption),
         )
-        if got is None:
+        if poster is not None:
+            photo, photo_url = with_poster(got[0] if got else None, poster[0]), poster[1]
+        elif got is None:
             log.info("snap.agent.no_good_photo", ref=pick.ref, headline=pick.headline)
             continue
-        photo, photo_url = got
+        else:
+            photo, photo_url = got
         logo = find_logo(pick, deps.library, deps.http)
         out.append(
             Prepared(
