@@ -15,6 +15,8 @@ from PIL import Image, ImageFilter, ImageOps, ImageStat
 # The photo area of the template (design.py / base.css): the image is scaled to cover it.
 PHOTO_W, PHOTO_H = 1080, 1150
 MAX_BYTES = 20 * 1024 * 1024
+MAX_PIXELS = 60_000_000
+WORK_SIDE = 2 * PHOTO_H  # decode target for draft(); JPEG keeps at least this on the short side
 
 
 class PhotoError(ValueError):
@@ -76,10 +78,20 @@ def prepare_photo(data: bytes, max_upscale: float = 1.0) -> tuple[bytes, PhotoIn
         raise PhotoError("حجم الصورة كبير جدًا (أكثر من 20 ميغابايت).")
     try:
         opened = Image.open(io.BytesIO(data))
+        if opened.width * opened.height > MAX_PIXELS:
+            raise PhotoError("أبعاد الصورة كبيرة جدًا.")
+        # Decode big JPEGs at a reduced size: Render's 512 MB instances ran out of memory on 6000px originals.
+        opened.draft("RGB", (WORK_SIDE, WORK_SIDE))
         opened.load()
+    except PhotoError:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise PhotoError("تعذّر فتح الصورة. تأكد أن الملف صورة JPG أو PNG.") from exc
     img: Image.Image = ImageOps.exif_transpose(opened).convert("RGB")
+    opened.close()
+    shrink = max(PHOTO_W * 2 / img.width, PHOTO_H * 2 / img.height)
+    if shrink < 1.0:  # still at least twice the photo area, plenty for trimming margins and cropping
+        img = img.resize((round(img.width * shrink), round(img.height * shrink)), Image.Resampling.LANCZOS)
     left, top, right, bottom = dark_band_edges(img)
     if any((left, top, right, bottom)):
         img = img.crop((left, top, img.width - right, img.height - bottom))

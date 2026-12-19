@@ -176,3 +176,20 @@ def test_full_run_skips_stories_without_a_good_photo() -> None:
     assert all(p.logo_found for p in out)  # KFC from the library, NewCo from its website
     assert out[1].post.source_urls == ["https://pub.com/newco"]
     assert "[1]" in llm.user and "evening" in llm.user
+
+
+def test_bing_links_and_big_photos_are_handled() -> None:
+    import io as _io
+
+    from PIL import Image as _Image
+
+    from newsroom.collectors.rss import bing_article_url
+    from newsroom.snapchat.photos import prepare_photo as _prepare
+
+    link = "https://www.bing.com/news/apiclick.aspx?ref=FexRss&url=https%3a%2f%2fexample.com%2fa%3fb%3d1&c=1"
+    assert bing_article_url(link) == "https://example.com/a?b=1"
+    assert bing_article_url("https://example.com/x") == "https://example.com/x"
+    buf = _io.BytesIO()
+    _Image.new("RGB", (6000, 4000), (120, 140, 160)).save(buf, format="JPEG")
+    _, info = _prepare(buf.getvalue())
+    assert info.height <= 2 * 1150 + 1 or info.width <= 2 * 1080 + 1
