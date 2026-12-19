@@ -139,6 +139,11 @@ class SnapPick(BaseModel):
         description="When the story is about a film, series, play, show, album or game: its title as on "
         "its poster (any language). Its official poster then goes on the post. Else null.",
     )
+    rebrand: bool = Field(
+        default=False,
+        description="True when the story is a brand/organisation unveiling a new visual identity or logo. "
+        "The post then shows the old and new logos in the rebrand template.",
+    )
 
 
 class SnapSelection(BaseModel):
@@ -308,6 +313,8 @@ HOW TO WRITE (Arabic, Balaconah style)
 LOGOS AND POSTERS (Razan, 19 Dec 2026)
 - A story about several companies, brands or clubs shows all their logos in a row: list them in companies.
 - A story about a film, series, play, show, album or game shows its official poster: set title_work.
+- A new identity / new logo story is a rebrand: set rebrand. Its headline is ALWAYS exactly
+  «اسم الجهة» تكشف عن هويتها الجديدة (use يكشف for a masculine name, e.g. «المركز …» يكشف عن هويته الجديدة).
 
 OUTPUT: a ranked list of picks, best first, each with the candidate's ref."""
 
@@ -885,6 +892,31 @@ def prepare_posts(
             if poster is None:  # a film/show post must show its real poster (Razan, 19 Dec 2026)
                 log.info("snap.agent.no_poster", ref=pick.ref, title=pick.title_work)
                 continue
+        if pick.rebrand:  # Razan's rebrand template, with the source's own logos (19 Dec 2026)
+            from newsroom.snapchat.rebrand import RebrandError, rebrand_photo
+
+            try:
+                rebrand = rebrand_photo(photo_urls, deps.http, deps.llm, session)
+                photo, _ = prepare_photo(rebrand)
+            except (RebrandError, PhotoError) as exc:
+                log.info("snap.agent.no_rebrand_logos", ref=pick.ref, error=str(exc)[:200])
+                continue
+            out.append(
+                Prepared(
+                    post=OutgoingPost(
+                        headline=pick.headline.strip(),
+                        caption=pick.caption.strip(),
+                        photo=photo,
+                        company_logo=None,  # the logos are the photo
+                        source=publisher(item),
+                        source_urls=[article],
+                    ),
+                    pick=pick,
+                    photo_url=photo_urls[0] if photo_urls else "",
+                    logo_found=True,
+                )
+            )
+            continue
         got = (
             None
             if poster

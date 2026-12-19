@@ -47,6 +47,10 @@ class SuggestionCopy(BaseModel):
     single_company: bool = Field(description="True when the story is about one company or brand.")
     company_name_en: str | None = Field(default=None, description="That company's usual Latin name, or null.")
     company_domain: str | None = Field(default=None, description="That company's website domain, or null.")
+    rebrand: bool = Field(
+        default=False,
+        description="True when the story is a brand/organisation unveiling a new visual identity or logo.",
+    )
     embed_tweet: bool = Field(
         description="Tweets only. True when the tweet ITSELF is the news: a person's statement, quote, "
         "praise, "
@@ -138,6 +142,28 @@ def prepare_suggestion(
         session=session,
         run_id=None,
     )
+    if copy.rebrand:  # Razan's rebrand template with the source's own logos, never other photos
+        from newsroom.snapchat.photos import PhotoError, prepare_photo
+        from newsroom.snapchat.rebrand import RebrandError, rebrand_photo
+
+        try:
+            photo, _ = prepare_photo(rebrand_photo(src.photo_urls, deps.http, deps.llm, session))
+        except (RebrandError, PhotoError) as exc:
+            raise SuggestionError(
+                f"هذا خبر هوية جديدة، و{exc} أرسل رابطًا فيه صورة الشعارين، أو أرفق صورتهما."
+            ) from exc
+        post = OutgoingPost(
+            headline=copy.headline.strip(),
+            caption=copy.caption.strip(),
+            photo=photo,
+            company_logo=None,
+            source=src.author
+            and f"حساب {src.author} على «X»"
+            or ag._registrable(httpx.URL(src.url).host)
+            or "",
+            source_urls=[url],
+        )
+        return SuggestedPost(post, copy, src.photo_urls[0] if src.photo_urls else "")
     got = ag.best_photo(
         src.photo_urls,
         deps.http,
