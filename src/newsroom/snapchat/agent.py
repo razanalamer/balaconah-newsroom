@@ -28,7 +28,7 @@ from functools import partial
 from html import unescape
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import quote, unquote, urljoin, urlparse
 
 import httpx
 import structlog
@@ -360,7 +360,7 @@ def tweet_photos(url: str, http: httpx.Client) -> list[str]:
 
 
 _OPINION_PATH = re.compile(
-    r"/(?:opinions?|columns?|columnists?|op-?eds?|editorials?|blogs?|views|maqalat|articles?-opinion|kottab)(?:/|$|-)",
+    r"/(?:opinions?|columns?|columnists?|op-?eds?|editorials?|blogs?|views|maqalat|articles?-opinion|kottab|رأي|الرأي|آراء|مقالات|كتاب)(?:/|$|-)",
     re.I,
 )
 _OPINION_SECTION = re.compile(
@@ -371,7 +371,7 @@ _OPINION_SECTION = re.compile(
 def is_opinion(html: str, url: str) -> bool:
     """True for opinion columns: they are not news, and their photo is usually the writer's byline
     picture (Razan asked "who's this guy?" about one, 19 Dec 2026)."""
-    if _OPINION_PATH.search(urlparse(url).path):
+    if _OPINION_PATH.search(unquote(urlparse(url).path)):
         return True
     if re.search(r'"@type"\s*:\s*(?:\[[^\]]*)?"(?:OpinionNewsArticle|Opinion)"', html):
         return True

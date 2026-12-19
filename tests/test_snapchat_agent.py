@@ -205,6 +205,7 @@ def test_opinion_columns_are_not_news() -> None:
     alwatan = '<script type="application/ld+json">{"@context":"https://schema.org","@type":"OpinionNewsArticle"}</script>'
     assert ag.is_opinion(alwatan, "https://www.alwatan.com.sa/article/x")
     assert ag.is_opinion("", "https://www.okaz.com.sa/opinion/na/2201")
+    assert ag.is_opinion("", "https://www.alwatan.com.sa/%D8%B1%D8%A3%D9%8A/2")  # /رأي/
     assert ag.is_opinion('<meta property="article:section" content="مقالات">', "https://s.com/a/1")
     assert ag.is_opinion('<meta property="article:section" content="Opinion">', "https://s.com/a/1")
     news = (
