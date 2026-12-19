@@ -63,7 +63,9 @@ A post from an official Saudi account (a government body, centre, authority, ban
 that announces a new look is a rebrand and scores 80-100, even when it never says «هوية» or \
 «شعار»: phrases such as «ملامح جديدة», «حلّة جديدة», «هويتنا الجديدة», «شعارنا الجديد», «بروح \
 جديدة» or a short teaser with a new logo all count. Name the organisation from the account even \
-if the text does not. Routine official posts (holidays, service notices, event reminders) with \
+if the text does not. In summary_ar say plainly that it is a new identity (e.g. «المركز \
+السعودي للمراجعة المالية والرقابة على الأداء يكشف عن هويته الجديدة»); never echo vague source \
+wording such as «ملامح جديدة». Routine official posts (holidays, service notices, event reminders) with \
 no marketing or communication angle score below 20.
 
 reason: at most 15 Arabic words saying why you gave that score (e.g. «تعيين مدير تسويق في \
@@ -93,6 +95,9 @@ triaged items (already filtered for relevance) and Balaconah's recently publishe
 Write the briefing in Modern Standard Arabic, in Balaconah's voice: professional, warm and a \
 little playful.
 - Do not write any opening greeting or summary paragraph: the briefing starts directly with the stories.
+- Rebrands: say it plainly, e.g. «الجهة تكشف عن هويتها الجديدة» or «الجهة تغيّر اسمها \
+وشعارها». Never repeat a source's vague teaser wording (such as «ملامح جديدة» or «حلّة جديدة») in \
+a title or summary.
 - top_stories: every development that genuinely matters to Balaconah's readers that day, with \
 no fixed number: Saudi stories first (about 90% of the briefing), then the international stories \
 that are truly significant, however many there are. Leave out filler. Leave out GCC/MENA \
