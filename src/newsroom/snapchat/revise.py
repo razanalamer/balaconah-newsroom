@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from newsroom.config import Config
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
-from newsroom.snapchat.photos import before_after, fit_photo, prepare_photo
+from newsroom.snapchat.photos import PhotoError, fit_photo, prepare_photo
 
 log = structlog.get_logger()
 
@@ -37,9 +37,10 @@ class RevisionPlan(BaseModel):
     caption: str = Field(description="The caption after the change; the current one if not asked to change.")
     photo: Literal["keep", "whole", "before_after", "attached", "other"] = Field(
         description="keep = same picture. whole = show the WHOLE current picture uncropped (e.g. logos or "
-        "text cut off, 'not clear', 'show all of it'). before_after = the current picture shows an old and a "
-        "new logo side by side and the team wants them stacked, old on top and new below with a divider "
-        "(like a rebrand example they attach). attached = use the image the team attached AS the post's "
+        "text cut off, 'not clear', 'show all of it'). before_after = a REBRAND (new identity) post: redraw "
+        "it in the rebrand template from the source's own logo images, old logo on top, new below, divider "
+        "with a chevron. Use it for ANY request about a rebrand post's logos (cut, unclear, wrong, layout). "
+        "attached = use the image the team attached AS the post's "
         "photo. other = use a different photo of the story (e.g. 'change the photo', 'wrong person')."
     )
     drop_logo: bool = Field(
@@ -52,7 +53,12 @@ class RevisionPlan(BaseModel):
 
 REVISE_RULES = """You are revising ONE Snapchat post that Balaconah's team already has in Slack, following a
 team member's reply in its thread. Do exactly what the reply asks and nothing else. Keep the HOW TO WRITE
-rules for any new words. If the reply is not a request to change the post, set is_edit_request to false."""
+rules for any new words. If the reply is not a request to change the post, set is_edit_request to false.
+REBRAND (new identity) posts: the photo is always the rebrand template (photo before_after) made from the
+source's own logos; never "whole", "other" or "attached" for them (an image the team attaches to a rebrand
+post is an EXAMPLE of the layout, not content). Their headline is always «اسم الجهة» تكشف عن هويتها الجديدة
+(يكشف عن هويته for a masculine name), and they have no company-logo box (drop_logo true).
+Never claim in reply a change you did not make."""
 
 
 class RevisionError(Exception):
@@ -123,11 +129,13 @@ def revise_post(
     )
     if not plan.is_edit_request:
         return plan
-    if plan.photo in ("whole", "before_after"):
+    if plan.photo == "whole":
         if row.photo is None:
             raise RevisionError("انتهت مدة حفظ الصورة الأصلية لهذا المنشور. ارفع الصورة من «تعديل».")
-        redo = fit_photo if plan.photo == "whole" else before_after
-        row.photo, _ = prepare_photo(redo(row.photo), max_upscale=opts.max_photo_upscale)
+        row.photo, _ = prepare_photo(fit_photo(row.photo), max_upscale=opts.max_photo_upscale)
+    elif plan.photo == "before_after":
+        row.photo = rebrand_from_source(session, deps, row)
+        plan.drop_logo = True
     elif plan.photo == "attached":
         if not attached:
             raise RevisionError("لم أجد صورة مرفقة في ردّك. أرفق الصورة مع الرد نفسه.")
@@ -138,6 +146,24 @@ def revise_post(
         row.company_logo = None
     row.headline, row.caption = plan.headline.strip(), plan.caption.strip()
     return plan
+
+
+def rebrand_from_source(session: Session, deps: ag.AgentDeps, row: SnapPostRow) -> bytes:
+    """Redraw the rebrand template from the SOURCE's images (never from the post's current photo, which is
+    already our own design, and never from an attached example): the logos stay the source's own."""
+    from newsroom.snapchat.rebrand import RebrandError, rebrand_photo
+    from newsroom.snapchat.suggest import read_source
+
+    if not row.source_urls:
+        raise RevisionError("لا أعرف مصدر هذا الخبر لآخذ منه الشعارين. ارفع صورة الشعارين من «تعديل».")
+    try:
+        src = read_source(row.source_urls[0], deps.http)
+        photo, _ = prepare_photo(rebrand_photo(src.photo_urls, deps.http, deps.llm, session))
+    except httpx.HTTPError as exc:
+        raise RevisionError("تعذّر فتح مصدر الخبر لآخذ منه الشعارين.") from exc
+    except (RebrandError, PhotoError) as exc:
+        raise RevisionError(f"{exc} أرسل صورة فيها الشعاران القديم والجديد كما هما من «تعديل».") from exc
+    return photo
 
 
 def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: RevisionPlan) -> bytes:

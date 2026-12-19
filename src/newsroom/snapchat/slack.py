@@ -434,6 +434,21 @@ def upload_png(client: WebClient, png: Path, title: str) -> tuple[str, str]:
     return str(info["id"]), str(info.get("permalink") or info.get("url_private") or "")
 
 
+def reply_with_design(client: WebClient, row: SnapPostRow, channel: str, thread_ts: str, text: str) -> None:
+    """Post the re-designed image as a reply in the thread where it was asked for (Razan, 19 Dec 2026:
+    "send the new post as a reply to my note"), besides updating the original message."""
+    with tempfile.TemporaryDirectory(prefix="snap-reply-") as tmp:
+        png = render_row_png(row, Path(tmp) / f"{row.send_date:%Y%m%d}-{row.slot[:2]}-{row.position:02d}.png")
+        client.files_upload_v2(
+            channel=channel,
+            thread_ts=thread_ts,
+            file=str(png),
+            filename=png.name,
+            title=row.headline[:250],
+            initial_comment=text,
+        )
+
+
 def _with_file_retry(call: Callable[[], Any], attempts: int = 6, wait: float = 2.0) -> Any:
     """Slack needs a moment to process a new upload before a message can show it."""
     for i in range(attempts):

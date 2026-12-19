@@ -7,6 +7,7 @@ from datetime import date
 from typing import Any
 
 import httpx
+import pytest
 from PIL import Image
 
 from newsroom.config import load_config
@@ -14,6 +15,7 @@ from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat import revise as rv
 from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP, before_after, fit_photo
+from newsroom.snapchat.rebrand import BG, RebrandLayout
 from newsroom.snapchat.server import edit_reply
 
 
@@ -141,16 +143,34 @@ def test_before_after_stacks_old_logo_above_new() -> None:
     assert red_rows and blue_rows and max(red_rows) < min(blue_rows)  # old on top, new below
 
 
-def test_before_after_and_drop_logo() -> None:
+def test_rebrand_is_redrawn_from_the_source_logos_not_the_current_photo() -> None:
     plan = rv.RevisionPlan(
-        is_edit_request=True, headline="قديم", caption="نص", photo="before_after", drop_logo=True, reply="تم"
+        is_edit_request=True, headline="قديم", caption="نص", photo="before_after", reply="تم"
     )
+    source = side_by_side()
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "api.fxtwitter.com":
+            photos = [{"url": "https://pbs.twimg.com/media/x.jpg"}]
+            return httpx.Response(200, json={"tweet": {"text": "هوية", "media": {"photos": photos}}})
+        if req.url.host == "pbs.twimg.com":
+            return httpx.Response(200, content=source, headers={"content-type": "image/jpeg"})
+        return httpx.Response(404)
+
+    class LLM(FakeLLM):
+        def parse(self, **kw: Any) -> Any:
+            if kw["output_model"] is RebrandLayout:
+                return RebrandLayout(layout="side_by_side", image=1, old_side="left")
+            return super().parse(**kw)
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    d = ag.AgentDeps(llm=LLM(plan), collectors=[], http=http, library=ag.LogoLibrary())
     r = row()
-    r.photo = side_by_side()
     r.company_logo = b"logo"
-    before = r.photo
-    rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, "حط الشعارات فوق بعض")  # type: ignore[arg-type]
-    assert r.photo != before and r.company_logo is None
+    rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "الشعارات ناقصة")  # type: ignore[arg-type]
+    assert r.company_logo is None
+    out = Image.open(io.BytesIO(r.photo or b"")).convert("RGB")
+    assert out.getpixel((5, 5)) == pytest.approx(BG, abs=3)  # the template's background, not the source's
 
 
 def test_attached_picture_becomes_the_photo() -> None:

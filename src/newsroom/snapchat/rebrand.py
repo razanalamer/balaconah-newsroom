@@ -1,0 +1,291 @@
+"""The rebrand ("new identity") photo: Razan's fixed template (19 Dec 2026, from her reference posts).
+
+Light off-white background, the OLD logo centred in the upper half, a thin beige divider with a small
+downward chevron, the NEW logo centred below. The post's beige text area follows, as on every post.
+
+The logos are the source's own pixels (the tweet's or article's images). They are cut out whole and only
+ever scaled UNIFORMLY: never stretched, squashed, recoloured, redrawn or regenerated (Razan: "we should
+NEVER distort the logos"). When the two logos can't be cut out cleanly, nothing is made and the caller
+says so, rather than publishing a cut or guessed logo.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+from collections.abc import Sequence
+from typing import Literal
+
+import httpx
+import structlog
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP, preview_jpeg
+
+log = structlog.get_logger()
+
+BG = (244, 244, 243)  # the references' off-white
+LINE = (236, 229, 216)  # their beige divider
+SCALE = 2  # drawn at twice the photo area
+MAX_UPSCALE = 3.0  # a small source logo is not blown up beyond this (it would look soft)
+
+
+class RebrandError(Exception):
+    """The old and new logos could not be cut out whole (told to the team in Arabic)."""
+
+
+class RebrandLayout(BaseModel):
+    layout: Literal["two_images", "side_by_side", "stacked", "none"] = Field(
+        description="two_images = one image shows the old logo and another the new one. side_by_side / "
+        "stacked = ONE image shows both logos next to each other / one above the other. none = the images "
+        "don't show both the old and the new logo."
+    )
+    image: int = Field(
+        description="two_images: the number of the image with the OLD logo. Otherwise: the number of the "
+        "image that shows both logos. 1-based."
+    )
+    new_image: int = Field(
+        default=0, description="two_images only: the number of the image with the NEW logo."
+    )
+    old_side: Literal["left", "right", "top", "bottom"] = Field(
+        default="right", description="side_by_side / stacked: where the OLD logo is in that image."
+    )
+
+
+LAYOUT_PROMPT = """These images come from a news story about a brand changing its visual identity (logo).
+Say where the OLD logo and the NEW logo are. Look at labels such as قديم/جديد, السابق/الجديد, old/new,
+arrows, or the order the story describes; in Arabic graphics the old logo is often on the RIGHT."""
+
+
+def _open(data: bytes) -> Image.Image:
+    img = Image.open(io.BytesIO(data))
+    img.draft("RGB", (2400, 2400))
+    return img.convert("RGB")
+
+
+def _edge_colour(img: Image.Image) -> tuple[int, int, int]:
+    w, h = img.size
+    px = img.load()
+    assert px is not None
+    edge: list[tuple[int, int, int]] = [px[x, y] for x in range(0, w, max(1, w // 40)) for y in (1, h - 2)]  # type: ignore[misc]
+    edge += [px[x, y] for y in range(0, h, max(1, h // 40)) for x in (1, w - 2)]  # type: ignore[misc]
+    r, g, b = (sorted(c[i] for c in edge)[len(edge) // 2] for i in range(3))
+    return r, g, b
+
+
+def _mask(img: Image.Image, bg: tuple[int, int, int]) -> Image.Image:
+    diff = ImageChops.difference(img, Image.new("RGB", img.size, bg)).convert("L")
+    return diff.point(lambda v: 255 if v > 36 else 0)
+
+
+def _profile(mask: Image.Image, axis: Literal["x", "y"]) -> list[int]:
+    """For each column (x) or row (y): how much content sits on it (0 = none)."""
+    w, h = mask.size
+    small = mask.resize((w, 1) if axis == "x" else (1, h), Image.Resampling.BOX)
+    return list(small.tobytes())
+
+
+def _runs(prof: list[int]) -> list[tuple[int, int]]:
+    runs, start = [], None
+    for i, v in enumerate([*prof, 0]):
+        if v and start is None:
+            start = i
+        elif not v and start is not None:
+            runs.append((start, i))
+            start = None
+    return runs
+
+
+def _split(prof: list[int]) -> int | None:
+    """Where to cut between two logos: the empty gap that leaves the most content on its lighter side (an
+    arrow between the logos makes two gaps; either works, the arrow is dropped later). None when no gap is
+    wide enough or one side would hold almost nothing."""
+    runs = _runs(prof)
+    if len(runs) < 2:
+        return None
+    total = runs[-1][1] - runs[0][0]
+    best: tuple[float, int] | None = None
+    for i in range(len(runs) - 1):
+        gap = runs[i + 1][0] - runs[i][1]
+        if gap < 0.03 * total:
+            continue
+        cut = (runs[i][1] + runs[i + 1][0]) // 2
+        left, right = sum(prof[:cut]), sum(prof[cut:])
+        if min(left, right) < 0.2 * max(left, right):
+            continue
+        if best is None or min(left, right) > best[0]:
+            best = (min(left, right), cut)
+    return best[1] if best else None
+
+
+def _drop_inner_bits(
+    img: Image.Image, bg: tuple[int, int, int], axis: Literal["x", "y"], inner_end: bool
+) -> Image.Image:
+    """Remove a small separate piece on the side facing the other logo (an arrow or a "→" between them).
+    Only a piece far from the logo and much lighter than it goes; dots and small print near a logo stay."""
+    prof = _profile(_mask(img, bg), axis)
+    runs = _runs(prof)
+    if len(runs) < 2:
+        return img
+    extent = runs[-1][1] - runs[0][0]
+    clusters: list[list[tuple[int, int]]] = [[runs[0]]]
+    for r in runs[1:]:
+        if r[0] - clusters[-1][-1][1] < 0.08 * extent:
+            clusters[-1].append(r)
+        else:
+            clusters.append([r])
+    mass = [sum(sum(prof[a:b]) for a, b in c) for c in clusters]
+    while len(clusters) > 1:
+        i = -1 if inner_end else 0
+        if mass[i] >= 0.15 * max(mass):
+            break
+        clusters.pop(i)
+        mass.pop(i)
+    lo, hi = clusters[0][0][0], clusters[-1][-1][1]
+    out = img.copy()  # paint the dropped pieces over with the background, keeping the margins
+    for a, b in ((0, lo), (hi, len(prof))):
+        if b > a:
+            out.paste(bg, (a, 0, b, img.height) if axis == "x" else (0, a, img.width, b))
+    return out
+
+
+def cut_logo(img: Image.Image, bg: tuple[int, int, int] | None = None) -> Image.Image:
+    """The whole logo in a picture: every content pixel (mark, wordmark, small print, dots), with a margin."""
+    bg = bg or _edge_colour(img)
+    box = _mask(img, bg).getbbox()
+    if not box:
+        raise RebrandError("لم أجد شعارًا في الصورة.")
+    pad = max(6, round(0.04 * max(box[2] - box[0], box[3] - box[1])))
+    return img.crop(
+        (
+            max(0, box[0] - pad),
+            max(0, box[1] - pad),
+            min(img.width, box[2] + pad),
+            min(img.height, box[3] + pad),
+        )
+    )
+
+
+def split_logos(img: Image.Image, old_side: str) -> tuple[Image.Image, Image.Image]:
+    """Cut a picture that shows both logos into (old, new), each whole."""
+    bg = _edge_colour(img)
+    mask = _mask(img, bg)
+    box = mask.getbbox()
+    if not box:
+        raise RebrandError("لم أجد الشعارين في الصورة.")
+    axis: Literal["x", "y"] = "x" if old_side in ("left", "right") else "y"
+    cut = _split(_profile(mask, axis))
+    if cut is None:
+        raise RebrandError("لم أستطع فصل الشعار القديم عن الجديد في الصورة دون قصّ أحدهما.")
+    if axis == "x":
+        a, b = img.crop((0, 0, cut, img.height)), img.crop((cut, 0, img.width, img.height))
+    else:
+        a, b = img.crop((0, 0, img.width, cut)), img.crop((0, cut, img.width, img.height))
+    a, b = _drop_inner_bits(a, bg, axis, True), _drop_inner_bits(b, bg, axis, False)
+    first, second = cut_logo(a, bg), cut_logo(b, bg)
+    return (first, second) if old_side in ("left", "top") else (second, first)
+
+
+def _is_light(c: tuple[int, int, int]) -> bool:
+    return min(c) >= 200
+
+
+def _cutout(logo: Image.Image) -> Image.Image:
+    """The logo ready to sit on the template: on a light source background, that background becomes
+    transparent (only pixels close to it; the logo's own pixels are untouched); on a dark or coloured one,
+    the logo keeps its own background as a tile, because a white logo would vanish on off-white."""
+    bg = _edge_colour(logo)
+    if not _is_light(bg):
+        return logo.convert("RGBA")
+    diff = ImageChops.difference(logo, Image.new("RGB", logo.size, bg)).convert("L")
+    alpha = diff.point(lambda v: 0 if v <= 10 else 255 if v >= 40 else round((v - 10) * 255 / 30))
+    out = logo.convert("RGBA")
+    out.putalpha(alpha)
+    return out
+
+
+def template(old: Image.Image, new: Image.Image) -> bytes:
+    """Draw Razan's rebrand template at twice the photo area; returns JPEG."""
+    cw, ch = PHOTO_W * SCALE, PHOTO_H * SCALE
+    canvas = Image.new("RGB", (cw, ch), BG)
+    top = (SNAP_SAFE_TOP + 60) * SCALE  # nothing under Snapchat's top buttons
+    line_y = top + (ch - top) // 2
+    slots = ((top, line_y - 40 * SCALE), (line_y + 60 * SCALE, ch - 40 * SCALE))
+    for logo, (y0, y1) in zip((old, new), slots, strict=True):
+        cut = _cutout(logo)
+        fit = min(cw * 0.72 / cut.width, (y1 - y0) * 0.9 / cut.height, MAX_UPSCALE * SCALE)
+        size = (max(1, round(cut.width * fit)), max(1, round(cut.height * fit)))
+        # Never distort: one factor for both sides (checked, not assumed).
+        assert abs(size[0] / size[1] - cut.width / cut.height) < 0.02 * cut.width / cut.height + 2 / size[1]
+        scaled = cut.resize(size, Image.Resampling.LANCZOS)
+        if fit > 1.2:
+            scaled = scaled.filter(ImageFilter.UnsharpMask(radius=1.2, percent=50, threshold=2))
+        canvas.paste(scaled, ((cw - size[0]) // 2, y0 + (y1 - y0 - size[1]) // 2), scaled)
+    draw = ImageDraw.Draw(canvas)
+    t, x0, half, depth = 5 * SCALE, round(cw * 0.265), 54 * SCALE, 40 * SCALE
+    draw.line(
+        [(0, line_y), (x0, line_y), (x0 + half, line_y + depth), (x0 + 2 * half, line_y), (cw, line_y)],
+        fill=LINE,
+        width=t * 2,
+        joint="curve",
+    )
+    out = io.BytesIO()
+    canvas.save(out, format="JPEG", quality=95)
+    return out.getvalue()
+
+
+def from_images(images: Sequence[bytes], plan: RebrandLayout) -> bytes:
+    """Build the template from the source images and Claude's reading of where each logo is."""
+    if plan.layout == "none":
+        raise RebrandError("صور الخبر لا تُظهر الشعار القديم والجديد معًا.")
+    try:
+        pics = [_open(d) for d in images]
+    except Exception as exc:  # noqa: BLE001
+        raise RebrandError("تعذّر فتح صور الخبر.") from exc
+    pick = plan.image - 1
+    if not 0 <= pick < len(pics):
+        raise RebrandError("لم أجد صورة الشعارات في الخبر.")
+    if plan.layout == "two_images":
+        new_i = plan.new_image - 1 if 0 < plan.new_image <= len(pics) else (1 if pick == 0 else 0)
+        if new_i == pick or new_i >= len(pics):
+            raise RebrandError("لم أجد صورة الشعار الجديد في الخبر.")
+        old, new = cut_logo(pics[pick]), cut_logo(pics[new_i])
+    else:
+        old, new = split_logos(pics[pick], plan.old_side)
+    return template(old, new)
+
+
+def _b64(data: bytes) -> str:
+    return base64.standard_b64encode(preview_jpeg(data)).decode()
+
+
+def rebrand_photo(urls: Sequence[str], http: httpx.Client, llm: object, session: Session | None) -> bytes:
+    """Download the story's images, ask Claude where the old and new logos are, and draw the template."""
+    images: list[bytes] = []
+    for u in list(dict.fromkeys(urls))[:4]:
+        try:
+            resp = http.get(u, headers={"User-Agent": "Mozilla/5.0"})
+        except httpx.HTTPError:
+            continue
+        if resp.status_code == 200 and resp.headers.get("content-type", "").startswith("image"):
+            images.append(resp.content)
+    if not images:
+        raise RebrandError("لم أجد صور الشعارات في مصدر الخبر.")
+    blocks: list[dict[str, object]] = []
+    for n, data in enumerate(images, 1):
+        blocks += [
+            {"type": "text", "text": f"Image {n}:"},
+            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _b64(data)}},
+        ]
+    plan = llm.parse(  # type: ignore[attr-defined]
+        agent="snapchat_photo_check",
+        system=["You read news images about brand identities. Answer only about the images you are given."],
+        user=[*blocks, {"type": "text", "text": LAYOUT_PROMPT}],
+        output_model=RebrandLayout,
+        session=session,
+        run_id=None,
+    )
+    log.info("snap.rebrand.layout", layout=plan.layout, image=plan.image, old_side=plan.old_side)
+    return from_images(images, plan)
