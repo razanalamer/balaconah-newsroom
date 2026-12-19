@@ -105,11 +105,8 @@ services:
           type: cron
           name: balaconah-newsroom
           envVarKey: ANTHROPIC_API_KEY
-      - key: MONID_API_KEY
-        fromService:
-          type: cron
-          name: balaconah-newsroom
-          envVarKey: MONID_API_KEY
+      - key: MONID_API_KEY        # X watch list through Monid; optional, the agent runs without it
+        sync: false
       - key: SLACK_BOT_TOKEN
         fromService:
           type: web
