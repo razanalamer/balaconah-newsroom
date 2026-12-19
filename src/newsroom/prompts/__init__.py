@@ -59,6 +59,13 @@ it shows (a viral campaign, ad, identity, brand moment or creator trend on the b
 engagement, and never treat a claim in a post as confirmed. A post with no marketing or \
 communication angle (personal content, jokes, general entertainment) scores below 20.
 
+A post from an official Saudi account (a government body, centre, authority, bank or big brand) \
+that announces a new look is a rebrand and scores 80-100, even when it never says «هوية» or \
+«شعار»: phrases such as «ملامح جديدة», «حلّة جديدة», «هويتنا الجديدة», «شعارنا الجديد», «بروح \
+جديدة» or a short teaser with a new logo all count. Name the organisation from the account even \
+if the text does not. Routine official posts (holidays, service notices, event reminders) with \
+no marketing or communication angle score below 20.
+
 reason: at most 15 Arabic words saying why you gave that score (e.g. «تعيين مدير تسويق في \
 شركة سعودية كبرى» or «خبر رياضي لا علاقة له بالتسويق»).
 

@@ -40,7 +40,13 @@ from newsroom.db.models import (
 from newsroom.db.models import Briefing as BriefingRow
 from newsroom.llm import LLMError, LLMProtocol
 from newsroom.prompts import eic_briefing_system
-from newsroom.publishing.slack import SlackPublisher, SourceLink, render_briefing, render_near_misses
+from newsroom.publishing.slack import (
+    SlackPublisher,
+    SourceLink,
+    render_briefing,
+    render_near_misses,
+    render_note,
+)
 from newsroom.schemas import Briefing, BriefingStory, StageResult
 
 log = structlog.get_logger()
@@ -347,12 +353,39 @@ class EditorInChief:
         near = self.post_near_misses(run, channel, ts)
         if near < 0:
             warnings.append("near-miss thread reply failed")
+        problem = self.social_problem()
+        if problem is not None:
+            warnings.append("social scan not working")
+            try:
+                self.deps.publisher.post(channel, problem, [render_note(problem)], thread_ts=ts)
+            except Exception as exc:  # noqa: BLE001 - optional extra; never fails the run
+                log.warning("eic.social_alert_failed", error=str(exc))
         return StageResult(
             stage="publish",
             status="ok",
             counts={"blocks": len(blocks), "near_misses": max(near, 0)},
             warnings=warnings,
         )
+
+    def social_problem(self) -> str | None:
+        """An Arabic note for the team when the social scan is off or every probe failed, else None.
+
+        Posted under the briefing so a silent gap (Dec 2026: the key was missing for a week and the
+        SCFPA new identity, announced only on X, never reached the briefing) is seen the same day.
+        """
+        opts = self.config.social
+        if not opts.enabled or not opts.probes:
+            return None
+        scans = [c for c in self.deps.collectors if isinstance(c, MonidCollector)]
+        lead = "⚠️ تنبيه: رصد السوشال (تيك توك، إنستغرام، إكس) "
+        tail = " لذلك موجز اليوم مبني على المواقع الإخبارية فقط، وقد تفوته أخبار نُشرت في إكس أولًا."
+        if not scans:
+            return lead + "متوقف لأن مفتاح «Monid» غير موجود في إعدادات «Render» (MONID_API_KEY)." + tail
+        if any(r.status == "ok" for c in scans for r in c.reports):
+            return None
+        errors = [r.error for c in scans for r in c.reports if r.error]
+        reason = f" أول خطأ: {errors[0][:120]}" if errors else ""
+        return lead + "فشل اليوم بالكامل." + tail + reason
 
     def post_near_misses(self, run: Run, channel: str, thread_ts: str | None) -> int:
         """Reply under the briefing with stories just below the cut. Returns count, or -1 on error."""

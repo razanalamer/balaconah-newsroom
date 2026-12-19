@@ -226,11 +226,13 @@ class MonidCollector:
             headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
         )
 
-    def _run(self, client: httpx.Client, probe: SocialProbe, run_tag: str) -> dict[str, Any]:
+    def _run(
+        self, client: httpx.Client, probe: SocialProbe, run_tag: str, since: datetime | None = None
+    ) -> dict[str, Any]:
         body = {
             "provider": probe.provider,
             "endpoint": probe.endpoint,
-            "input": probe.input,
+            "input": fill_since(probe.input, since),
             "maxCost": self.opts.max_usd_per_call,
             "tag": "balaconah-newsroom",
         }
@@ -271,12 +273,13 @@ class MonidCollector:
     def collect_probe(
         self, client: httpx.Client, probe: SocialProbe, since: datetime, run_tag: str
     ) -> list[RawItemIn]:
-        data = self._run(client, probe, run_tag)
+        data = self._run(client, probe, run_tag, since)
         cost = reported_cost_usd(data)
         self.spent_usd += cost
         items = [it for rec in self._records(data) if (it := to_item(rec, probe)) is not None]
         items = [i for i in items if i.published_at is None or i.published_at >= since]
-        items = [i for i in items if _score(i) >= self.opts.min_engagement]
+        floor = self.opts.min_engagement if probe.min_engagement is None else probe.min_engagement
+        items = [i for i in items if _score(i) >= floor]
         items.sort(key=_score, reverse=True)
         kept = items[: probe.max_items]
         self.reports.append(ProbeReport(probe.key, "ok", len(kept), cost))
@@ -315,7 +318,23 @@ def _score(item: RawItemIn) -> int:
     return e.get("likes", 0) + e.get("comments", 0) + e.get("shares", 0)
 
 
+def fill_since(value: Any, since: datetime | None) -> Any:
+    """Replace ``{since}`` in probe inputs with the run's start date (UTC), e.g. for X's ``since:``."""
+    if since is None:
+        return value
+    if isinstance(value, str):
+        return value.replace("{since}", since.astimezone(UTC).strftime("%Y-%m-%d"))
+    if isinstance(value, list):
+        return [fill_since(v, since) for v in value]
+    if isinstance(value, dict):
+        return {k: fill_since(v, since) for k, v in value.items()}
+    return value
+
+
 def build_monid_collector(api_key: str | None, opts: SocialOpts) -> MonidCollector | None:
-    if not api_key or not opts.enabled or not opts.probes:
+    if not opts.enabled or not opts.probes:
+        return None
+    if not api_key:
+        log.warning("social.no_api_key", hint="set MONID_API_KEY on the Render cron job")
         return None
     return MonidCollector(api_key=api_key, opts=opts)

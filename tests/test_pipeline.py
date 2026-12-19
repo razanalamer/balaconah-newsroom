@@ -159,11 +159,15 @@ def test_full_run(session: Session, config: Config, tmp_path: Path) -> None:
     assert row.slack_channel == "#balaconah-newsroom"
     assert "قصة بلا مصدر" not in row.body_markdown  # quality gate dropped the unsourced story
     assert "campaignme.com/mccann" in row.body_markdown
-    # briefing + a thread reply listing the near miss (the hotel story at 30/100) with its reason
+    # briefing + a thread reply listing the near miss (the hotel story at 30/100) with its reason,
+    # + a thread note that the social scan is off (the config enables it, but there is no Monid key)
     posts = sorted(tmp_path.iterdir())
-    assert len(posts) == 2
+    assert len(posts) == 3
     reply = json.loads(posts[1].read_text(encoding="utf-8"))
     assert "خبر فندقي" in json.dumps(reply, ensure_ascii=False)
+    note = json.loads(posts[2].read_text(encoding="utf-8"))
+    assert "MONID_API_KEY" in note["text"]
+    assert "social scan not working" in stages["publish"].warnings
     assert stages["publish"].counts["near_misses"] == 1
     scored = session.query(RawItem).filter(RawItem.triage_relevance.is_not(None)).count()
     assert scored == 3
@@ -236,3 +240,25 @@ def test_publisher_name_from_google_news_title() -> None:
 
     assert publisher_name("gnews_ar_x", "gnews_ar_x", "تعيين مدير تسويق - صحيفة سبق") == "صحيفة سبق"
     assert publisher_name("campaign_me", "Campaign Middle East", "A - B") == "Campaign Middle East"
+
+
+def test_social_note_only_when_scan_is_off_or_broken(config: Config, tmp_path: Path) -> None:
+    from newsroom.collectors.monid import MonidCollector, ProbeReport
+
+    deps = _deps(FakeLLM(), tmp_path)
+    eic = EditorInChief(None, config, deps)  # type: ignore[arg-type]
+    assert config.social.enabled and config.social.probes
+    off = eic.social_problem()
+    assert off is not None and "MONID_API_KEY" in off
+
+    scan = MonidCollector(api_key="k", opts=config.social)
+    deps.collectors = [scan, *deps.collectors]
+    scan.reports = [ProbeReport("official_1", "failed", error="HTTP 402 wallet empty")]
+    broken = eic.social_problem()
+    assert broken is not None and "فشل" in broken and "402" in broken
+
+    scan.reports.append(ProbeReport("trending_sa", "ok", 3, 0.0002))
+    assert eic.social_problem() is None
+
+    disabled = config.model_copy(update={"social": config.social.model_copy(update={"enabled": False})})
+    assert EditorInChief(None, disabled, _deps(FakeLLM(), tmp_path)).social_problem() is None  # type: ignore[arg-type]

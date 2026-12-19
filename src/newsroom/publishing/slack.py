@@ -144,6 +144,11 @@ def render_briefing(
     return fallback, blocks, "\n".join(md)
 
 
+def render_note(text: str) -> dict[str, Any]:
+    """One right-to-left section, e.g. an ops note posted under the briefing."""
+    return _section(_escape(text))
+
+
 def render_near_misses(misses: list[NearMiss], threshold: int) -> tuple[str, list[dict[str, Any]]]:
     """Thread reply listing stories the Reporter scored just below the cut, with its reasons."""
     lines = [
