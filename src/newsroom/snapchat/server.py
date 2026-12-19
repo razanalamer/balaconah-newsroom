@@ -68,6 +68,22 @@ def edit_reply(event: dict[str, Any], snap_channel: str | None) -> bool:
     return not (snap_channel and snap_channel.startswith(("C", "G")) and event.get("channel") != snap_channel)
 
 
+# Praise under a post gets a ❤ instead of 👀 and changes nothing (Razan, 19 Dec 2026: "give a heart
+# reaction when complimented"). Short replies only, so "حلو بس كبّر الشعار" is still an edit request.
+_PRAISE = re.compile(
+    r"^\W*(حلو+|حلوه|حلوة|جميل+|رهيب+|روعه|روعة|ممتاز|ابدعت|أبدعت|مبدع|شطور+|شاطر|برافو|كفو+|تسلم|"
+    r"يعطيك العافيه|يعطيك العافية|الله يعطيك العافيه|الله يعطيك العافية|عافيه|عافية|شكرا|شكرًا|"
+    r"nice|great|love it|perfect|amazing|good job|well done|thanks|thank you|wow|bravo|"
+    r"[❤️😍🔥👏💯🥰♥️💙👌]+)(\W|ي|ة|ه|ين|ك|جدا|جدًا|مره|مرة|ومبدع|يا بوت|خلاص)*$",
+    re.IGNORECASE,
+)
+
+
+def is_praise(text: str) -> bool:
+    words = text.strip()
+    return 0 < len(words) <= 40 and bool(_PRAISE.match(words))
+
+
 def run_revision(event: dict[str, Any]) -> None:
     """Run ``newsroom snap revise`` in a child process (it may re-design the post with Chromium)."""
     import subprocess
@@ -197,6 +213,12 @@ def build_app(
     @app.event("message")
     def on_message(event: dict[str, Any], client: WebClient) -> None:
         if edit_reply(event, snap_channel):
+            if not event.get("files") and is_praise(str(event.get("text") or "")):
+                try:
+                    client.reactions_add(channel=event["channel"], timestamp=event["ts"], name="heart")
+                except Exception as exc:  # noqa: BLE001 - the ❤ is only a courtesy
+                    log.warning("snap.praise.no_reaction", error=str(exc)[:200])
+                return
             try:
                 client.reactions_add(channel=event["channel"], timestamp=event["ts"], name="eyes")
             except Exception as exc:  # noqa: BLE001 - the 👀 is only a courtesy

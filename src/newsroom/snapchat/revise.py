@@ -31,6 +31,10 @@ class RevisionPlan(BaseModel):
         description="True only if the reply asks to change this post (its words or its picture). False for "
         "thanks, comments, questions or chat."
     )
+    is_praise: bool = Field(
+        default=False,
+        description="True when the reply is just a compliment or thanks (e.g. حلو، يعطيك العافية، nice).",
+    )
     headline: str = Field(
         description="The headline after the change; the current one if not asked to change."
     )
