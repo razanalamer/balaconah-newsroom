@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import date
+from functools import partial
 from html import unescape
 from typing import Any
 
@@ -141,11 +142,12 @@ def prepare_suggestion(
         src.photo_urls,
         deps.http,
         opts.max_photo_upscale,
-        text_on_top=lambda ph: ag.top_has_text(deps.llm, session, ph),
+        reject=partial(ag.photo_rejected, deps.llm, session, headline=copy.headline, caption=copy.caption),
     )
     if got is None:
         raise SuggestionError(
-            "لم أجد صورة عالية الجودة لهذا الخبر (أو كان أعلاها نصًا). أرسل رابطًا آخر للخبر نفسه، "
+            "لم أجد صورة عالية الجودة لهذا الخبر (أو كان أعلاها نصًا، أو تُظهر شخصًا غير مذكور في النص). "
+            "أرسل رابطًا آخر للخبر نفسه، "
             "أو اطلب التصميم ثم غيّر الصورة من «تعديل»."
         )
     photo, photo_url = got

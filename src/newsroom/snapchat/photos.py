@@ -131,6 +131,15 @@ def top_band(photo: bytes, height: int = SNAP_SAFE_TOP + 48) -> bytes:
     return out.getvalue()
 
 
+def preview_jpeg(photo: bytes, side: int = 768) -> bytes:
+    """A small JPEG of the whole photo, enough for Claude to see who or what it shows."""
+    img = Image.open(io.BytesIO(photo)).convert("RGB")
+    img.thumbnail((side, side), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=85)
+    return out.getvalue()
+
+
 def prepare_logo(data: bytes) -> bytes:
     """Trim the transparent or white margin around a logo so it fills its white box; returns PNG."""
     try:
