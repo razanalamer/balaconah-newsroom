@@ -131,6 +131,31 @@ def top_band(photo: bytes, height: int = SNAP_SAFE_TOP + 48) -> bytes:
     return out.getvalue()
 
 
+def fit_photo(data: bytes) -> bytes:
+    """Show a whole picture (a graphic, a before/after of two logos) instead of cropping it to the photo
+    area: pad it with its own edge colour to the area's shape, with the top band under Snapchat's buttons
+    left plain (Razan, 19 Dec 2026: "the logos aren't clear"). Returns JPEG for ``prepare_photo``."""
+    img = Image.open(io.BytesIO(data)).convert("RGB")
+    w, h = img.size
+    px = img.load()
+    assert px is not None
+    edge: list[tuple[int, int, int]] = [px[x, y] for x in range(0, w, max(1, w // 20)) for y in (0, h - 1)]  # type: ignore[misc]
+    edge += [px[x, y] for y in range(0, h, max(1, h // 20)) for x in (0, w - 1)]  # type: ignore[misc]
+    colour = tuple(sorted(c[i] for c in edge)[len(edge) // 2] for i in range(3))
+    aspect = PHOTO_W / PHOTO_H
+    if w / h > aspect:  # wide: add room above and below
+        cw, ch = w, round(w / aspect)
+    else:
+        cw, ch = round(h * aspect), h
+    min_top = round((SNAP_SAFE_TOP + 40) / PHOTO_H * ch)
+    top = max((ch - h) // 2, min(min_top, ch - h))
+    canvas = Image.new("RGB", (cw, ch), colour)
+    canvas.paste(img, ((cw - w) // 2, top))
+    out = io.BytesIO()
+    canvas.save(out, format="JPEG", quality=95)
+    return out.getvalue()
+
+
 def preview_jpeg(photo: bytes, side: int = 768) -> bytes:
     """A small JPEG of the whole photo, enough for Claude to see who or what it shows."""
     img = Image.open(io.BytesIO(photo)).convert("RGB")

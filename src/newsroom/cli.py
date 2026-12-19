@@ -437,5 +437,62 @@ def snap_suggest(
         raise exc
 
 
+@snap_app.command("revise")
+def snap_revise(
+    channel: Annotated[str, typer.Option(help="Slack channel ID of the reply.")],
+    thread_ts: Annotated[str, typer.Option(help="The thread the reply is in.")],
+    ts: Annotated[str, typer.Option(help="Timestamp of the reply.")],
+    user: Annotated[str, typer.Option(help="Slack user ID of whoever replied.")],
+    text: Annotated[str, typer.Option(help="What the reply says.")],
+) -> None:
+    """Change a post as a team member asked in its thread (run by the web service)."""
+    from slack_sdk import WebClient
+
+    from newsroom.snapchat.agent import default_deps, load_agent_opts
+    from newsroom.snapchat.photos import PhotoError
+    from newsroom.snapchat.revise import RevisionError, post_in_thread, revise_post, thread_ts_list
+    from newsroom.snapchat.slack import EditRequest, apply_edit
+
+    env = get_env()
+    if not env.slack_bot_token:
+        raise typer.BadParameter("SLACK_BOT_TOKEN is not set.")
+    client = WebClient(token=env.slack_bot_token)
+
+    def say(message: str) -> None:
+        client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=message)
+
+    config = load_config(env=env)
+    opts = load_agent_opts()
+    deps = default_deps(config, opts, LLM(config), None)
+    try:
+        with session_scope() as s:
+            row = post_in_thread(s, channel, thread_ts, thread_ts_list(client, channel, thread_ts))
+            if row is None:
+                typer.echo("no post in this thread")
+                return
+            plan = revise_post(s, config, opts, deps, row, text)
+            if not plan.is_edit_request:
+                typer.echo("not an edit request")
+                return
+            req = EditRequest(
+                row.id,
+                channel,
+                user,
+                row.headline,
+                row.caption,
+                decision=row.decision,
+                reason=row.decision_reason,
+            )
+            apply_edit(s, client, req)
+        say(f"✅ {plan.reply}")
+        typer.echo(f"revised post {row.id}")
+    except (RevisionError, PhotoError) as exc:
+        say(f"لم أعدّل المنشور: {exc}")
+        raise typer.Exit(code=1) from exc
+    except Exception:
+        say("حدث خطأ أثناء تعديل المنشور. جرّب مرة أخرى بعد قليل، أو استخدم «تعديل».")
+        raise
+
+
 if __name__ == "__main__":
     app()

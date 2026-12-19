@@ -56,6 +56,29 @@ def suggestion_links(event: dict[str, Any], snap_channel: str | None) -> list[st
     return links_in(str(event.get("text") or ""))
 
 
+def edit_reply(event: dict[str, Any], snap_channel: str | None) -> bool:
+    """A person's reply inside a thread of the Snapchat channel: maybe a request to change that post."""
+    if event.get("subtype") or event.get("bot_id") or not event.get("thread_ts"):
+        return False
+    if event.get("thread_ts") == event.get("ts") or not str(event.get("text") or "").strip():
+        return False
+    if event.get("channel_type") not in (None, "group", "channel"):
+        return False
+    return not (snap_channel and snap_channel.startswith(("C", "G")) and event.get("channel") != snap_channel)
+
+
+def run_revision(event: dict[str, Any]) -> None:
+    """Run ``newsroom snap revise`` in a child process (it may re-design the post with Chromium)."""
+    import subprocess
+    import sys
+
+    cmd = [sys.executable, "-m", "newsroom.cli", "snap", "revise", "--channel", str(event["channel"])]
+    cmd += ["--thread-ts", str(event["thread_ts"]), "--ts", str(event["ts"])]
+    cmd += ["--user", str(event.get("user", "")), "--text", str(event.get("text") or "")[:1000]]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
+    log.info("snap.revise.done", code=result.returncode, out=result.stdout[-300:], err=result.stderr[-500:])
+
+
 def run_suggestion(url: str, channel: str, ts: str, user: str) -> None:
     """Run ``newsroom snap suggest`` in a child process, keeping Chromium out of the web service's memory."""
     import subprocess
@@ -169,6 +192,13 @@ def build_app(
 
     @app.event("message")
     def on_message(event: dict[str, Any], client: WebClient) -> None:
+        if edit_reply(event, snap_channel):
+            try:
+                client.reactions_add(channel=event["channel"], timestamp=event["ts"], name="eyes")
+            except Exception as exc:  # noqa: BLE001 - the 👀 is only a courtesy
+                log.warning("snap.revise.no_reaction", error=str(exc)[:200])
+            run_revision(event)
+            return
         links = suggestion_links(event, snap_channel)
         if not links:
             return

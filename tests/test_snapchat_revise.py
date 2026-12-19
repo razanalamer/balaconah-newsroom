@@ -1,0 +1,111 @@
+"""Changing a post by replying in its Slack thread (Razan, 19 Dec 2026)."""
+
+from __future__ import annotations
+
+import io
+from datetime import date
+from typing import Any
+
+import httpx
+from PIL import Image
+
+from newsroom.config import load_config
+from newsroom.db.models import SnapPostRow
+from newsroom.snapchat import agent as ag
+from newsroom.snapchat import revise as rv
+from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP, fit_photo
+from newsroom.snapchat.server import edit_reply
+
+
+def jpeg(w: int, h: int, colour: tuple[int, int, int] = (5, 10, 60)) -> bytes:
+    img = Image.new("RGB", (w, h), colour)
+    img.paste((250, 250, 250), (w // 10, h // 3, w - w // 10, 2 * h // 3))  # e.g. two logos across the width
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=95)
+    return out.getvalue()
+
+
+def test_only_peoples_replies_in_threads_of_the_channel_count() -> None:
+    reply = {
+        "channel": "C1",
+        "channel_type": "group",
+        "user": "U1",
+        "ts": "2.0",
+        "thread_ts": "1.0",
+        "text": "عدل",
+    }
+    assert edit_reply(reply, "C1")
+    assert not edit_reply(reply | {"thread_ts": None}, "C1")  # a top-level message is a suggestion
+    assert not edit_reply(reply | {"bot_id": "B1"}, "C1")
+    assert not edit_reply(reply | {"subtype": "message_changed"}, "C1")
+    assert not edit_reply(reply | {"channel": "C2"}, "C1")
+    assert not edit_reply(reply | {"text": " "}, "C1")
+
+
+def test_fit_photo_shows_the_whole_picture_with_a_plain_top() -> None:
+    wide = jpeg(1200, 675)
+    out = Image.open(io.BytesIO(fit_photo(wide))).convert("RGB")
+    assert abs(out.width / out.height - PHOTO_W / PHOTO_H) < 0.01
+    assert out.width == 1200  # nothing cropped from the sides
+    band = round((SNAP_SAFE_TOP + 40) / PHOTO_H * out.height)
+    top = out.crop((0, 0, out.width, band))
+    lo, hi = top.convert("L").getextrema()
+    assert hi - lo < 12  # only the picture's own background colour under Snapchat's buttons
+
+
+class FakeLLM:
+    def __init__(self, plan: rv.RevisionPlan) -> None:
+        self.plan = plan
+        self.user = ""
+
+    def parse(
+        self, *, agent: str, system: Any, user: Any, output_model: Any, session: Any, run_id: Any
+    ) -> Any:
+        assert agent == "snapchat_editor" and output_model is rv.RevisionPlan
+        assert rv.REVISE_RULES in system
+        self.user = user
+        return self.plan
+
+
+def deps(plan: rv.RevisionPlan) -> ag.AgentDeps:
+    http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404)))
+    return ag.AgentDeps(llm=FakeLLM(plan), collectors=[], http=http, library=ag.LogoLibrary())
+
+
+def row() -> SnapPostRow:
+    return SnapPostRow(
+        id=7, send_date=date(2026, 12, 19), slot="suggest", position=1, total=1,
+        headline="قديم", caption="نص",
+        source_urls=["https://x.com/a/status/1"], template="beige", photo=jpeg(1200, 675),
+    )  # fmt: skip
+
+
+def test_reply_asking_for_the_whole_picture_refits_it() -> None:
+    plan = rv.RevisionPlan(
+        is_edit_request=True, headline="قديم", caption="نص", photo="whole", reply="أظهرت الصورة كاملة"
+    )
+    r = row()
+    before = r.photo
+    d = deps(plan)
+    got = rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "عدل الصورة، الشعارات مو واضحة")  # type: ignore[arg-type]
+    assert got.is_edit_request and r.photo != before
+    assert "عدل الصورة" in d.llm.user and "قديم" in d.llm.user  # type: ignore[attr-defined]
+    img = Image.open(io.BytesIO(r.photo or b""))
+    assert abs(img.width / img.height - PHOTO_W / PHOTO_H) < 0.01
+
+
+def test_chat_in_a_thread_changes_nothing() -> None:
+    plan = rv.RevisionPlan(is_edit_request=False, headline="x", caption="y", photo="other", reply="")
+    r = row()
+    rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, "حلو!")  # type: ignore[arg-type]
+    assert (r.headline, r.caption) == ("قديم", "نص")
+
+
+def test_new_words_are_saved() -> None:
+    plan = rv.RevisionPlan(
+        is_edit_request=True, headline="جديد", caption="نص جديد", photo="keep", reply="غيّرت العنوان"
+    )
+    r = row()
+    photo = r.photo
+    rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, "غيّر العنوان")  # type: ignore[arg-type]
+    assert (r.headline, r.caption, r.photo) == ("جديد", "نص جديد", photo)
