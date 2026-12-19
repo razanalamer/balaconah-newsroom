@@ -452,7 +452,7 @@ def snap_revise(
     from newsroom.snapchat.agent import default_deps, load_agent_opts
     from newsroom.snapchat.photos import PhotoError
     from newsroom.snapchat.revise import RevisionError, post_in_thread, revise_post, thread_ts_list
-    from newsroom.snapchat.slack import EditRequest, apply_edit, fetch_slack_file
+    from newsroom.snapchat.slack import EditRequest, apply_edit, fetch_slack_file, reply_with_design
 
     env = get_env()
     if not env.slack_bot_token:
@@ -486,7 +486,7 @@ def snap_revise(
                 reason=row.decision_reason,
             )
             apply_edit(s, client, req)
-        say(f"✅ {plan.reply}")
+            reply_with_design(client, row, channel, thread_ts, f"✅ {plan.reply}")
         typer.echo(f"revised post {row.id}")
     except (RevisionError, PhotoError) as exc:
         say(f"لم أعدّل المنشور: {exc}")
