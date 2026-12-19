@@ -9,6 +9,8 @@ and does the work in a lazy listener (a background thread).
 from __future__ import annotations
 
 import os
+import re
+from pathlib import Path
 from typing import Any
 
 import structlog
@@ -93,4 +95,43 @@ def serve() -> None:
             "SLACK_BOT_TOKEN and SLACK_SIGNING_SECRET are required for the Snapchat web service."
         )
     app = build_app(env.slack_bot_token, env.slack_signing_secret)
-    app.start(port=int(os.environ.get("PORT", "10000")), path="/slack/events")
+    from socketserver import ThreadingMixIn
+    from wsgiref.simple_server import WSGIServer, make_server
+
+    from slack_bolt.adapter.wsgi import SlackRequestHandler
+
+    slack = SlackRequestHandler(app)
+
+    def wsgi(environ: dict[str, Any], start_response: Any) -> Any:
+        path = environ.get("PATH_INFO", "")
+        if path.startswith("/preview/"):
+            return preview(path, start_response)
+        if path == "/slack/events":
+            return slack(environ, start_response)
+        start_response("404 Not Found", [("Content-Type", "text/plain")])
+        return [b"not found"]
+
+    class Server(ThreadingMixIn, WSGIServer):
+        daemon_threads = True
+
+    port = int(os.environ.get("PORT", "10000"))
+    log.info("snap.server.start", port=port)
+    make_server("0.0.0.0", port, wsgi, server_class=Server).serve_forever()
+
+
+# Dry-run batches (`newsroom snap run --dry-run`) go to outbox/snapchat/<date>-<slot>-agent-<random>/.
+# Their PNGs can be opened at /preview/<that folder>/<file> so a batch can be approved before it is sent.
+# The random part of the folder name is the only key, so a batch can't be found without the shell output.
+PREVIEW_ROOT = Path("outbox/snapchat")
+PREVIEW_PATH = re.compile(r"^/preview/(\d{8}-\d{2}-agent-[0-9a-f]{16})/([\w-]+\.(?:png|jpg))$")
+
+
+def preview(path: str, start_response: Any) -> list[bytes]:
+    m = PREVIEW_PATH.match(path)
+    file = PREVIEW_ROOT / m.group(1) / m.group(2) if m else None
+    if file is None or not file.is_file():
+        start_response("404 Not Found", [("Content-Type", "text/plain")])
+        return [b"not found"]
+    kind = "image/png" if file.suffix == ".png" else "image/jpeg"
+    start_response("200 OK", [("Content-Type", kind), ("Cache-Control", "no-store")])
+    return [file.read_bytes()]

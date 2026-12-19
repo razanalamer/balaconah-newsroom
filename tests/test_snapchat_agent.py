@@ -193,3 +193,17 @@ def test_bing_links_and_big_photos_are_handled() -> None:
     _Image.new("RGB", (6000, 4000), (120, 140, 160)).save(buf, format="JPEG")
     _, info = _prepare(buf.getvalue())
     assert info.height <= 2 * 1150 + 1 or info.width <= 2 * 1080 + 1
+
+
+def test_preview_serves_only_dry_run_batches(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from newsroom.snapchat import server
+
+    batch = tmp_path / "20261219-06-agent-0123456789abcdef"
+    batch.mkdir()
+    (batch / "01.png").write_bytes(b"png")
+    monkeypatch.setattr(server, "PREVIEW_ROOT", tmp_path)
+    statuses: list[str] = []
+    ok = server.preview("/preview/20261219-06-agent-0123456789abcdef/01.png", lambda s, h: statuses.append(s))
+    assert ok == [b"png"] and statuses[-1].startswith("200")
+    for bad in ["/preview/20261219-06-agent-0123456789abcdef/../x.png", "/preview/x/01.png"]:
+        assert server.preview(bad, lambda s, h: statuses.append(s)) == [b"not found"]

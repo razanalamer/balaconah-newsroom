@@ -315,10 +315,15 @@ def snap_run(
         typer.echo(f"{n:02d}. [{p.pick.region}/{p.pick.kind}/{logo}] {p.post.headline} | {p.post.caption}")
         typer.echo(f"    photo: {p.photo_url}")
     if dry_run:
+        import secrets
+
+        import yaml
+
         from newsroom.snapchat.design import SnapPost, render_post
 
-        out_dir = Path("outbox/snapchat") / f"{today:%Y%m%d}-{slot[:2]}-agent"
+        out_dir = Path("outbox/snapchat") / f"{today:%Y%m%d}-{slot[:2]}-agent-{secrets.token_hex(8)}"
         (out_dir / "src").mkdir(parents=True, exist_ok=True)
+        batch: list[dict[str, object]] = []
         for n, p in enumerate(prepared, start=1):
             photo = out_dir / "src" / f"{n:02d}.jpg"
             photo.write_bytes(p.post.photo)
@@ -329,7 +334,20 @@ def snap_run(
             post = SnapPost(headline=p.post.headline, caption=p.post.caption, published=today, photo=photo,
                             company_logo=logo_path)  # fmt: skip
             render_post(post, settings.templates[0], out_dir / f"{n:02d}.png")
+            entry: dict[str, object] = {
+                "headline": p.post.headline,
+                "caption": p.post.caption,
+                "photo": f"src/{n:02d}.jpg",
+                "source": p.post.source,
+                "source_urls": list(p.post.source_urls),
+            }
+            if logo_path:
+                entry["logo"] = f"src/{n:02d}-logo.png"
+            batch.append(entry)
+        posts_file = out_dir / "posts.yaml"
+        posts_file.write_text(yaml.safe_dump(batch, allow_unicode=True, sort_keys=False), encoding="utf-8")
         typer.echo(f"designed {len(prepared)} posts into {out_dir}")
+        typer.echo(f"preview: /preview/{out_dir.name}/01.png  send: newsroom snap send --posts {posts_file}")
         return
     if not env.slack_bot_token:
         raise typer.BadParameter("SLACK_BOT_TOKEN is not set; use --dry-run.")
