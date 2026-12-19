@@ -7,9 +7,10 @@ import html
 import re
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote_plus
+from urllib.parse import parse_qs, quote_plus, urlparse
 
 import feedparser
+import httpx
 
 from newsroom.collectors.base import http_client
 from newsroom.schemas import RawItemIn
@@ -82,9 +83,40 @@ def google_news_url(query: str, language: str) -> str:
     return f"https://news.google.com/rss/search?q={quote_plus(query)}&hl=en-US&gl=US&ceid=US:en"
 
 
+def bing_news_url(query: str, language: str) -> str:
+    market = "ar-SA" if language == "ar" else "en-US"
+    return (
+        f"https://www.bing.com/news/search?q={quote_plus(query)}&format=rss&mkt={market}&setlang={language}"
+    )
+
+
+def bing_article_url(url: str) -> str:
+    """Bing News RSS links go through bing.com/news/apiclick.aspx?...&url=<article>; return the article."""
+    parsed = urlparse(url)
+    if parsed.netloc.endswith("bing.com"):
+        target = parse_qs(parsed.query).get("url")
+        if target and target[0].startswith("http"):
+            return target[0]
+    return url
+
+
 class GoogleNewsCollector(RSSCollector):
     """One Google News RSS search per query. Unofficial endpoint: may change without notice."""
 
     def __init__(self, query: str, language: str) -> None:
         slug = re.sub(r"\W+", "_", query).strip("_").lower()[:40]
         super().__init__(f"gnews_{language}_{slug}", google_news_url(query, language), language)
+        self.fallback_url = bing_news_url(query, language)
+
+    def fetch(self) -> bytes:
+        """Google News first; Bing News RSS when Google refuses (it answers 503 to Render's servers)."""
+        try:
+            return super().fetch()
+        except httpx.HTTPError:
+            with http_client() as client:
+                resp = client.get(self.fallback_url)
+                resp.raise_for_status()
+                return resp.content
+
+    def collect(self, since: datetime) -> list[RawItemIn]:
+        return [i.model_copy(update={"url": bing_article_url(str(i.url))}) for i in super().collect(since)]
