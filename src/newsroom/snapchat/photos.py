@@ -37,7 +37,7 @@ def _mean(img: Image.Image, box: Box) -> float:
     return float(ImageStat.Stat(img.crop(box)).mean[0])
 
 
-def dark_band_edges(img: Image.Image, step: int = 2, max_fraction: float = 0.2) -> Box:
+def dark_band_edges(img: Image.Image, step: int = 2, max_fraction: float = 0.35) -> Box:
     """Pixels of dark margin on each edge (left, top, right, bottom).
 
     A margin is a dark strip (mean brightness under 40) that ends in a sharp jump to a bright picture,

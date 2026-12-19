@@ -70,7 +70,7 @@ class FeedDef(BaseModel):
 
 class AgentOpts(BaseModel):
     posts_per_slot: dict[str, int] = Field(default_factory=lambda: {"06:00": 9, "18:00": 9})
-    picks_factor: float = 2.0  # Claude ranks this many times the post count; weak photos are skipped
+    picks_factor: float = 3.0  # Claude ranks this many times the post count; weak photos are skipped
     lookback_hours: int = 30
     dedupe_days: int = 4
     max_candidates: int = 350
