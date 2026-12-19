@@ -207,3 +207,12 @@ def test_preview_serves_only_dry_run_batches(tmp_path, monkeypatch) -> None:  # 
     assert ok == [b"png"] and statuses[-1].startswith("200")
     for bad in ["/preview/20261219-06-agent-0123456789abcdef/../x.png", "/preview/x/01.png"]:
         assert server.preview(bad, lambda s, h: statuses.append(s)) == [b"not found"]
+
+
+def test_infobox_logo_file() -> None:
+    from newsroom.snapchat.agent import infobox_logo_file
+
+    text = "{{Infobox company\n| logo = McDonald's Golden Arches.svg\n| logo_size = 200px\n}}"
+    assert infobox_logo_file(text) == "McDonald's Golden Arches.svg"
+    assert infobox_logo_file("| logo = [[File:Kith logo.png|200px]]") == "Kith logo.png"
+    assert infobox_logo_file("| image = Photo.jpg") is None

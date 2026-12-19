@@ -320,8 +320,9 @@ def snap_run(
         import yaml
 
         from newsroom.snapchat.design import SnapPost, render_post
+        from newsroom.snapchat.server import PREVIEW_ROOT
 
-        out_dir = Path("outbox/snapchat") / f"{today:%Y%m%d}-{slot[:2]}-agent-{secrets.token_hex(8)}"
+        out_dir = PREVIEW_ROOT / f"{today:%Y%m%d}-{slot[:2]}-agent-{secrets.token_hex(8)}"
         (out_dir / "src").mkdir(parents=True, exist_ok=True)
         batch: list[dict[str, object]] = []
         for n, p in enumerate(prepared, start=1):

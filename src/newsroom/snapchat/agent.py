@@ -454,11 +454,65 @@ def usable_logo(data: bytes, content_type: str, url: str) -> bytes | None:
     return logo
 
 
+_INFOBOX_LOGO = re.compile(
+    r"\|\s*logo\s*=\s*(?:\[\[)?(?:File:|Image:)?\s*([^|\]\n{}]+?\.(?:svg|png|jpe?g|gif))", re.I
+)
+WIKI_HEADERS = {"User-Agent": "BalaconahNewsroom/1.0 (automated newsroom; logo lookup)"}
+
+
+def infobox_logo_file(wikitext: str) -> str | None:
+    """The file named in a Wikipedia infobox's ``logo =`` field, e.g. "McDonald's Golden Arches.svg"."""
+    m = _INFOBOX_LOGO.search(wikitext)
+    return m.group(1).strip() if m else None
+
+
+def wikipedia_logo(name: str, http: httpx.Client) -> bytes | None:
+    """The company's logo from its English Wikipedia infobox, rendered to PNG by Wikimedia (800px wide).
+
+    Most company sites block bots or hide the logo in CSS; Wikipedia's infobox is a steadier source.
+    """
+    for title in (name, f"{name} (company)", f"{name} (brand)"):
+        try:
+            resp = http.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={
+                    "action": "parse",
+                    "page": title,
+                    "prop": "wikitext",
+                    "section": 0,
+                    "format": "json",
+                    "redirects": 1,
+                },  # fmt: skip
+                headers=WIKI_HEADERS,
+            )
+            if resp.status_code != 200:
+                continue
+            text = resp.json().get("parse", {}).get("wikitext", {}).get("*", "")
+            file = infobox_logo_file(text)
+            if not file:
+                continue
+            img = http.get(
+                f"https://en.wikipedia.org/wiki/Special:FilePath/{quote(file.replace(' ', '_'))}",
+                params={"width": 800},
+                headers=WIKI_HEADERS,
+                follow_redirects=True,
+            )
+            if img.status_code == 200 and (
+                logo := usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))
+            ):
+                return logo
+        except (httpx.HTTPError, ValueError):
+            continue
+    return None
+
+
 def find_logo(pick: SnapPick, library: LogoLibrary, http: httpx.Client) -> bytes | None:
     if not pick.single_company:
         return None
     if (known := library.find(pick.company_name_en, pick.company_domain)) is not None:
         return known
+    if pick.company_name_en and (wiki := wikipedia_logo(pick.company_name_en, http)) is not None:
+        return wiki
     if not pick.company_domain:
         return None
     home = f"https://{pick.company_domain.removeprefix('https://').removeprefix('http://').strip('/')}"

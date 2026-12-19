@@ -122,7 +122,7 @@ def serve() -> None:
 # Dry-run batches (`newsroom snap run --dry-run`) go to outbox/snapchat/<date>-<slot>-agent-<random>/.
 # Their PNGs can be opened at /preview/<that folder>/<file> so a batch can be approved before it is sent.
 # The random part of the folder name is the only key, so a batch can't be found without the shell output.
-PREVIEW_ROOT = Path("outbox/snapchat")
+PREVIEW_ROOT = Path(os.environ.get("SNAP_OUTBOX_DIR", "outbox/snapchat"))  # /app is read-only on Render
 PREVIEW_PATH = re.compile(r"^/preview/(\d{8}-\d{2}-agent-[0-9a-f]{16})/([\w-]+\.(?:png|jpg))$")
 
 
