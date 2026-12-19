@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from newsroom.collectors.rss import google_news_url
@@ -156,6 +156,40 @@ class SocialProbe(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     max_items: int = 15  # keep the most engaged posts only, so triage stays cheap
     language: str = "ar"
+    min_engagement: int | None = None  # overrides SocialOpts.min_engagement for this probe
+
+
+class WatchAccounts(BaseModel):
+    """Official X accounts read in full every run, whatever their engagement.
+
+    An official body or brand often announces a new identity only in its own post, without the word
+    «هوية» (SCFPA, Dec 2026: «ملامحٌ جديدة.. ورسالةٌ ثابتة»), so a keyword search misses it. Handles are
+    grouped into one X search per ``per_call`` accounts: ``(from:a OR from:b …) since:<date>``.
+    """
+
+    handles: list[str] = Field(default_factory=list)
+    per_call: int = 15  # handles per search; X caps the length of a query
+    max_posts: int = 100  # posts asked from the scraper per search (billed per post)
+    max_items: int = 60  # posts kept per search
+
+    def probes(self) -> list[SocialProbe]:
+        handles = [h.strip().lstrip("@") for h in self.handles if h.strip()]
+        out: list[SocialProbe] = []
+        for i in range(0, len(handles), self.per_call):
+            chunk = handles[i : i + self.per_call]
+            query = "(" + " OR ".join(f"from:{h}" for h in chunk) + ") since:{since}"
+            out.append(
+                SocialProbe(
+                    key=f"official_{i // self.per_call + 1}",
+                    platform="x",
+                    provider="apify",
+                    endpoint="/apidojo/tweet-scraper",
+                    input={"body": {"searchTerms": [query], "sort": "Latest", "maxItems": self.max_posts}},
+                    max_items=self.max_items,
+                    min_engagement=0,
+                )
+            )
+        return out
 
 
 class SocialOpts(BaseModel):
@@ -164,6 +198,14 @@ class SocialOpts(BaseModel):
     max_usd_per_call: float = 0.10  # sent to Monid as maxCost; a pricier call is refused unbilled
     min_engagement: int = 0  # drop posts with fewer likes + comments + shares
     probes: list[SocialProbe] = Field(default_factory=list)
+    official_accounts: WatchAccounts = WatchAccounts()
+
+    @model_validator(mode="after")
+    def _add_official_probes(self) -> SocialOpts:
+        """Official accounts go first, so the run budget never cuts them."""
+        keys = {p.key for p in self.probes}
+        self.probes = [p for p in self.official_accounts.probes() if p.key not in keys] + self.probes
+        return self
 
 
 class Config(BaseModel):

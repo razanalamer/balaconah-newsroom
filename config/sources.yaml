@@ -114,14 +114,65 @@ social:                          # Social media scan through Monid (monid.ai), p
                                     "from:marketeirs", "from:logohut", "from:adssplus"],
                       sort: Latest, maxItems: 60}}, max_items: 25, language: ar}
     - {key: keywords_ar,    platform: x, provider: apify, endpoint: /apidojo/tweet-scraper,
-       input: {body: {searchTerms: ["#تسويق lang:ar", "حملة إعلانية lang:ar", "#موسم_الرياض إعلان"],
+       input: {body: {searchTerms: ["#تسويق lang:ar since:{since}", "حملة إعلانية lang:ar since:{since}",
+                                    "#موسم_الرياض إعلان since:{since}"],
                       sort: Top, maxItems: 60}}, max_items: 20}
     # X: new identities and logos. Rebrands are often announced on X (and in the app) before any
-    # news site writes about them, e.g. «البنك السعودي للاستثمار» → SIB, Dec 2026.
+    # news site writes about them, e.g. «البنك السعودي للاستثمار» → SIB, Dec 2026. Official bodies
+    # also say it indirectly («ملامح جديدة», «حلّة جديدة»), e.g. SCFPA, Dec 2026.
+    # {since} becomes the run's start date, so "Top" means top of the last day, not of all time.
     - {key: rebrands_ar,    platform: x, provider: apify, endpoint: /apidojo/tweet-scraper,
-       input: {body: {searchTerms: ["هويته الجديدة lang:ar", "هويتها الجديدة lang:ar", "هوية بصرية جديدة lang:ar",
-                                    "شعار جديد lang:ar", "يدشن هويته lang:ar"],
-                      sort: Top, maxItems: 60}}, max_items: 20}
+       input: {body: {searchTerms: ["هويته الجديدة lang:ar since:{since}", "هويتها الجديدة lang:ar since:{since}",
+                                    "هوية بصرية جديدة lang:ar since:{since}", "شعار جديد lang:ar since:{since}",
+                                    "يدشن هويته lang:ar since:{since}", "هويتنا الجديدة lang:ar since:{since}",
+                                    "شعارنا الجديد lang:ar since:{since}", "ملامح جديدة lang:ar since:{since}",
+                                    "حلة جديدة lang:ar since:{since}", "حلتنا الجديدة lang:ar since:{since}"],
+                      sort: Latest, maxItems: 100}}, max_items: 30, min_engagement: 5}
+  # Official Saudi accounts, read in full every run (every post, any engagement). One X search per
+  # 15 handles: "(from:a OR from:b …) since:<date>". Starter list: the team should add the bodies
+  # and brands Balaconah follows. A wrong handle just returns nothing.
+  official_accounts:
+    per_call: 15
+    max_posts: 100
+    max_items: 60
+    handles:
+      # government bodies, centres and authorities
+      - scfpa_sa          # المركز السعودي للمراجعة المالية والرقابة على الأداء
+      - spagov            # وكالة الأنباء السعودية
+      - MOCSaudi          # وزارة الثقافة
+      - GEA_SA            # الهيئة العامة للترفيه
+      - Saudi_MOH         # وزارة الصحة
+      - SaudiMOMRAH       # وزارة البلديات والإسكان
+      - MCITgovSA         # وزارة الاتصالات وتقنية المعلومات
+      - MiskKSA           # مسك
+      - VisitSaudiAR      # روح السعودية
+      - RiyadhSeason      # موسم الرياض
+      # giga-projects
+      - NEOM
+      - RedSeaGlobal
+      - Qiddiya
+      - DiriyahCompany
+      - ROSHNksa
+      # banks
+      - alrajhibank
+      - riyadhbank
+      - SNBalahli
+      - SAIBLIVE          # البنك السعودي للاستثمار (SIB)
+      - anb_ksa
+      - BankAlbilad
+      - alinmabank
+      # telecom, airlines, retail and consumer brands
+      - stc_ksa
+      - mobily
+      - ZainKSA
+      - Saudi_Airlines
+      - flynas
+      - flyadeal
+      - Almarai
+      - aramco
+      - JahezApp
+      - stcpay_ksa
+      - PIF_ar
 
 extend:                          # PENDING DECISION: sector monitor on extend's social-listening platform
   monitors: []                   # e.g. a "Saudi marketing & comms sector" keyword monitor

@@ -69,3 +69,12 @@ after it spreads on social media. So the Reporter also reads a social media scan
   stage's warnings; it never fails the run.
 - The scan is off until `MONID_API_KEY` is set. Probe inputs follow each endpoint's schema from
   `monid inspect` (free); fix a probe in YAML if its warning says `VALIDATION_FAILED`.
+- Official accounts (`social.official_accounts.handles`): every post from Saudi government bodies,
+  giga-projects, banks and big brands is read each run, whatever its engagement, as X searches of
+  15 handles (`(from:a OR from:b …) since:<date>`). These run first so the budget never cuts them.
+  The Reporter scores a "new look" post («ملامح جديدة», «حلّة جديدة») as a rebrand even without the
+  word «هوية»: the SCFPA identity (Dec 2026) was announced only that way, only on X.
+- `{since}` in any probe input becomes the run's start date, so keyword searches sorted by Top
+  return the top of the last day, not of all time.
+- If the scan is off (no key) or every probe failed, a note goes under the briefing in Slack the
+  same morning. In Dec 2026 the key was missing for a week and nobody could tell.

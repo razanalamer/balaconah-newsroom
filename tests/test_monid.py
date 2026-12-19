@@ -12,11 +12,12 @@ from newsroom.collectors.monid import (
     MonidCollector,
     build_monid_collector,
     extract_records,
+    fill_since,
     reported_cost_usd,
     source_name,
     to_item,
 )
-from newsroom.config import SocialOpts, SocialProbe
+from newsroom.config import SocialOpts, SocialProbe, WatchAccounts
 
 SINCE = datetime(2026, 12, 8, 0, 0, tzinfo=UTC)
 TIKTOK = SocialProbe(
@@ -214,3 +215,45 @@ def test_social_posts_are_stored_under_an_arabic_platform_source(session: Any) -
     assert len(ids) == 1
     src = session.scalar(select(Source).where(Source.key == "social_tiktok_trending_sa"))
     assert src is not None and src.name == "تيك توك" and src.kind == "social" and src.market == "ksa"
+
+
+def test_official_accounts_become_x_searches_first() -> None:
+    handles = [f"acc{i}" for i in range(17)]
+    opts = SocialOpts(
+        enabled=True, probes=[TIKTOK], official_accounts=WatchAccounts(handles=["@scfpa_sa", *handles])
+    )
+    keys = [p.key for p in opts.probes]
+    assert keys == ["official_1", "official_2", "trending_sa"]  # official first: never cut by the budget
+    first = opts.probes[0]
+    assert first.platform == "x" and first.min_engagement == 0
+    term = first.input["body"]["searchTerms"][0]
+    assert term.startswith("(from:scfpa_sa OR from:acc0") and term.endswith(") since:{since}")
+    assert term.count("from:") == 15
+    assert opts.probes[1].input["body"]["searchTerms"][0].count("from:") == 3
+
+
+def test_since_placeholder_is_filled_with_the_run_date() -> None:
+    raw = {"body": {"searchTerms": ["ملامح جديدة since:{since}"], "maxItems": 10}}
+    assert fill_since(raw, SINCE) == {
+        "body": {"searchTerms": ["ملامح جديدة since:2026-12-08"], "maxItems": 10}
+    }
+    assert fill_since(raw, None) is raw
+
+
+def test_probe_engagement_floor_overrides_the_default() -> None:
+    quiet = {
+        "id": "2133193533263868094",
+        "text": "ملامحٌ جديدة.. ورسالةٌ ثابتة",
+        "author": {"userName": "scfpa_sa"},
+        "createdAt": "Wed Dec 09 13:32:00 +0000 2026",
+        "likeCount": 2,
+        "retweetCount": 1,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=completed([quiet]))
+
+    official = X.model_copy(update={"key": "official_1", "min_engagement": 0})
+    collector, sent = make_collector(handler, probes=[official, X], min_engagement=20)
+    items = collector.collect(SINCE)
+    assert [i.source_key for i in items] == ["social_x_official_1"]  # the default floor drops it for X
