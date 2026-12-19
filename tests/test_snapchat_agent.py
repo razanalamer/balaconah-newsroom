@@ -256,3 +256,14 @@ def test_python_m_newsroom_cli_knows_every_snap_command() -> None:
         [sys.executable, "-m", "newsroom.cli", "snap", "--help"], capture_output=True, text=True, check=True
     ).stdout
     assert "prepare" in out and "run" in out
+
+
+def test_wide_black_band_is_trimmed() -> None:
+    from PIL import Image as _Image
+
+    from newsroom.snapchat.photos import dark_band_edges
+
+    img = _Image.new("RGB", (2000, 2200), (190, 170, 150))
+    img.paste((0, 0, 0), (0, 0, 490, 2200))  # a quarter of the width, like a phone video frame
+    left, _, right, _ = dark_band_edges(img)
+    assert 480 <= left <= 492 and right == 0

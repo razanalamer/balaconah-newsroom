@@ -109,14 +109,18 @@ class GoogleNewsCollector(RSSCollector):
         self.fallback_url = bing_news_url(query, language)
 
     def fetch(self) -> bytes:
-        """Google News first; Bing News RSS when Google refuses (it answers 503 to Render's servers)."""
+        """Bing News RSS first, Google News when Bing fails.
+
+        From Render, Google answers most searches with 503, and even when its feed loads, its article
+        links can't be opened (they need a Google call that answers 429). Bing's links name the article.
+        """
         try:
-            return super().fetch()
-        except httpx.HTTPError:
             with http_client() as client:
                 resp = client.get(self.fallback_url)
                 resp.raise_for_status()
                 return resp.content
+        except httpx.HTTPError:
+            return super().fetch()
 
     def collect(self, since: datetime) -> list[RawItemIn]:
         return [i.model_copy(update={"url": bing_article_url(str(i.url))}) for i in super().collect(since)]
