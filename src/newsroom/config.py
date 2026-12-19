@@ -20,7 +20,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = REPO_ROOT / "config"
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
-AgentKey = Literal["editor_in_chief", "reporter_triage", "trend_analyst", "editor", "content_strategist"]
+AgentKey = Literal[
+    "editor_in_chief", "reporter_triage", "trend_analyst", "editor", "content_strategist", "snapchat_editor"
+]
 
 
 class Env(BaseSettings):

@@ -282,6 +282,64 @@ def snap_serve(
     serve()
 
 
+@snap_app.command("run")
+def snap_run(
+    slot: Annotated[str, typer.Option(help="Send time in Riyadh, as in config/snapchat.yaml.")] = "06:00",
+    dry_run: Annotated[
+        bool,
+        typer.Option(help="Find and design the posts, print them and save PNGs to outbox/; send nothing."),
+    ] = False,
+) -> None:
+    """Find today's stories, write the posts, find photos and logos, and send them (run by the crons)."""
+    from slack_sdk import WebClient
+
+    from newsroom.snapchat.agent import default_deps, load_agent_opts, prepare_posts
+    from newsroom.snapchat.design import load_settings
+    from newsroom.snapchat.slack import resolve_channel, send_posts
+
+    settings = load_settings()
+    if slot not in settings.schedule.send_times_riyadh:
+        raise typer.BadParameter(f"slot must be one of {settings.schedule.send_times_riyadh}")
+    env = get_env()
+    config = load_config(env=env)
+    opts = load_agent_opts()
+    deps = default_deps(config, opts, LLM(config), env.monid_api_key)
+    today = datetime.now(RIYADH).date()
+    with session_scope() as s:
+        prepared = prepare_posts(s, config, opts, deps, slot, today)
+    if not prepared:
+        typer.echo("no posts were ready (no candidates, or no usable photos)", err=True)
+        raise typer.Exit(code=1)
+    for n, p in enumerate(prepared, start=1):
+        logo = "logo" if p.logo_found else "NO LOGO"
+        typer.echo(f"{n:02d}. [{p.pick.region}/{p.pick.kind}/{logo}] {p.post.headline} | {p.post.caption}")
+        typer.echo(f"    photo: {p.photo_url}")
+    if dry_run:
+        from newsroom.snapchat.design import SnapPost, render_post
+
+        out_dir = Path("outbox/snapchat") / f"{today:%Y%m%d}-{slot[:2]}-agent"
+        (out_dir / "src").mkdir(parents=True, exist_ok=True)
+        for n, p in enumerate(prepared, start=1):
+            photo = out_dir / "src" / f"{n:02d}.jpg"
+            photo.write_bytes(p.post.photo)
+            logo_path = None
+            if p.post.company_logo:
+                logo_path = out_dir / "src" / f"{n:02d}-logo.png"
+                logo_path.write_bytes(p.post.company_logo)
+            post = SnapPost(headline=p.post.headline, caption=p.post.caption, published=today, photo=photo,
+                            company_logo=logo_path)  # fmt: skip
+            render_post(post, settings.templates[0], out_dir / f"{n:02d}.png")
+        typer.echo(f"designed {len(prepared)} posts into {out_dir}")
+        return
+    if not env.slack_bot_token:
+        raise typer.BadParameter("SLACK_BOT_TOKEN is not set; use --dry-run.")
+    client = WebClient(token=env.slack_bot_token)
+    channel = resolve_channel(env.slack_snapchat_channel)
+    with session_scope() as s:
+        rows = send_posts(s, client, channel, [p.post for p in prepared], today, slot)
+    typer.echo(f"sent {len(rows)} posts to {channel}")
+
+
 @snap_app.command("prune")
 def snap_prune() -> None:
     """Drop photo and logo bytes older than slack.photo_retention_days (the text is kept)."""

@@ -1,0 +1,596 @@
+"""Snapchat story agent: finds the day's stories, writes the posts, finds photos and logos, sends to Slack.
+
+Runs twice a day from Render cron jobs (06:00 and 18:00 Riyadh, decision A21) as
+``newsroom snap run --slot 06:00``. One Claude call does the judgement (which stories, Arabic copy);
+everything else is deterministic code (decision A24):
+
+1. collect: the main newsroom's free feeds and Google News searches, plus the Snapchat track's own
+   searches, feeds and X accounts (config/snapchat.yaml ``agent``);
+2. drop anything already sent in the last few days;
+3. Claude picks and writes a ranked list of posts (more than needed, so weak photos can be skipped);
+4. for each pick, in rank order: resolve the article, take its biggest photo (upscaled at most
+   ``max_photo_upscale`` with a high-quality filter, never lower), find the company's logo (logo library
+   first, then the company website), until the slot's post count is reached;
+5. send through the same Slack delivery as manual sends (intro + one message per post, «تعديل»).
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from html import unescape
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import quote, urljoin, urlparse
+
+import httpx
+import structlog
+import yaml
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from newsroom.collectors.base import USER_AGENT, Collector, collect_all
+from newsroom.collectors.monid import build_monid_collector
+from newsroom.collectors.rss import GoogleNewsCollector, RSSCollector
+from newsroom.config import CONFIG_DIR, Config, SocialOpts
+from newsroom.db.models import SnapPostRow
+from newsroom.llm import LLMProtocol
+from newsroom.schemas import RawItemIn
+from newsroom.snapchat.design import LEAN_CHROMIUM_ARGS
+from newsroom.snapchat.photos import PhotoError, prepare_logo, prepare_photo
+from newsroom.snapchat.slack import OutgoingPost
+
+log = structlog.get_logger()
+
+PACKAGE_DIR = Path(__file__).resolve().parent
+LOGO_DIR = PACKAGE_DIR / "assets" / "logos"
+SNAPCHAT_YAML = CONFIG_DIR / "snapchat.yaml"
+BROWSER_HEADERS = {
+    "User-Agent": USER_AGENT,
+    "Accept": "text/html,application/xhtml+xml,image/avif,image/webp,image/*,*/*;q=0.8",
+    "Accept-Language": "ar,en;q=0.8",
+}
+
+
+# ── Config (config/snapchat.yaml `agent`) ───────────────────────────────────────────────────────────
+
+
+class FeedDef(BaseModel):
+    key: str
+    url: str
+    language: str = "en"
+
+
+class AgentOpts(BaseModel):
+    posts_per_slot: dict[str, int] = Field(default_factory=lambda: {"06:00": 9, "18:00": 9})
+    picks_factor: float = 2.0  # Claude ranks this many times the post count; weak photos are skipped
+    lookback_hours: int = 30
+    dedupe_days: int = 4
+    max_candidates: int = 350
+    max_photo_upscale: float = 2.0
+    use_newsroom_sources: bool = True  # also read the main briefing's feeds and searches
+    queries_ar: list[str] = Field(default_factory=list)
+    queries_en: list[str] = Field(default_factory=list)
+    feeds: list[FeedDef] = Field(default_factory=list)
+    social: SocialOpts = SocialOpts()
+    examples: list[str] = Field(default_factory=list)  # stories Razan named as on-scope
+
+
+def _snapchat_yaml(path: Path | None = None) -> dict[str, Any]:
+    return yaml.safe_load((path or SNAPCHAT_YAML).read_text(encoding="utf-8")) or {}
+
+
+def load_agent_opts(path: Path | None = None) -> AgentOpts:
+    return AgentOpts.model_validate(_snapchat_yaml(path).get("agent") or {})
+
+
+# ── Claude's output ─────────────────────────────────────────────────────────────────────────────────
+
+
+class SnapPick(BaseModel):
+    ref: int = Field(description="The candidate's ref number exactly as given.")
+    headline: str = Field(description="Arabic headline, 8-10 words, at most about 60 characters.")
+    caption: str = Field(
+        description="One Arabic sentence that adds the key detail, at most about 110 characters."
+    )
+    region: Literal["saudi", "gcc", "global"]
+    kind: Literal["business", "fun"] = Field(
+        description="business = brand/business/marketing news; fun = pop culture through brands."
+    )
+    single_company: bool = Field(description="True when the story is about one company or brand.")
+    company_name_en: str | None = Field(
+        default=None, description="That company's usual Latin-script name (for its logo), or null."
+    )
+    company_domain: str | None = Field(
+        default=None, description="That company's own website domain, e.g. kfc.com.sa, or null if unsure."
+    )
+
+
+class SnapSelection(BaseModel):
+    picks: list[SnapPick] = Field(description="Best first. No two picks about the same story.")
+
+
+# ── Candidates ──────────────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class Candidate:
+    ref: int
+    item: RawItemIn
+
+
+def build_snap_collectors(config: Config, opts: AgentOpts, monid_api_key: str | None) -> list[Collector]:
+    out: list[Collector] = []
+    social = build_monid_collector(monid_api_key, opts.social)
+    if social is not None:
+        out.append(social)
+    for f in opts.feeds:
+        out.append(RSSCollector(f"snap_{f.key}", f.url, f.language))
+    queries_ar, queries_en = list(opts.queries_ar), list(opts.queries_en)
+    if opts.use_newsroom_sources:
+        for s in config.sources:
+            if s.kind == "rss" and s.url:
+                out.append(RSSCollector(s.key, s.url, s.language))
+        queries_ar += [q for q in config.news_queries_ar if q not in queries_ar]
+        queries_en += [q for q in config.news_queries_en if q not in queries_en]
+    out += [GoogleNewsCollector(q, "ar") for q in queries_ar]
+    out += [GoogleNewsCollector(q, "en") for q in queries_en]
+    return out
+
+
+def _norm_title(title: str) -> str:
+    title = title.rsplit(" - ", 1)[0] if " - " in title else title
+    return re.sub(r"\W+", " ", title).strip().lower()
+
+
+def pick_candidates(
+    items: Sequence[RawItemIn], since: datetime, sent_urls: set[str], sent_titles: set[str], limit: int
+) -> list[Candidate]:
+    """Recent, not yet sent, one per story title; newest first."""
+    seen: set[str] = set()
+    keep: list[RawItemIn] = []
+    for it in sorted(items, key=lambda i: i.published_at or since, reverse=True):
+        if not it.title or not it.url:
+            continue
+        if it.published_at is not None and it.published_at < since:
+            continue
+        key = _norm_title(it.title)
+        if it.url in sent_urls or key in sent_titles or key in seen:
+            continue
+        seen.add(key)
+        keep.append(it)
+    return [Candidate(ref=n, item=it) for n, it in enumerate(keep[:limit], start=1)]
+
+
+def recently_sent(session: Session, today: date, days: int) -> tuple[set[str], set[str], list[str]]:
+    rows = session.scalars(
+        select(SnapPostRow).where(SnapPostRow.send_date >= today - timedelta(days=days))
+    ).all()
+    urls = {u for r in rows for u in (r.source_urls or [])}
+    titles = {_norm_title(r.headline) for r in rows}
+    return urls, titles, [r.headline for r in rows]
+
+
+# ── The one Claude call ─────────────────────────────────────────────────────────────────────────────
+
+
+def system_prompt(
+    editorial_profile: dict[str, Any], snap_editorial: dict[str, Any], examples: list[str]
+) -> str:
+    lens = json.dumps(editorial_profile.get("pop_culture_lens", {}), ensure_ascii=False)
+    ex = "\n".join(f"- {e}" for e in examples)
+    regions = ", ".join(snap_editorial.get("secondary_regions", []))
+    return f"""You are the Snapchat editor of Balaconah (بلكونة), a Saudi media brand about marketing,
+communication, brands and business. Twice a day you pick stories for Balaconah's Snapchat news posts
+and write their Arabic copy.
+
+WHAT TO PICK (Razan's rules)
+- Catch ALL the long-tail news in Balaconah's areas: brands, campaigns, rebrands and new identities,
+  launches, collaborations, appointments of marketing/communication/business leaders, deals and funding,
+  agencies and awards, creators/influencers and personal brands, and pop culture seen through brands.
+- Saudi Arabia first, then the other GCC countries ({regions}).
+  Big or design-worthy global brand stories are welcome too (for example a well-known brand's rebrand).
+- ALWAYS ignore UAE-centric news: anything set in or about the UAE (Dubai/Abu Dhabi openings, events,
+  campaigns, airports, UAE brands' local news). A GCC-wide campaign that includes Saudi Arabia is fine.
+- Every slot is a healthy MIX of business/brand stories and fun pop-culture-through-brands stories.
+- Pop culture lens: {lens}
+- Prefer stories with a real news photo (a product, a person, an event); skip opinion pieces, listicles,
+  market-price tables, crime, politics, war, religion and anything sensitive.
+- Never pick two items about the same story, and never repeat a story already sent (listed by the user).
+- Examples Razan named as exactly the kind of story she wants:
+{ex}
+
+HOW TO WRITE (Arabic, Balaconah style)
+- headline: 8-10 words, about two lines, at most ~60 characters. Name the company or person. Names in «».
+  Put «شركة» before a company name when the name alone reads as a common Arabic word (e.g. شركة «منزل»).
+- caption: ONE sentence, 1-2 lines (~110 characters max), adding the key detail (number, date, place, who).
+  Don't end a caption with a number followed by a period.
+- Restate only what the source says. Never invent numbers, dates or quotes. No source or date in the copy.
+- Write in Arabic, but keep well-known brand, company and IP names in ENGLISH when they are better known
+  that way (e.g. «Dune», «Ashi Studio», «TBWA», «Avengers: Doomsday», «Squarespace»). Never transliterate
+  them. Use the Arabic name only when the brand itself uses it in Saudi Arabia
+  (e.g. «الهلال», «طيران الرياض»).
+  Keep each English name inside «» and the rest of the line Arabic.
+
+OUTPUT: a ranked list of picks, best first, each with the candidate's ref."""
+
+
+def user_prompt(cands: Sequence[Candidate], count: int, recent: Sequence[str], slot: str) -> str:
+    lines = []
+    for c in cands:
+        it = c.item
+        when = it.published_at.strftime("%d %b %H:%M") if it.published_at else "?"
+        body = (it.body or "")[:220].replace("\n", " ")
+        lines.append(f"[{c.ref}] ({it.source_key}, {when}) {it.title} | {body}")
+    sent = "\n".join(f"- {h}" for h in recent[-80:]) or "- (none)"
+    label = "morning" if slot < "12:00" else "evening"
+    return (
+        f"This is the {label} send. Rank up to {count} picks (we will publish about half of them).\n\n"
+        f"ALREADY SENT (don't repeat these stories):\n{sent}\n\n"
+        f"CANDIDATES:\n" + "\n".join(lines)
+    )
+
+
+# ── Resolving links, photos and logos ───────────────────────────────────────────────────────────────
+
+_META = re.compile(r"<meta\b[^>]*>", re.I)
+_ATTR = re.compile(r'([\w:-]+)\s*=\s*("([^"]*)"|\'([^\']*)\')', re.S)
+_IMG = re.compile(r"<img\b[^>]*>", re.I)
+_LINK = re.compile(r"<link\b[^>]*>", re.I)
+
+
+def _attrs(tag: str) -> dict[str, str]:
+    return {
+        m.group(1).lower(): unescape(m.group(3) if m.group(3) is not None else m.group(4) or "")
+        for m in _ATTR.finditer(tag)
+    }
+
+
+def decode_google_news(url: str, http: httpx.Client) -> str:
+    """Google News RSS links point at news.google.com; return the publisher's own article URL."""
+    if "news.google.com" not in url:
+        return url
+    art_id = urlparse(url).path.rstrip("/").split("/")[-1]
+    page = http.get(f"https://news.google.com/rss/articles/{art_id}", headers=BROWSER_HEADERS)
+    page.raise_for_status()
+    sig = re.search(r'data-n-a-sg="([^"]+)"', page.text)
+    ts = re.search(r'data-n-a-ts="([^"]+)"', page.text)
+    if not sig or not ts:
+        raise ValueError("google news: no signature on the article page")
+    inner = (
+        '["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],'
+        f'"X","X",1,[1,1,1],1,1,null,0,0,null,0],"{art_id}",{ts.group(1)},"{sig.group(1)}"]'
+    )
+    body = "f.req=" + quote(json.dumps([[["Fbv4je", inner]]]))
+    resp = http.post(
+        "https://news.google.com/_/DotsSplashUi/data/batchexecute",
+        content=body,
+        headers={**BROWSER_HEADERS, "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"},
+    )
+    resp.raise_for_status()
+    chunk = json.loads(resp.text.split("\n\n")[1])[:-2]
+    real = json.loads(chunk[0][2])[1]
+    if not isinstance(real, str) or not real.startswith("http"):
+        raise ValueError("google news: no URL in the answer")
+    return real
+
+
+_TWEET = re.compile(r"https?://(?:www\.)?(?:x|twitter)\.com/([^/]+)/status/(\d+)")
+
+
+def tweet_photos(url: str, http: httpx.Client) -> list[str]:
+    m = _TWEET.match(url)
+    if not m:
+        return []
+    resp = http.get(f"https://api.fxtwitter.com/{m.group(1)}/status/{m.group(2)}")
+    resp.raise_for_status()
+    media = (resp.json().get("tweet") or {}).get("media") or {}
+    out = [p["url"] for p in media.get("photos") or [] if p.get("url")]
+    out += [v["thumbnail_url"] for v in media.get("videos") or [] if v.get("thumbnail_url")]
+    return out
+
+
+def page_images(html: str, base: str) -> list[str]:
+    """Candidate photo URLs from an article page: og/twitter images, JSON-LD, then large inline images."""
+    found: list[str] = []
+    for tag in _META.findall(html):
+        a = _attrs(tag)
+        if (a.get("property") or a.get("name") or "").lower() in {
+            "og:image",
+            "og:image:secure_url",
+            "og:image:url",
+            "twitter:image",
+            "twitter:image:src",
+        } and a.get("content"):
+            found.append(a["content"])
+    for m in re.finditer(r'"image"\s*:\s*(\{[^{}]*\}|\[[^\]]*\]|"[^"]+")', html):
+        found += re.findall(r'https?://[^"\s]+\.(?:jpe?g|png|webp)[^"\s]*', m.group(1), re.I)
+    for tag in _IMG.findall(html)[:60]:
+        a = _attrs(tag)
+        src = a.get("data-src") or a.get("src") or ""
+        width = int(re.sub(r"\D", "", a.get("width", "")) or 0)
+        if src and not src.startswith("data:") and (width >= 800 or "wp-content/uploads" in src):
+            found.append(src)
+    out: list[str] = []
+    for u in found:
+        full = urljoin(base, u.strip())
+        if full.startswith("http") and full not in out:
+            out.append(full)
+    return out
+
+
+_WP_SIZE = re.compile(r"-\d{2,4}x\d{2,4}(?=\.(?:jpe?g|png|webp)$)", re.I)
+
+
+def bigger_variants(url: str) -> list[str]:
+    """The same image at a bigger size, where the CDN's URL pattern allows it; the original last."""
+    out: list[str] = []
+    path = urlparse(url).path
+    if _WP_SIZE.search(path):
+        out.append(url.replace(path, _WP_SIZE.sub("", path)))
+    if "pbs.twimg.com/media" in url:
+        out.append(re.sub(r"([?&])name=\w+", r"\1name=orig", url) if "name=" in url else url + "?name=orig")
+    cleaned = re.sub(r"([?&])(w|width|h|height|resize|fit|quality|q)=[^&]*", r"\1", url).rstrip("?&")
+    if cleaned != url:
+        out.append(cleaned)
+    out.append(url)
+    return list(dict.fromkeys(out))
+
+
+def best_photo(urls: Sequence[str], http: httpx.Client, max_upscale: float) -> tuple[bytes, str] | None:
+    """The first candidate (in order, bigger variants first) that passes the photo checks."""
+    for u in urls[:8]:
+        for v in bigger_variants(u):
+            try:
+                resp = http.get(v, headers=BROWSER_HEADERS)
+                if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image"):
+                    continue
+                photo, _ = prepare_photo(resp.content, max_upscale=max_upscale)
+                return photo, v
+            except (httpx.HTTPError, PhotoError):
+                continue
+    return None
+
+
+@dataclass
+class LogoLibrary:
+    """Known brand logos shipped with the code (assets/logos/index.yaml), matched by domain or name."""
+
+    by_key: dict[str, Path] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, directory: Path = LOGO_DIR) -> LogoLibrary:
+        index = directory / "index.yaml"
+        lib = cls()
+        if not index.exists():
+            return lib
+        for file, keys in (yaml.safe_load(index.read_text(encoding="utf-8")) or {}).items():
+            for k in keys:
+                lib.by_key[_logo_key(str(k))] = directory / file
+        return lib
+
+    def find(self, name: str | None, domain: str | None) -> bytes | None:
+        for k in (domain, _registrable(domain), name):
+            if k and (p := self.by_key.get(_logo_key(k))) and p.exists():
+                return p.read_bytes()
+        return None
+
+
+def _logo_key(s: str) -> str:
+    return re.sub(r"[^a-z0-9\u0600-\u06ff]+", "", s.lower().removeprefix("www."))
+
+
+def _registrable(domain: str | None) -> str | None:
+    if not domain:
+        return None
+    host = urlparse(domain if "//" in domain else f"//{domain}").netloc or domain
+    parts = host.lower().removeprefix("www.").split(".")
+    return parts[0] if parts else None
+
+
+def site_logo_urls(html: str, base: str) -> list[str]:
+    """Logo candidates on a company homepage: JSON-LD logo, header <img> named logo, SVG favicon."""
+    out: list[str] = []
+    out += re.findall(r'"logo"\s*:\s*"(https?://[^"]+)"', html)
+    out += re.findall(r'"logo"\s*:\s*\{[^{}]*"url"\s*:\s*"(https?://[^"]+)"', html)
+    for tag in _IMG.findall(html)[:80]:
+        a = _attrs(tag)
+        blob = " ".join(a.get(k, "") for k in ("class", "id", "alt", "src")).lower()
+        src = a.get("src") or a.get("data-src") or ""
+        if "logo" in blob and src and not src.startswith("data:"):
+            out.append(src)
+    for tag in _LINK.findall(html):
+        a = _attrs(tag)
+        if "icon" in a.get("rel", "").lower() and a.get("href", "").lower().endswith(".svg"):
+            out.append(a["href"])
+    return list(dict.fromkeys(urljoin(base, u) for u in out))
+
+
+def svg_to_png(svg: bytes, width: int = 900) -> bytes:
+    """Rasterise an SVG logo with the same lean headless Chromium the designs use."""
+    from playwright.sync_api import sync_playwright
+
+    data = base64.b64encode(svg).decode()
+    html = (
+        '<html><body style="margin:0;background:transparent">'
+        f'<img id="l" style="width:{width}px" src="data:image/svg+xml;base64,{data}"></body></html>'
+    )
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            executable_path=os.environ.get("CHROMIUM_EXECUTABLE") or None, args=list(LEAN_CHROMIUM_ARGS)
+        )
+        try:
+            page = browser.new_page(viewport={"width": width, "height": width})
+            page.set_content(html, wait_until="load")
+            return page.locator("#l").screenshot(omit_background=True)
+        finally:
+            browser.close()
+
+
+def usable_logo(data: bytes, content_type: str, url: str) -> bytes | None:
+    try:
+        if "svg" in content_type or url.lower().split("?")[0].endswith(".svg"):
+            data = svg_to_png(data)
+        logo = prepare_logo(data)
+    except Exception:  # noqa: BLE001 - any bad candidate is just skipped
+        return None
+    from PIL import Image
+
+    img = Image.open(io.BytesIO(logo)).convert("RGBA")
+    white = Image.new("RGBA", img.size, (255, 255, 255, 255))
+    gray = Image.alpha_composite(white, img).convert("L")
+    darkest = gray.getextrema()[0]
+    if (
+        isinstance(darkest, int | float) and darkest > 225
+    ):  # a white logo for dark headers would vanish in the white box
+        return None
+    return logo
+
+
+def find_logo(pick: SnapPick, library: LogoLibrary, http: httpx.Client) -> bytes | None:
+    if not pick.single_company:
+        return None
+    if (known := library.find(pick.company_name_en, pick.company_domain)) is not None:
+        return known
+    if not pick.company_domain:
+        return None
+    home = f"https://{pick.company_domain.removeprefix('https://').removeprefix('http://').strip('/')}"
+    try:
+        page = http.get(home, headers=BROWSER_HEADERS)
+        page.raise_for_status()
+    except httpx.HTTPError:
+        return None
+    for u in site_logo_urls(page.text, str(page.url))[:6]:
+        try:
+            resp = http.get(u, headers=BROWSER_HEADERS)
+            if resp.status_code == 200 and (
+                logo := usable_logo(resp.content, resp.headers.get("content-type", ""), u)
+            ):
+                return logo
+        except httpx.HTTPError:
+            continue
+    return None
+
+
+# ── The run ─────────────────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass
+class Prepared:
+    post: OutgoingPost
+    pick: SnapPick
+    photo_url: str
+    logo_found: bool
+
+
+@dataclass
+class AgentDeps:
+    llm: LLMProtocol
+    collectors: Sequence[Collector]
+    http: httpx.Client
+    library: LogoLibrary
+    now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+
+
+def publisher(item: RawItemIn) -> str:
+    if item.source_key.startswith("gnews_") and item.title and " - " in item.title:
+        return item.title.rsplit(" - ", 1)[1].strip()
+    return item.source_key
+
+
+def prepare_posts(
+    session: Session, config: Config, opts: AgentOpts, deps: AgentDeps, slot: str, today: date
+) -> list[Prepared]:
+    count = opts.posts_per_slot.get(slot, 9)
+    since = deps.now() - timedelta(hours=opts.lookback_hours)
+    collected = collect_all(deps.collectors, since)
+    log.info(
+        "snap.agent.collected",
+        items=len(collected.items),
+        sources=len(collected.per_source),
+        errors=len(collected.errors),
+    )
+    sent_urls, sent_titles, recent = recently_sent(session, today, opts.dedupe_days)
+    cands = pick_candidates(collected.items, since, sent_urls, sent_titles, opts.max_candidates)
+    if not cands:
+        log.warning("snap.agent.no_candidates")
+        return []
+    snap_editorial = _snapchat_yaml().get("editorial") or {}
+    selection = deps.llm.parse(
+        agent="snapchat_editor",
+        system=[system_prompt(config.editorial_profile, snap_editorial, opts.examples)],
+        user=user_prompt(cands, round(count * opts.picks_factor), recent, slot),
+        output_model=SnapSelection,
+        session=session,
+        run_id=None,
+    )
+    by_ref = {c.ref: c.item for c in cands}
+    out: list[Prepared] = []
+    for pick in selection.picks:
+        if len(out) >= count:
+            break
+        item = by_ref.get(pick.ref)
+        if item is None or not item.url:
+            continue
+        try:
+            article = decode_google_news(item.url, deps.http)
+        except Exception as exc:  # noqa: BLE001
+            log.info("snap.agent.unresolved", ref=pick.ref, error=str(exc)[:200])
+            continue
+        photo_urls: list[str] = []
+        try:
+            photo_urls = tweet_photos(article, deps.http)
+            if not photo_urls:
+                page = deps.http.get(article, headers=BROWSER_HEADERS)
+                page.raise_for_status()
+                article = str(page.url)
+                photo_urls = page_images(page.text, article)
+        except Exception as exc:  # noqa: BLE001
+            log.info("snap.agent.page_failed", ref=pick.ref, error=str(exc)[:200])
+            continue
+        got = best_photo(photo_urls, deps.http, opts.max_photo_upscale)
+        if got is None:
+            log.info("snap.agent.no_good_photo", ref=pick.ref, headline=pick.headline)
+            continue
+        photo, photo_url = got
+        logo = find_logo(pick, deps.library, deps.http)
+        out.append(
+            Prepared(
+                post=OutgoingPost(
+                    headline=pick.headline.strip(),
+                    caption=pick.caption.strip(),
+                    photo=photo,
+                    company_logo=logo,
+                    source=publisher(item),
+                    source_urls=[article],
+                ),
+                pick=pick,
+                photo_url=photo_url,
+                logo_found=logo is not None,
+            )
+        )
+        log.info(
+            "snap.agent.ready",
+            n=len(out),
+            headline=pick.headline,
+            logo=logo is not None,
+            region=pick.region,
+            kind=pick.kind,
+        )
+    return out
+
+
+def default_deps(config: Config, opts: AgentOpts, llm: LLMProtocol, monid_api_key: str | None) -> AgentDeps:
+    return AgentDeps(
+        llm=llm,
+        collectors=build_snap_collectors(config, opts, monid_api_key),
+        http=httpx.Client(timeout=25.0, follow_redirects=True, headers=BROWSER_HEADERS),
+        library=LogoLibrary.load(),
+    )

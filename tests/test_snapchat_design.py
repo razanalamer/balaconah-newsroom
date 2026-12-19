@@ -107,3 +107,11 @@ def test_editorial_excludes_uae_and_mixes_fun_with_business() -> None:
     assert "uae" in settings.editorial.excluded_regions
     assert "uae" not in settings.editorial.secondary_regions
     assert len(settings.editorial.mix) == 2
+
+
+def test_english_names_stay_left_to_right() -> None:
+    out = caption_html("تعاون «H&M» مع «Dune: Part Three» بنسبة 93% <script>.")
+    assert '«<bdi dir="ltr">H&amp;M</bdi>»' in out
+    assert '<bdi dir="ltr">Dune: Part Three</bdi>' in out
+    assert '<bdi dir="ltr">93%</bdi>' in out
+    assert "<script>" not in out

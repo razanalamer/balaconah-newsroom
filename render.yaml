@@ -54,6 +54,11 @@ services:
         sync: false
       - key: SLACK_SIGNING_SECRET  # Slack app → Basic Information → Signing Secret
         sync: false
+      - key: ANTHROPIC_API_KEY     # only for running `newsroom snap run` by hand from this service's shell
+        fromService:
+          type: cron
+          name: balaconah-newsroom
+          envVarKey: ANTHROPIC_API_KEY
       - key: SLACK_SNAPCHAT_CHANNEL
         value: C0CUHNE3P9N         # #balaconah-snapchat (private; the bot must be invited)
 
@@ -73,6 +78,57 @@ services:
         fromDatabase:
           name: balaconah-newsroom-db
           property: connectionString
+
+  # Snapchat story agent (decision A24): finds stories, writes the posts, finds photos and logos and sends
+  # them to #balaconah-snapchat twice a day, every day. Secrets are copied from the other services.
+  - type: cron
+    name: balaconah-snapchat-morning
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    dockerCommand: newsroom snap run --slot 06:00
+    schedule: "0 3 * * *"       # 06:00 Riyadh, every day
+    plan: 0.5c-512mb
+    region: frankfurt
+    branch: main
+    envVars: &snap_agent_env
+      - key: DATABASE_URL
+        fromDatabase:
+          name: balaconah-newsroom-db
+          property: connectionString
+      - key: NEWSROOM_ENV
+        value: prod
+      - key: LOG_LEVEL
+        value: INFO
+      - key: ANTHROPIC_API_KEY
+        fromService:
+          type: cron
+          name: balaconah-newsroom
+          envVarKey: ANTHROPIC_API_KEY
+      - key: MONID_API_KEY
+        fromService:
+          type: cron
+          name: balaconah-newsroom
+          envVarKey: MONID_API_KEY
+      - key: SLACK_BOT_TOKEN
+        fromService:
+          type: web
+          name: balaconah-snapchat
+          envVarKey: SLACK_BOT_TOKEN
+      - key: SLACK_SNAPCHAT_CHANNEL
+        value: C0CUHNE3P9N
+
+  - type: cron
+    name: balaconah-snapchat-evening
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    dockerCommand: newsroom snap run --slot 18:00
+    schedule: "0 15 * * *"      # 18:00 Riyadh, every day
+    plan: 0.5c-512mb
+    region: frankfurt
+    branch: main
+    envVars: *snap_agent_env
 
 databases:
   - name: balaconah-newsroom-db

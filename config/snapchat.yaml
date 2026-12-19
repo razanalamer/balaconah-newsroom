@@ -36,3 +36,45 @@ slack:                           # delivery (decision A14; mock-up approved by R
   photo_retention_days: 3        # photo/logo bytes kept this long for «تعديل»; the text is kept
 
 strip: أخبار                    # category strip; the design system allows only its four news strips
+
+agent:                           # the story agent behind the twice-daily sends (decision A24; `newsroom snap run`)
+  posts_per_slot: {"06:00": 9, "18:00": 9}   # 18 a day (minimum 15, decision A18)
+  picks_factor: 2.0              # Claude ranks twice as many; stories without a good photo are skipped
+  lookback_hours: 30             # anything already sent in the last `dedupe_days` is never repeated
+  dedupe_days: 4
+  max_candidates: 350
+  max_photo_upscale: 2.0         # e.g. a 1200×630 news photo; anything smaller is never used
+  use_newsroom_sources: true     # plus all feeds and searches of the main briefing (config/sources.yaml)
+  examples:                      # Razan, 19 Dec 2026: "catch all the long tail news of areas we care about"
+    - "Squarespace got a rebrand (a designer's X post): global brand rebrands are in scope"
+    - "Turki Alalshikh on X praising Saudi ad director Mohammed Al-Mulla, who finished «العيون الساهرة» unpaid
+      and now directs his first film about the Boulevard: Saudi creative-industry people stories from X"
+  queries_ar: ["تطلق علامة تجارية", "تدشن هوية جديدة", "شعار جديد", "تعاون حصري", "إصدار محدود",
+               "شراكة استراتيجية تسويق", "حملة إعلانية جديدة", "رعاية رسمية", "افتتاح أول فرع في السعودية",
+               "مشهور سعودي إعلان", "مؤثر سعودي حملة", "مخرج سعودي", "فيلم سعودي شباك التذاكر",
+               "هيئة الترفيه", "تركي آل الشيخ", "موسم الرياض شراكة", "جولة تمويل شركة ناشئة سعودية",
+               "تعيين رئيس تنفيذي السعودية", "الكويت تطلق علامة", "قطر حملة إعلانية", "البحرين علامة تجارية",
+               "سلطنة عمان علامة تجارية"]
+  queries_en: ["rebrand new logo", "brand identity unveiled", "limited edition collaboration brand",
+               "brand collab drop", "Saudi brand launch", "Saudi startup raises", "Riyadh brand opening",
+               "Saudi celebrity brand ambassador", "Kuwait brand launch", "Qatar brand campaign",
+               "Saudi film box office", "movie marketing brand tie-in", "Saudi sponsorship deal"]
+  feeds:                         # direct publisher feeds (their links lead straight to the article and its photo)
+    - {key: hypebeast,          url: "https://hypebeast.com/feed",                     language: en}
+    - {key: dezeen,             url: "https://www.dezeen.com/feed/",                   language: en}
+    - {key: creative_bloq,      url: "https://www.creativebloq.com/feeds/all",         language: en}
+    - {key: design_week,        url: "https://www.designweek.co.uk/feed/",             language: en}
+    - {key: variety,            url: "https://variety.com/feed/",                      language: en}
+    - {key: hollywood_reporter, url: "https://www.hollywoodreporter.com/feed/",        language: en}
+    - {key: sabq,               url: "https://sabq.org/rss",                           language: ar}
+    - {key: arabian_business,   url: "https://www.arabianbusiness.com/feed",           language: en}
+  social:                        # X through Monid (paid per post returned); off unless MONID_API_KEY is set
+    enabled: true
+    max_usd_per_run: 0.30
+    max_usd_per_call: 0.10
+    min_engagement: 20
+    probes:
+      - {key: snap_watch, platform: x, provider: apify, endpoint: /apidojo/tweet-scraper,
+         input: {body: {searchTerms: ["from:Turki_alalshikh", "from:avstorm", "from:wasmenia", "from:Helyyil",
+                                      "from:logohut", "from:adssplus", "from:SaudiDecisions"],
+                        sort: Latest, maxItems: 60}}, max_items: 30, language: ar}

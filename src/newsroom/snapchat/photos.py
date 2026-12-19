@@ -10,7 +10,7 @@ import io
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PIL import Image, ImageOps, ImageStat
+from PIL import Image, ImageFilter, ImageOps, ImageStat
 
 # The photo area of the template (design.py / base.css): the image is scaled to cover it.
 PHOTO_W, PHOTO_H = 1080, 1150
@@ -64,11 +64,13 @@ def dark_band_edges(img: Image.Image, step: int = 2, max_fraction: float = 0.2) 
     return left, top, right, bottom
 
 
-def prepare_photo(data: bytes) -> tuple[bytes, PhotoInfo]:
-    """Trim dark edge bands, then make sure the photo covers 1080×1150 without being enlarged.
+def prepare_photo(data: bytes, max_upscale: float = 1.0) -> tuple[bytes, PhotoInfo]:
+    """Trim dark edge bands, then make sure the photo covers 1080×1150.
 
-    Returns the photo as high-quality JPEG. Raises PhotoError when it is too small: low-quality images are
-    never published (find a bigger original, or upscale it before sending).
+    By default the photo must cover the area without being enlarged. The story agent passes
+    ``max_upscale`` (e.g. 2.0): a photo that needs at most that much enlarging is upscaled here with a
+    high-quality filter and a light sharpen, rather than left for the browser to stretch. Anything smaller
+    raises PhotoError: low-quality images are never published.
     """
     if len(data) > MAX_BYTES:
         raise PhotoError("حجم الصورة كبير جدًا (أكثر من 20 ميغابايت).")
@@ -82,6 +84,12 @@ def prepare_photo(data: bytes) -> tuple[bytes, PhotoInfo]:
     if any((left, top, right, bottom)):
         img = img.crop((left, top, img.width - right, img.height - bottom))
     scale = max(PHOTO_W / img.width, PHOTO_H / img.height)
+    if 1.0 < scale <= max_upscale:
+        size = (max(PHOTO_W, round(img.width * scale)), max(PHOTO_H, round(img.height * scale)))
+        img = img.resize(size, Image.Resampling.LANCZOS).filter(
+            ImageFilter.UnsharpMask(radius=1.2, percent=60, threshold=2)
+        )
+        scale = 1.0
     if scale > 1.0:
         raise PhotoError(
             f"دقة الصورة منخفضة ({img.width}×{img.height}). نحتاج صورة لا تقل عن {PHOTO_W}×{PHOTO_H} "
