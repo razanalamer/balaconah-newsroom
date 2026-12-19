@@ -140,6 +140,48 @@ def preview_jpeg(photo: bytes, side: int = 768) -> bytes:
     return out.getvalue()
 
 
+# A row of logos for a story about several companies or clubs (Razan, 19 Dec 2026): one white tile per
+# logo, each the height of the single-logo tile, side by side from the photo's bottom-left corner.
+ROW_CELL_W, ROW_CELL_H, ROW_SCALE = 200, 130, 2
+LOGO_ROW_KEY = "balaconah-logo-row"
+
+
+def logo_row(logos: list[bytes]) -> bytes:
+    """Draw prepared logos (``prepare_logo``) side by side on white, first on the right, with thin dividers;
+    returns PNG.
+
+    The PNG carries how many logos it holds (text chunk ``balaconah-logo-row``), so the template can size
+    its tile; the bytes are stored in the post's ``company_logo`` like a single logo.
+    """
+    from PIL import PngImagePlugin
+
+    cw, ch = ROW_CELL_W * ROW_SCALE, ROW_CELL_H * ROW_SCALE
+    pad_x, pad_y = 30 * ROW_SCALE, 22 * ROW_SCALE
+    row = Image.new("RGB", (cw * len(logos), ch), (255, 255, 255))
+    for i, data in enumerate(logos):
+        img = Image.open(io.BytesIO(data)).convert("RGBA")
+        img.thumbnail((cw - 2 * pad_x, ch - 2 * pad_y), Image.Resampling.LANCZOS)
+        x = (len(logos) - 1 - i) * cw + (cw - img.width) // 2  # right to left, like the Arabic copy
+        row.paste(img, (x, (ch - img.height) // 2), img)
+        if i:
+            row.paste((220, 220, 218), (i * cw - 1, 28 * ROW_SCALE, i * cw + 1, ch - 28 * ROW_SCALE))
+    meta = PngImagePlugin.PngInfo()
+    meta.add_text(LOGO_ROW_KEY, str(len(logos)))
+    out = io.BytesIO()
+    row.save(out, format="PNG", pnginfo=meta)
+    return out.getvalue()
+
+
+def logo_row_count(data: bytes) -> int:
+    """How many logos a ``logo_row`` PNG holds; 0 for a single logo."""
+    try:
+        info = Image.open(io.BytesIO(data)).info
+    except Exception:  # noqa: BLE001
+        return 0
+    value = str(info.get(LOGO_ROW_KEY, "0"))
+    return int(value) if value.isdigit() else 0
+
+
 def prepare_logo(data: bytes) -> bytes:
     """Trim the transparent or white margin around a logo so it fills its white box; returns PNG."""
     try:

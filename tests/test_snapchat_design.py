@@ -115,3 +115,22 @@ def test_english_names_stay_left_to_right() -> None:
     assert '<bdi dir="ltr">Dune: Part Three</bdi>' in out
     assert '<bdi dir="ltr">93%</bdi>' in out
     assert "<script>" not in out
+
+
+def test_logo_row_gets_a_wide_tile(tmp_path: Path) -> None:
+    import io
+
+    from PIL import Image
+
+    from newsroom.snapchat.photos import logo_row
+
+    buf = io.BytesIO()
+    Image.new("RGBA", (400, 200), (0, 45, 161, 255)).save(buf, format="PNG")
+    row = tmp_path / "row.png"
+    row.write_bytes(logo_row([buf.getvalue()] * 3))
+    photo = tmp_path / "p.png"
+    Image.new("RGB", (1080, 1150)).save(photo)
+    page = build_html(
+        SnapPost(headline="خبر", published=date(2026, 12, 19), photo=photo, company_logo=row), "beige"
+    )
+    assert 'class="co-logo row" style="width:600px"' in page
