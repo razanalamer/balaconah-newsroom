@@ -42,6 +42,8 @@ services:
     region: frankfurt
     branch: main
     envVars:
+      - key: SNAP_OUTBOX_DIR      # dry-run batches for /preview (the app folder is read-only)
+        value: /tmp/snapchat-outbox
       - key: DATABASE_URL
         fromDatabase:
           name: balaconah-newsroom-db
