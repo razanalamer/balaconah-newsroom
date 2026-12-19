@@ -258,6 +258,9 @@ class FakeSession:
     def get(self, _model: Any, key: int) -> SnapPostRow | None:
         return next((r for r in self.rows if r.id == key), None)
 
+    def scalar(self, _q: Any) -> int | None:
+        return max((r.position for r in self.rows if r.slot == snap.SUGGEST_SLOT), default=None)
+
 
 class FakeSlack:
     def __init__(self, not_ready: int = 0) -> None:
@@ -457,3 +460,15 @@ def test_web_service_rejects_bad_copy_in_the_window_without_closing_it(
 
     forged = app.dispatch(BoltRequest(body=body, headers={**headers, "x-slack-signature": ["v0=bad"]}))
     assert forged.status == 401
+
+
+def test_a_suggestion_is_posted_under_its_link(stub_render: list[SnapPostRow]) -> None:
+    session, slack = FakeSession(), FakeSlack()
+    post = snap.OutgoingPost(headline="«Squarespace» تكشف هويتها", caption="وصف.", photo=jpeg(1200, 1300),
+                             source_urls=["https://x.com/a/status/1"])  # fmt: skip
+    r = snap.send_suggestion(session, slack, "C1", "99.9", post, "U5", date(2026, 12, 19))  # type: ignore[arg-type]
+    r2 = snap.send_suggestion(session, slack, "C1", "99.9", post, "U5", date(2026, 12, 19))  # type: ignore[arg-type]
+    assert (r.slot, r.position, r.suggested_by, r2.position) == ("suggest", 1, "U5", 2)
+    msg = next(kw for k, kw in slack.calls if k == "post")
+    assert msg["thread_ts"] == "99.9" and msg["text"] == "«Squarespace» تكشف هويتها"  # no "1 من 1"
+    assert "اقتراح من <@U5>" in msg["blocks"][2]["elements"][0]["text"]

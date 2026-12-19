@@ -238,5 +238,7 @@ class SnapPostRow(Base):
     decision_note: Mapped[str | None] = mapped_column(Text)
     decided_by: Mapped[str | None] = mapped_column(Text)  # Slack user ID
     decided_at: Mapped[datetime | None] = mapped_column(TZ)
+    # Slack user ID of a team member who suggested the story by pasting its link (slot 'suggest').
+    suggested_by: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now(), onupdate=func.now())

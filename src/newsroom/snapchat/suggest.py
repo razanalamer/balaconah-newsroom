@@ -1,0 +1,179 @@
+"""Stories the team suggests by pasting a link in #balaconah-snapchat (Razan, 19 Dec 2026).
+
+The web service hears the message, reacts 👀 and runs ``newsroom snap suggest`` in a child process (so
+Chromium never shares the web service's 512 MB). That reads the link (a tweet through fxtwitter, or an
+article page), asks Claude for the headline and caption in Balaconah's style, finds the real photo and the
+company logo, adds a screenshot of the tweet only when the tweet itself is the news, and replies under the
+link with the finished design. Suggested stories are kept as the strongest examples of wanted news.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import date
+from html import unescape
+from typing import Any
+
+import httpx
+import structlog
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from newsroom.config import Config
+from newsroom.snapchat import agent as ag
+from newsroom.snapchat.slack import OutgoingPost
+
+log = structlog.get_logger()
+
+SLACK_LINK = re.compile(r"<(https?://[^>|\s]+)(?:\|[^>]*)?>")
+MAX_LINKS = 3
+
+
+class SuggestionError(Exception):
+    """Something the team should hear about, in Arabic, as a reply under their link."""
+
+
+def links_in(text: str) -> list[str]:
+    """Links in a Slack message (Slack wraps them as <url> or <url|label>), without Slack's own."""
+    out = [unescape(u) for u in SLACK_LINK.findall(text or "")]
+    return list(dict.fromkeys(u for u in out if "slack.com" not in u))[:MAX_LINKS]
+
+
+class SuggestionCopy(BaseModel):
+    headline: str = Field(description="Arabic headline, 8-10 words, at most about 60 characters.")
+    caption: str = Field(description="One Arabic sentence with the key detail, at most about 110 characters.")
+    single_company: bool = Field(description="True when the story is about one company or brand.")
+    company_name_en: str | None = Field(default=None, description="That company's usual Latin name, or null.")
+    company_domain: str | None = Field(default=None, description="That company's website domain, or null.")
+    embed_tweet: bool = Field(
+        description="Tweets only. True when the tweet ITSELF is the news: a person's statement, quote, "
+        "praise, "
+        "reaction or announcement in their own words. False when the tweet just shares news that the story "
+        "photo tells better (a rebrand, a product, a campaign, an opening). Always false for articles."
+    )
+
+
+@dataclass
+class Source:
+    url: str
+    title: str
+    text: str
+    author: str = ""
+    is_tweet: bool = False
+    photo_urls: list[str] = field(default_factory=list)
+
+
+def read_source(url: str, http: httpx.Client) -> Source:
+    m = ag._TWEET.match(url)
+    if m:
+        resp = http.get(f"https://api.fxtwitter.com/{m.group(1)}/status/{m.group(2)}")
+        resp.raise_for_status()
+        tw: dict[str, Any] = resp.json().get("tweet") or {}
+        author = tw.get("author") or {}
+        media = tw.get("media") or {}
+        photos = [p["url"] for p in media.get("photos") or [] if p.get("url")]
+        photos += [v["thumbnail_url"] for v in media.get("videos") or [] if v.get("thumbnail_url")]
+        text = str(tw.get("text") or "")
+        linked = [u for u in re.findall(r"https?://\S+", text) if "x.com" not in u and "twitter.com" not in u]
+        for article in linked[:1]:  # a tweet sharing an article: its photo is usually the better one
+            try:
+                page = http.get(article, headers=ag.BROWSER_HEADERS)
+                photos += ag.page_images(page.text, str(page.url))
+            except httpx.HTTPError:
+                pass
+        name = f"{author.get('name', '')} (@{author.get('screen_name', m.group(1))})"
+        return Source(url, f"Tweet by {name}", text, name, True, photos)
+    page = http.get(url, headers=ag.BROWSER_HEADERS)
+    page.raise_for_status()
+    html = page.text
+    import trafilatura
+
+    title_m = re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
+    body = trafilatura.extract(html) or ""
+    return Source(
+        str(page.url),
+        unescape(title_m.group(1)).strip() if title_m else "",
+        body[:3000],
+        photo_urls=ag.page_images(html, str(page.url)),
+    )
+
+
+def suggestion_prompt(src: Source) -> str:
+    kind = "a TWEET" if src.is_tweet else "an ARTICLE"
+    return (
+        f"Someone on Balaconah's team suggested this story ({kind}) for Snapchat. "
+        "It is on-scope by definition: "
+        "write the post for it following the HOW TO WRITE rules. Restate only what the source says.\n\n"
+        f"URL: {src.url}\nTITLE: {src.title}\nTEXT:\n{src.text}"
+    )
+
+
+@dataclass
+class SuggestedPost:
+    post: OutgoingPost
+    copy: SuggestionCopy
+    photo_url: str
+
+
+def prepare_suggestion(
+    session: Session, config: Config, opts: ag.AgentOpts, deps: ag.AgentDeps, url: str, today: date
+) -> SuggestedPost:
+    sent_urls, _, _ = ag.recently_sent(session, today, 30)
+    if url in sent_urls:
+        raise SuggestionError("سبق أن أرسلنا هذا الخبر خلال الأيام الماضية.")
+    try:
+        src = read_source(url, deps.http)
+    except httpx.HTTPError as exc:
+        raise SuggestionError("تعذّر فتح الرابط. تأكد أنه رابط عام لخبر أو تغريدة.") from exc
+    if not (src.text or src.title):
+        raise SuggestionError("لم أجد نصًا للخبر في هذا الرابط.")
+    snap_editorial = ag._snapchat_yaml().get("editorial") or {}
+    copy = deps.llm.parse(
+        agent="snapchat_editor",
+        system=[ag.system_prompt(config.editorial_profile, snap_editorial, opts.examples)],
+        user=suggestion_prompt(src),
+        output_model=SuggestionCopy,
+        session=session,
+        run_id=None,
+    )
+    got = ag.best_photo(
+        src.photo_urls,
+        deps.http,
+        opts.max_photo_upscale,
+        text_on_top=lambda ph: ag.top_has_text(deps.llm, session, ph),
+    )
+    if got is None:
+        raise SuggestionError(
+            "لم أجد صورة عالية الجودة لهذا الخبر (أو كان أعلاها نصًا). أرسل رابطًا آخر للخبر نفسه، "
+            "أو اطلب التصميم ثم غيّر الصورة من «تعديل»."
+        )
+    photo, photo_url = got
+    if src.is_tweet and copy.embed_tweet:
+        from newsroom.snapchat.embeds import overlay_card, tweet_card
+
+        try:
+            photo = overlay_card(photo, tweet_card(url))
+        except Exception as exc:  # noqa: BLE001 - the post still works with the photo alone
+            log.warning("snap.suggest.no_tweet_card", error=str(exc)[:200])
+    pick = ag.SnapPick(
+        ref=0,
+        headline=copy.headline,
+        caption=copy.caption,
+        region="saudi",
+        kind="business",
+        single_company=copy.single_company,
+        company_name_en=copy.company_name_en,
+        company_domain=copy.company_domain,
+    )
+    logo = ag.find_logo(pick, deps.library, deps.http)
+    source = src.author and f"حساب {src.author} على «X»" or ag._registrable(httpx.URL(src.url).host) or ""
+    post = OutgoingPost(
+        headline=copy.headline.strip(),
+        caption=copy.caption.strip(),
+        photo=photo,
+        company_logo=logo,
+        source=source,
+        source_urls=[url],
+    )
+    return SuggestedPost(post, copy, photo_url)

@@ -397,5 +397,45 @@ def snap_prune() -> None:
 
 
 # Last, so every command above is registered (`snap run` starts `python -m newsroom.cli snap prepare`).
+@snap_app.command("suggest")
+def snap_suggest(
+    url: Annotated[str, typer.Option(help="The link a team member pasted in #balaconah-snapchat.")],
+    channel: Annotated[str, typer.Option(help="Slack channel ID of that message.")],
+    thread_ts: Annotated[str, typer.Option(help="Timestamp of that message; the post is its reply.")],
+    user: Annotated[str, typer.Option(help="Slack user ID of whoever suggested it.")],
+) -> None:
+    """Turn a suggested link into a designed post, replying under the link (run by the web service)."""
+    from slack_sdk import WebClient
+
+    from newsroom.snapchat.agent import default_deps, load_agent_opts
+    from newsroom.snapchat.photos import PhotoError
+    from newsroom.snapchat.slack import send_suggestion
+    from newsroom.snapchat.suggest import SuggestionError, prepare_suggestion
+
+    env = get_env()
+    if not env.slack_bot_token:
+        raise typer.BadParameter("SLACK_BOT_TOKEN is not set.")
+    client = WebClient(token=env.slack_bot_token)
+    config = load_config(env=env)
+    opts = load_agent_opts()
+    deps = default_deps(config, opts, LLM(config), None)
+    today = datetime.now(RIYADH).date()
+    try:
+        with session_scope() as s:
+            ready = prepare_suggestion(s, config, opts, deps, url, today)
+            send_suggestion(s, client, channel, thread_ts, ready.post, user, today)
+        typer.echo(f"suggestion posted: {ready.post.headline}")
+    except (SuggestionError, PhotoError) as exc:
+        client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=f"لم أصمّم هذا الاقتراح: {exc}")
+        raise typer.Exit(code=1) from exc
+    except Exception as exc:
+        client.chat_postMessage(
+            channel=channel,
+            thread_ts=thread_ts,
+            text="حدث خطأ أثناء تصميم هذا الاقتراح. حاول مرة أخرى بعد قليل.",
+        )
+        raise exc
+
+
 if __name__ == "__main__":
     app()

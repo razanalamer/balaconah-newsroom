@@ -162,7 +162,7 @@ CREATE TABLE briefings (
 CREATE TABLE snap_posts (
   id              bigserial PRIMARY KEY,
   send_date       date NOT NULL,                       -- Riyadh date of the send
-  slot            text NOT NULL,                       -- '06:00' or '18:00' Riyadh
+  slot            text NOT NULL,                       -- '06:00' or '18:00' Riyadh, or 'suggest'
   position        smallint NOT NULL,                   -- 1-based order within the send
   total           smallint NOT NULL,
   headline        text NOT NULL,
@@ -181,6 +181,7 @@ CREATE TABLE snap_posts (
   decision_note   text,
   decided_by      text,                                -- Slack user ID
   decided_at      timestamptz,
+  suggested_by    text,                                -- Slack user who pasted the link (slot 'suggest', 0006)
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE (send_date, slot, position)

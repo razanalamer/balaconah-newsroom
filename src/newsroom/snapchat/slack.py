@@ -119,8 +119,9 @@ def render_post_blocks(
     decision: str | None = None,
     decision_reason: str | None = None,
     decided_by: str | None = None,
+    suggested_by: str | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
-    title = f"{position} من {total} · {headline}"
+    title = headline if suggested_by else f"{position} من {total} · {headline}"
     text = f"*{_esc(title)}*" + (f"\n{_esc(caption)}" if caption else "")
     blocks: list[dict[str, Any]] = [
         {"type": "section", "text": {"type": "mrkdwn", "text": _rtl(text)}},
@@ -130,6 +131,8 @@ def render_post_blocks(
     context = []
     if credits:
         context.append("المصدر: " + " · ".join(credits))
+    if suggested_by:
+        context.append(f"اقتراح من <@{suggested_by}>")
     if edited_by:
         context.append(f"عُدّل بواسطة <@{edited_by}>")
     if context:
@@ -467,6 +470,7 @@ def _post_blocks(row: SnapPostRow, file_id: str, permalink: str) -> tuple[str, l
         row.decision,
         row.decision_reason,
         row.decided_by,
+        row.suggested_by,
     )
 
 
@@ -548,6 +552,68 @@ def send_posts(
             session.flush()
             log.info("snap.posted", position=row.position, ts=row.slack_ts)
     return rows
+
+
+SUGGEST_SLOT = "suggest"
+
+
+def send_suggestion(
+    session: Session,
+    client: WebClient,
+    channel: str,
+    thread_ts: str,
+    post: OutgoingPost,
+    user: str,
+    send_date: date,
+    template: str | None = None,
+) -> SnapPostRow:
+    """Design a team-suggested story and post it as a reply under the link (Razan, 19 Dec 2026)."""
+    from sqlalchemy import func, select
+
+    photo, _ = prepare_photo(post.photo)
+    logo = prepare_logo(post.company_logo) if post.company_logo else None
+    last = session.scalar(
+        select(func.max(SnapPostRow.position)).where(
+            SnapPostRow.send_date == send_date, SnapPostRow.slot == SUGGEST_SLOT
+        )
+    )
+    n = int(last or 0) + 1
+    row = SnapPostRow(
+        send_date=send_date,
+        slot=SUGGEST_SLOT,
+        position=n,
+        total=n,
+        headline=post.headline,
+        caption=post.caption,
+        source=post.source,
+        source_urls=list(post.source_urls),
+        template=template or load_settings().templates[0],
+        photo=photo,
+        company_logo=logo,
+        slack_channel=channel,
+        suggested_by=user,
+    )
+    session.add(row)
+    session.flush()
+    with tempfile.TemporaryDirectory(prefix="snap-suggest-") as tmp:
+        png = render_row_png(row, Path(tmp) / f"{send_date:%Y%m%d}-suggest-{n:02d}.png")
+        file_id, permalink = upload_png(client, png, row.headline)
+    fallback, blocks = _post_blocks(row, file_id, permalink)
+    resp = _with_file_retry(
+        partial(
+            client.chat_postMessage,
+            channel=channel,
+            thread_ts=thread_ts,
+            text=fallback,
+            blocks=blocks,
+            unfurl_links=False,
+            unfurl_media=False,
+        )
+    )
+    row.slack_ts, row.slack_channel, row.slack_file_id = str(resp["ts"]), str(resp["channel"]), file_id
+    session.flush()
+    log.info("snap.suggestion_posted", row=row.id, user=user)
+    return row
 
 
 def fetch_bytes(url: str, http: httpx.Client) -> bytes:
