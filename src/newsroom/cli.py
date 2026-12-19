@@ -347,9 +347,7 @@ def snap_run(
         posts_file = out_dir / "posts.yaml"
         posts_file.write_text(yaml.safe_dump(batch, allow_unicode=True, sort_keys=False), encoding="utf-8")
         typer.echo(f"designed {len(prepared)} posts into {out_dir}")
-        typer.echo(
-            f"preview: /preview/{out_dir.name}/01.png  send: newsroom snap send --posts {posts_file}"
-        )
+        typer.echo(f"preview: /preview/{out_dir.name}/01.png  send: newsroom snap send --posts {posts_file}")
         return
     if not env.slack_bot_token:
         raise typer.BadParameter("SLACK_BOT_TOKEN is not set; use --dry-run.")
