@@ -437,7 +437,9 @@ def svg_to_png(svg: bytes, width: int = 900) -> bytes:
 def usable_logo(data: bytes, content_type: str, url: str) -> bytes | None:
     try:
         if "svg" in content_type or url.lower().split("?")[0].endswith(".svg"):
-            data = svg_to_png(data)
+            # Rasterising needs Chromium, and Chromium on top of the story finder ran out of Render's 512 MB.
+            # Wikipedia already serves logos as PNG, so a site's SVG logo is simply skipped.
+            return None
         logo = prepare_logo(data)
     except Exception:  # noqa: BLE001 - any bad candidate is just skipped
         return None
