@@ -51,8 +51,8 @@ class FakeLLM:
     def parse(
         self, *, agent: str, system: list[str], user: Any, output_model: Any, session: Any, run_id: Any
     ) -> Any:
-        if output_model is ag.TopBandCheck:
-            return ag.TopBandCheck(has_text=False)
+        if output_model is ag.PhotoCheck:
+            return ag.PhotoCheck(has_text=False, unnamed_person=False)
         assert agent == "snapchat_editor" and output_model is sg.SuggestionCopy
         self.user = user
         return sg.SuggestionCopy(

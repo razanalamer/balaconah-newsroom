@@ -95,19 +95,24 @@ def test_white_logos_are_refused() -> None:
 
 
 class FakeLLM:
-    def __init__(self, picks: list[ag.SnapPick], text_on_top: bool = False) -> None:
+    def __init__(
+        self, picks: list[ag.SnapPick], text_on_top: bool = False, unnamed_person: bool = False
+    ) -> None:
         self.picks = picks
         self.user: Any = ""
         self.text_on_top = text_on_top
+        self.unnamed_person = unnamed_person
         self.checks = 0
+        self.check_prompts: list[str] = []
 
     def parse(
         self, *, agent: str, system: list[str], user: Any, output_model: Any, session: Any, run_id: Any
     ) -> Any:
         if agent == "snapchat_photo_check":
-            assert user[0]["type"] == "image" and output_model is ag.TopBandCheck
+            assert [b["type"] for b in user] == ["image", "image", "text"] and output_model is ag.PhotoCheck
             self.checks += 1
-            return ag.TopBandCheck(has_text=self.text_on_top)
+            self.check_prompts.append(user[2]["text"])
+            return ag.PhotoCheck(has_text=self.text_on_top, unnamed_person=self.unnamed_person)
         assert agent == "snapchat_editor" and "UAE" in system[0]
         self.user = user
         return ag.SnapSelection(picks=self.picks)
@@ -183,12 +188,32 @@ def test_full_run_skips_stories_without_a_good_photo() -> None:
     assert all(p.logo_found for p in out)  # KFC from the library, NewCo from its website
     assert out[1].post.source_urls == ["https://pub.com/newco"]
     assert "[1]" in llm.user and "evening" in llm.user
-    assert llm.checks == 2  # every published photo had its top band checked for text
+    assert llm.checks == 2  # every published photo was checked (top-band text, unnamed people)
+    assert "«كنتاكي» تطلق قائمة جديدة" in llm.check_prompts[0]  # the check sees the post's own copy
 
     # A photo with text under Snapchat's top buttons is never used (Razan, 19 Dec 2026).
     texty = FakeLLM(picks, text_on_top=True)
     deps.llm = texty
     assert ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19)) == []  # type: ignore[arg-type]
+
+    # Nor a photo of a person the copy doesn't name (Razan: "who's this guy?", 19 Dec 2026).
+    deps.llm = FakeLLM(picks, unnamed_person=True)
+    assert ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19)) == []  # type: ignore[arg-type]
+
+
+def test_opinion_columns_are_not_news() -> None:
+    alwatan = '<script type="application/ld+json">{"@context":"https://schema.org","@type":"OpinionNewsArticle"}</script>'
+    assert ag.is_opinion(alwatan, "https://www.alwatan.com.sa/article/x")
+    assert ag.is_opinion("", "https://www.okaz.com.sa/opinion/na/2201")
+    assert ag.is_opinion("", "https://www.alwatan.com.sa/%D8%B1%D8%A3%D9%8A/2")  # /رأي/
+    assert ag.is_opinion('<meta property="article:section" content="مقالات">', "https://s.com/a/1")
+    assert ag.is_opinion('<meta property="article:section" content="Opinion">', "https://s.com/a/1")
+    news = (
+        '<script type="application/ld+json">{"@type":"NewsArticle"}</script>'
+        '<meta property="article:section" content="اقتصاد">'
+    )
+    assert not ag.is_opinion(news, "https://www.alwatan.com.sa/article/y")
+    assert not ag.is_opinion("", "https://www.arabnews.com/node/123/business-economy")
 
 
 def test_team_decisions_teach_the_editor() -> None:

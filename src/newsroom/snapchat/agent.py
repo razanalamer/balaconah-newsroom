@@ -24,10 +24,11 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from html import unescape
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import quote, unquote, urljoin, urlparse
 
 import httpx
 import structlog
@@ -44,7 +45,14 @@ from newsroom.db.models import SnapPostRow
 from newsroom.llm import LLMError, LLMProtocol
 from newsroom.schemas import RawItemIn
 from newsroom.snapchat.design import LEAN_CHROMIUM_ARGS
-from newsroom.snapchat.photos import SNAP_SAFE_TOP, PhotoError, prepare_logo, prepare_photo, top_band
+from newsroom.snapchat.photos import (
+    SNAP_SAFE_TOP,
+    PhotoError,
+    prepare_logo,
+    prepare_photo,
+    preview_jpeg,
+    top_band,
+)
 from newsroom.snapchat.slack import OutgoingPost
 
 log = structlog.get_logger()
@@ -117,10 +125,15 @@ class SnapSelection(BaseModel):
     picks: list[SnapPick] = Field(description="Best first. No two picks about the same story.")
 
 
-class TopBandCheck(BaseModel):
+class PhotoCheck(BaseModel):
     has_text: bool = Field(
-        description="True if ANY text is visible in the strip: words, letters, numbers, a logo wordmark, "
-        "a caption, a sign, a screenshot or a watermark, in any language and of any size."
+        description="True if ANY text is visible in the top strip (image 1): words, letters, numbers, a "
+        "logo wordmark, a caption, a sign, a screenshot or a watermark, in any language and of any size."
+    )
+    unnamed_person: bool = Field(
+        description="True if the full photo (image 2) is mainly a portrait or close-up of one or a few "
+        "people and the headline/caption does not name every one of those people. False for crowds, "
+        "people in the background, products, places, logos, or when the copy names who is shown."
     )
 
 
@@ -346,6 +359,30 @@ def tweet_photos(url: str, http: httpx.Client) -> list[str]:
     return out
 
 
+_OPINION_PATH = re.compile(
+    r"/(?:opinions?|columns?|columnists?|op-?eds?|editorials?|blogs?|views|maqalat|articles?-opinion|kottab|رأي|الرأي|آراء|مقالات|كتاب)(?:/|$|-)",
+    re.I,
+)
+_OPINION_SECTION = re.compile(
+    r"^\s*(?:رأي|الرأي|آراء|مقالات|مقال|كتّاب|كتاب|أعمدة|opinion|columns?|op-?ed)\b", re.I
+)
+
+
+def is_opinion(html: str, url: str) -> bool:
+    """True for opinion columns: they are not news, and their photo is usually the writer's byline
+    picture (Razan asked "who's this guy?" about one, 19 Dec 2026)."""
+    if _OPINION_PATH.search(unquote(urlparse(url).path)):
+        return True
+    if re.search(r'"@type"\s*:\s*(?:\[[^\]]*)?"(?:OpinionNewsArticle|Opinion)"', html):
+        return True
+    for tag in _META.findall(html):
+        a = _attrs(tag)
+        key = (a.get("property") or a.get("name") or "").lower()
+        if key == "article:section" and _OPINION_SECTION.match(unescape(a.get("content", ""))):
+            return True
+    return False
+
+
 def page_images(html: str, base: str) -> list[str]:
     """Candidate photo URLs from an article page: og/twitter images, JSON-LD, then large inline images."""
     found: list[str] = []
@@ -393,45 +430,68 @@ def bigger_variants(url: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-TOP_TEXT_PROMPT = (
-    f"This strip is the top {SNAP_SAFE_TOP}px (plus a small margin) of a Snapchat news story's photo. "
-    "Snapchat's own buttons cover it, so no text may appear there. Is any text visible in it?"
+PHOTO_CHECK_PROMPT = (
+    f"Image 1 is the top {SNAP_SAFE_TOP}px (plus a small margin) of a Snapchat news story's photo. "
+    "Snapchat's own buttons cover it, so no text may appear there. Image 2 is the whole photo.\n"
+    "The post's headline: {headline}\nThe post's caption: {caption}\n"
+    "Answer: is any text visible in image 1? And is image 2 mainly a photo of a person (or a few people) "
+    "whom the headline/caption does not name? Readers must always know who is in the photo; a "
+    "columnist's or author's byline picture on a story that is not about them counts as unnamed."
 )
 
 
-def top_has_text(llm: LLMProtocol, session: Session, photo: bytes) -> bool:
-    """Ask Claude whether the part of the photo under Snapchat's top buttons shows any text."""
-    data = base64.standard_b64encode(top_band(photo)).decode()
+def photo_rejected(llm: LLMProtocol, session: Session, photo: bytes, *, headline: str, caption: str) -> bool:
+    """Ask Claude whether a photo breaks a post rule: text under Snapchat's top buttons (Razan, 19 Dec
+    2026), or a person whom the copy does not name (always name people)."""
+
+    def b64(data: bytes) -> str:
+        return base64.standard_b64encode(data).decode()
+
     try:
         check = llm.parse(
             agent="snapchat_photo_check",
             system=[
-                "You check news photos for a Snapchat publisher. Answer only about the image you are given."
+                "You check news photos for a Snapchat publisher. Answer only about the images you are given."
             ],
             user=[
-                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
-                {"type": "text", "text": TOP_TEXT_PROMPT},
+                {
+                    "type": "image",
+                    "source": {"type": "base64", "media_type": "image/jpeg", "data": b64(top_band(photo))},
+                },
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "image/jpeg",
+                        "data": b64(preview_jpeg(photo)),
+                    },
+                },
+                {"type": "text", "text": PHOTO_CHECK_PROMPT.format(headline=headline, caption=caption)},
             ],
-            output_model=TopBandCheck,
+            output_model=PhotoCheck,
             session=session,
             run_id=None,
         )
     except LLMError as exc:  # unchecked photos are not published: treat as failing the check
-        log.warning("snap.agent.top_check_failed", error=str(exc)[:200])
+        log.warning("snap.agent.photo_check_failed", error=str(exc)[:200])
         return True
-    return check.has_text
+    if check.has_text:
+        log.info("snap.agent.text_on_top")
+    if check.unnamed_person:
+        log.info("snap.agent.unnamed_person", headline=headline[:80])
+    return check.has_text or check.unnamed_person
 
 
 def best_photo(
     urls: Sequence[str],
     http: httpx.Client,
     max_upscale: float,
-    text_on_top: Callable[[bytes], bool] | None = None,
+    reject: Callable[[bytes], bool] | None = None,
 ) -> tuple[bytes, str] | None:
     """The first candidate (in order, bigger variants first) that passes the photo checks.
 
-    ``text_on_top`` rejects a photo with text where Snapchat's top buttons would cover it; the next
-    candidate photo is tried instead (Razan, 19 Dec 2026).
+    ``reject`` (see ``photo_rejected``) turns down a photo with text under Snapchat's top buttons or an
+    unnamed person; the next candidate photo is tried instead (Razan, 19 Dec 2026).
     """
     for u in urls[:8]:
         for v in bigger_variants(u):
@@ -442,8 +502,8 @@ def best_photo(
                 photo, _ = prepare_photo(resp.content, max_upscale=max_upscale)
             except (httpx.HTTPError, PhotoError):
                 continue
-            if text_on_top is not None and text_on_top(photo):
-                log.info("snap.agent.text_on_top", url=v[:200])
+            if reject is not None and reject(photo):
+                log.info("snap.agent.photo_rejected", url=v[:200])
                 break  # same picture in another size would fail too; try the next one
             return photo, v
     return None
@@ -699,6 +759,9 @@ def prepare_posts(
                 page = deps.http.get(article, headers=BROWSER_HEADERS)
                 page.raise_for_status()
                 article = str(page.url)
+                if is_opinion(page.text, article):
+                    log.info("snap.agent.opinion_skipped", ref=pick.ref, url=article[:200])
+                    continue
                 photo_urls = page_images(page.text, article)
         except Exception as exc:  # noqa: BLE001
             log.info("snap.agent.page_failed", ref=pick.ref, error=str(exc)[:200])
@@ -707,7 +770,7 @@ def prepare_posts(
             photo_urls,
             deps.http,
             opts.max_photo_upscale,
-            text_on_top=lambda ph: top_has_text(deps.llm, session, ph),
+            reject=partial(photo_rejected, deps.llm, session, headline=pick.headline, caption=pick.caption),
         )
         if got is None:
             log.info("snap.agent.no_good_photo", ref=pick.ref, headline=pick.headline)
