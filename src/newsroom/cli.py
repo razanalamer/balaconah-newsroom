@@ -282,24 +282,16 @@ def snap_serve(
     serve()
 
 
-@snap_app.command("run")
-def snap_run(
-    slot: Annotated[str, typer.Option(help="Send time in Riyadh, as in config/snapchat.yaml.")] = "06:00",
-    dry_run: Annotated[
-        bool,
-        typer.Option(help="Find and design the posts, print them and save PNGs to outbox/; send nothing."),
-    ] = False,
+@snap_app.command("prepare")
+def snap_prepare(
+    slot: Annotated[str, typer.Option(help="Send time in Riyadh, as in config/snapchat.yaml.")],
+    out: Annotated[Path, typer.Option(help="Folder for posts.yaml and the checked photos and logos.")],
 ) -> None:
-    """Find today's stories, write the posts, find photos and logos, and send them (run by the crons)."""
-    from slack_sdk import WebClient
+    """Find today's stories, write the posts, find photos and logos; save them as a posts.yaml batch."""
+    import yaml
 
     from newsroom.snapchat.agent import default_deps, load_agent_opts, prepare_posts
-    from newsroom.snapchat.design import load_settings
-    from newsroom.snapchat.slack import resolve_channel, send_posts
 
-    settings = load_settings()
-    if slot not in settings.schedule.send_times_riyadh:
-        raise typer.BadParameter(f"slot must be one of {settings.schedule.send_times_riyadh}")
     env = get_env()
     config = load_config(env=env)
     opts = load_agent_opts()
@@ -310,53 +302,90 @@ def snap_run(
     if not prepared:
         typer.echo("no posts were ready (no candidates, or no usable photos)", err=True)
         raise typer.Exit(code=1)
+    (out / "src").mkdir(parents=True, exist_ok=True)
+    batch: list[dict[str, object]] = []
     for n, p in enumerate(prepared, start=1):
         logo = "logo" if p.logo_found else "NO LOGO"
         typer.echo(f"{n:02d}. [{p.pick.region}/{p.pick.kind}/{logo}] {p.post.headline} | {p.post.caption}")
         typer.echo(f"    photo: {p.photo_url}")
+        (out / "src" / f"{n:02d}.jpg").write_bytes(p.post.photo)
+        entry: dict[str, object] = {
+            "headline": p.post.headline,
+            "caption": p.post.caption,
+            "photo": f"src/{n:02d}.jpg",
+            "source": p.post.source,
+            "source_urls": list(p.post.source_urls),
+        }
+        if p.post.company_logo:
+            (out / "src" / f"{n:02d}-logo.png").write_bytes(p.post.company_logo)
+            entry["logo"] = f"src/{n:02d}-logo.png"
+        batch.append(entry)
+    (out / "posts.yaml").write_text(
+        yaml.safe_dump(batch, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
+
+
+@snap_app.command("run")
+def snap_run(
+    slot: Annotated[str, typer.Option(help="Send time in Riyadh, as in config/snapchat.yaml.")] = "06:00",
+    dry_run: Annotated[
+        bool,
+        typer.Option(help="Find and design the posts into a preview folder; send nothing."),
+    ] = False,
+) -> None:
+    """Find today's stories and send them (run by the crons).
+
+    Finding the stories and designing them run in two separate processes, so the memory used to collect
+    hundreds of items is given back before Chromium starts: together they ran out of Render's 512 MB.
+    """
+    import secrets
+    import subprocess
+    import sys
+    import tempfile
+
+    from newsroom.snapchat.design import load_settings
+    from newsroom.snapchat.server import PREVIEW_ROOT
+
+    if slot not in load_settings().schedule.send_times_riyadh:
+        raise typer.BadParameter(f"slot must be one of {load_settings().schedule.send_times_riyadh}")
+    today = datetime.now(RIYADH).date()
     if dry_run:
-        import secrets
-
-        import yaml
-
-        from newsroom.snapchat.design import SnapPost, render_post
-        from newsroom.snapchat.server import PREVIEW_ROOT
-
-        out_dir = PREVIEW_ROOT / f"{today:%Y%m%d}-{slot[:2]}-agent-{secrets.token_hex(8)}"
-        (out_dir / "src").mkdir(parents=True, exist_ok=True)
-        batch: list[dict[str, object]] = []
-        for n, p in enumerate(prepared, start=1):
-            photo = out_dir / "src" / f"{n:02d}.jpg"
-            photo.write_bytes(p.post.photo)
-            logo_path = None
-            if p.post.company_logo:
-                logo_path = out_dir / "src" / f"{n:02d}-logo.png"
-                logo_path.write_bytes(p.post.company_logo)
-            post = SnapPost(headline=p.post.headline, caption=p.post.caption, published=today, photo=photo,
-                            company_logo=logo_path)  # fmt: skip
-            render_post(post, settings.templates[0], out_dir / f"{n:02d}.png")
-            entry: dict[str, object] = {
-                "headline": p.post.headline,
-                "caption": p.post.caption,
-                "photo": f"src/{n:02d}.jpg",
-                "source": p.post.source,
-                "source_urls": list(p.post.source_urls),
-            }
-            if logo_path:
-                entry["logo"] = f"src/{n:02d}-logo.png"
-            batch.append(entry)
-        posts_file = out_dir / "posts.yaml"
-        posts_file.write_text(yaml.safe_dump(batch, allow_unicode=True, sort_keys=False), encoding="utf-8")
-        typer.echo(f"designed {len(prepared)} posts into {out_dir}")
-        typer.echo(f"preview: /preview/{out_dir.name}/01.png  send: newsroom snap send --posts {posts_file}")
+        out = PREVIEW_ROOT / f"{today:%Y%m%d}-{slot[:2]}-agent-{secrets.token_hex(8)}"
+    else:
+        out = Path(tempfile.mkdtemp(prefix="snap-run-"))
+    found = subprocess.run(
+        [sys.executable, "-m", "newsroom.cli", "snap", "prepare", "--slot", slot, "--out", str(out)],
+        check=False,
+    )
+    if found.returncode != 0:
+        raise typer.Exit(code=found.returncode or 1)
+    posts = out / "posts.yaml"
+    if dry_run:
+        _design_batch(posts, out)
+        typer.echo(
+            f"preview: /preview/{out.name}/01.png  send: newsroom snap send --posts {posts} --slot {slot}"
+        )
         return
-    if not env.slack_bot_token:
-        raise typer.BadParameter("SLACK_BOT_TOKEN is not set; use --dry-run.")
-    client = WebClient(token=env.slack_bot_token)
-    channel = resolve_channel(env.slack_snapchat_channel)
-    with session_scope() as s:
-        rows = send_posts(s, client, channel, [p.post for p in prepared], today, slot)
-    typer.echo(f"sent {len(rows)} posts to {channel}")
+    snap_send(posts=posts, slot=slot, dry_run=False)
+
+
+def _design_batch(posts: Path, out: Path) -> None:
+    """Design every post of a posts.yaml batch into out/NN.png (the preview of a dry run)."""
+    import yaml
+
+    from newsroom.snapchat.design import SnapPost, load_settings, render_post
+
+    template = load_settings().templates[0]
+    today = datetime.now(RIYADH).date()
+    for n, e in enumerate(yaml.safe_load(posts.read_text(encoding="utf-8")) or [], start=1):
+        post = SnapPost(
+            headline=e["headline"],
+            caption=e.get("caption", ""),
+            published=today,
+            photo=posts.parent / e["photo"],
+            company_logo=posts.parent / e["logo"] if e.get("logo") else None,
+        )
+        typer.echo(render_post(post, template, out / f"{n:02d}.png"))
 
 
 @snap_app.command("prune")

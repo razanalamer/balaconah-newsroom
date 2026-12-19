@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -216,3 +217,32 @@ def test_infobox_logo_file() -> None:
     assert infobox_logo_file(text) == "McDonald's Golden Arches.svg"
     assert infobox_logo_file("| logo = [[File:Kith logo.png|200px]]") == "Kith logo.png"
     assert infobox_logo_file("| image = Photo.jpg") is None
+
+
+def test_snap_run_dry_run_prepares_in_a_child_process(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import subprocess
+
+    from typer.testing import CliRunner
+
+    from newsroom import cli
+    from newsroom.snapchat import design, server
+
+    monkeypatch.setattr(server, "PREVIEW_ROOT", tmp_path)
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], check: bool) -> subprocess.CompletedProcess[bytes]:
+        calls.append(cmd)
+        out = Path(cmd[cmd.index("--out") + 1])
+        (out / "src").mkdir(parents=True)
+        (out / "src" / "01.jpg").write_bytes(b"x")
+        (out / "posts.yaml").write_text(
+            "- headline: «A»\n  caption: b\n  photo: src/01.jpg\n", encoding="utf-8"
+        )
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(design, "render_post", lambda post, template, out: out)
+    result = CliRunner().invoke(cli.app, ["snap", "run", "--slot", "06:00", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert calls and calls[0][3:5] == ["snap", "prepare"]
+    assert "/preview/" in result.output and "01.png" in result.output
