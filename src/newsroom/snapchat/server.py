@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,9 +26,19 @@ from newsroom.snapchat.slack import (
     DOWNLOAD_ACTION,
     EDIT_ACTION,
     EDIT_CALLBACK,
+    PUBLISH_ACTION,
+    PUBLISHED,
+    REJECT_ACTION,
+    REJECT_CALLBACK,
+    UNDO_ACTION,
+    DecisionRequest,
+    apply_decision,
     apply_edit,
     edit_modal,
+    parse_reject,
     parse_submission,
+    permalink_from_blocks,
+    reject_modal,
 )
 
 log = structlog.get_logger()
@@ -85,6 +96,55 @@ def build_app(token: str, signing_secret: str, verify_token: bool = True) -> App
             )
 
     app.view(EDIT_CALLBACK)(ack=check_submission, lazy=[redesign])
+
+    # ── The team's decision: «✅ نُشر», «✖️ لن يُنشر» (short reason form), «تراجع» ──
+
+    def decide(client: WebClient, req: DecisionRequest) -> None:
+        try:
+            with session_scope() as s:
+                apply_decision(s, client, req, datetime.now(UTC))
+        except Exception as exc:  # noqa: BLE001
+            log.error("snap.decision_failed", row=req.row_id, error=str(exc))
+            client.chat_postEphemeral(
+                channel=req.channel, user=req.user, text="لم يُحفظ القرار. حاول مرة أخرى."
+            )
+
+    def from_click(body: dict[str, Any], decision: str | None) -> DecisionRequest:
+        return DecisionRequest(
+            row_id=int(body["actions"][0]["value"]),
+            channel=str(body.get("channel", {}).get("id", "")),
+            user=str(body["user"]["id"]),
+            decision=decision,
+            permalink=permalink_from_blocks(body.get("message", {}).get("blocks") or []),
+        )
+
+    @app.action(PUBLISH_ACTION)
+    def mark_published(ack: Ack, body: dict[str, Any], client: WebClient) -> None:
+        ack()
+        decide(client, from_click(body, PUBLISHED))
+
+    @app.action(UNDO_ACTION)
+    def undo_decision(ack: Ack, body: dict[str, Any], client: WebClient) -> None:
+        ack()
+        decide(client, from_click(body, None))
+
+    @app.action(REJECT_ACTION)
+    def ask_reason(ack: Ack, body: dict[str, Any], client: WebClient) -> None:
+        ack()
+        req = from_click(body, None)
+        with session_scope() as s:
+            row = s.get(SnapPostRow, req.row_id)
+            if row is None:
+                client.chat_postEphemeral(channel=req.channel, user=req.user, text="لم أجد هذا المنشور.")
+                return
+            view = reject_modal(row, req.channel, req.permalink)
+        client.views_open(trigger_id=body["trigger_id"], view=view)
+
+    @app.view(REJECT_CALLBACK)
+    def save_rejection(ack: Ack, body: dict[str, Any], client: WebClient) -> None:
+        ack()
+        decide(client, parse_reject(body["view"], str(body["user"]["id"])))
+
     return app
 
 

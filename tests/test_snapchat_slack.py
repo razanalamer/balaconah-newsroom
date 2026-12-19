@@ -116,9 +116,76 @@ def test_post_message_has_number_image_source_and_both_buttons() -> None:
         "alt_text": "شركة «منزل» تجمع 61.4 مليون دولار",
     }
     assert "bloomberg.com" in blocks[2]["elements"][0]["text"]
-    edit, download = blocks[3]["elements"]
+    edit, download, published, rejected = blocks[3]["elements"]
     assert (edit["text"]["text"], edit["action_id"], edit["value"]) == ("تعديل", snap.EDIT_ACTION, "42")
     assert (download["text"]["text"], download["url"]) == ("تحميل الصورة", "https://slack.com/files/F123")
+    assert (published["action_id"], published["value"], published["style"]) == (
+        snap.PUBLISH_ACTION,
+        "42",
+        "primary",
+    )
+    assert (rejected["action_id"], rejected["style"]) == (snap.REJECT_ACTION, "danger")
+    assert snap.permalink_from_blocks(blocks) == "https://slack.com/files/F123"
+
+
+def test_a_decided_post_shows_who_decided_and_can_be_undone() -> None:
+    _, blocks = snap.render_post_blocks(
+        42, 1, 9, "عنوان", "", "", [], "F1", "https://slack/F1", None, snap.REJECTED, "off_scope", "U7"
+    )
+    assert "✖️ لن يُنشر (الخبر خارج اهتمامنا) · سجّله <@U7>" in blocks[-2]["text"]["text"]
+    assert [e["action_id"] for e in blocks[-1]["elements"]] == [
+        snap.EDIT_ACTION, snap.DOWNLOAD_ACTION, snap.UNDO_ACTION
+    ]  # fmt: skip
+
+
+def test_reject_form_and_decision_round_trip() -> None:
+    session, slack = FakeSession(), FakeSlack()
+    session.rows.append(row())
+    view = snap.reject_modal(row(), "C1", "https://slack/FOLD")
+    state = {
+        "reason": {"value": {"selected_option": {"value": "old"}}},
+        "note": {"value": {"value": "  نشرناه أمس "}},
+    }
+    req = snap.parse_reject({"private_metadata": view["private_metadata"], "state": {"values": state}}, "U3")
+    assert (req.decision, req.reason, req.note, req.permalink) == (
+        snap.REJECTED,
+        "old",
+        "نشرناه أمس",
+        "https://slack/FOLD",
+    )
+    now = datetime(2026, 12, 19, 15, 0, tzinfo=UTC)
+    r = snap.apply_decision(session, slack, req, now)  # type: ignore[arg-type]
+    assert (r.decision, r.decision_reason, r.decision_note, r.decided_by, r.decided_at) == (
+        "rejected", "old", "نشرناه أمس", "U3", now
+    )  # fmt: skip
+    update = slack.calls[-1][1]
+    assert update["ts"] == "111.1" and update["blocks"][1]["slack_file"]["id"] == "FOLD"
+    undo = snap.DecisionRequest(
+        row_id=7, channel="C1", user="U3", decision=None, permalink="https://slack/FOLD"
+    )
+    r = snap.apply_decision(session, slack, undo, now)  # type: ignore[arg-type]
+    assert (r.decision, r.decision_reason, r.decided_by) == (None, None, None)
+    assert slack.calls[-1][1]["blocks"][-1]["elements"][2]["action_id"] == snap.PUBLISH_ACTION
+
+
+def test_edit_window_can_set_the_decision() -> None:
+    view = snap.edit_modal(row(decision="published", decided_by="U1"), "C1")
+    decision_block = next(b for b in view["blocks"] if b["block_id"] == "decision")
+    assert decision_block["element"]["initial_option"]["value"] == "published"
+    state = {
+        "headline": {"value": {"value": "عنوان"}},
+        "decision": {"value": {"selected_option": {"value": "rejected"}}},
+        "reason": {"value": {"selected_option": {"value": "design"}}},
+    }
+    req = snap.parse_submission(
+        {"private_metadata": view["private_metadata"], "state": {"values": state}}, "U2"
+    )
+    assert (req.decision, req.reason) == ("rejected", "design")
+    state["decision"] = {"value": {"selected_option": {"value": "none"}}}
+    req = snap.parse_submission(
+        {"private_metadata": view["private_metadata"], "state": {"values": state}}, "U2"
+    )
+    assert req.decision is None
 
 
 def test_slack_markup_in_headlines_is_escaped() -> None:

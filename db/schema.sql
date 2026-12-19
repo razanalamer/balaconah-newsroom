@@ -176,6 +176,11 @@ CREATE TABLE snap_posts (
   slack_ts        text,
   slack_file_id   text,
   edited_by       text,                                -- Slack user ID of the last editor
+  decision        text CHECK (decision IN ('published', 'rejected')),  -- the team's call (0005)
+  decision_reason text,                                -- off_scope | old | design | other
+  decision_note   text,
+  decided_by      text,                                -- Slack user ID
+  decided_at      timestamptz,
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE (send_date, slot, position)

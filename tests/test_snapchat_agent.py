@@ -191,6 +191,30 @@ def test_full_run_skips_stories_without_a_good_photo() -> None:
     assert ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19)) == []  # type: ignore[arg-type]
 
 
+def test_team_decisions_teach_the_editor() -> None:
+    from newsroom.db.models import SnapPostRow
+
+    def r(h: str, d: str, reason: str | None = None, note: str | None = None) -> SnapPostRow:
+        return SnapPostRow(headline=h, decision=d, decision_reason=reason, decision_note=note)
+
+    rows = [
+        r("«نون» تطلق هوية جديدة", "published"),
+        r("أسعار الذهب اليوم", "rejected", "off_scope", "لا نغطي الأسعار"),
+        r("صورة سيئة لخبر جيد", "rejected", "design"),
+    ]
+
+    class Rows:
+        def scalars(self, _q: Any) -> Any:
+            return type("S", (), {"all": lambda _self: rows})()
+
+    text = ag.team_decisions(Rows(), date(2026, 12, 19))  # type: ignore[arg-type]
+    assert "PUBLISHED:\n- «نون» تطلق هوية جديدة" in text
+    assert "- أسعار الذهب اليوم (not our kind of story; لا نغطي الأسعار)" in text
+    assert "صورة سيئة" not in text  # a photo problem says nothing about the kind of story
+    assert ag.team_decisions(FakeSession(), date(2026, 12, 19)) == ""  # type: ignore[arg-type]
+    assert "TEAM DECISIONS" in ag.user_prompt([], 5, [], "06:00", text)
+
+
 def test_top_band_matches_the_templates_crop() -> None:
     from newsroom.snapchat.photos import SNAP_SAFE_TOP, top_band
 
