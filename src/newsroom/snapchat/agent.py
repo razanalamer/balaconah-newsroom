@@ -783,20 +783,19 @@ def find_poster(
     return None
 
 
-def with_poster(photo: bytes | None, poster: bytes) -> bytes:
-    """The poster as a card over the lower part of the story photo (the approved tweet-card style); with
-    no other photo, over a blurred copy of itself so the top stays free of readable text."""
+def with_poster(poster: bytes) -> bytes:
+    """The official poster alone as the post's photo (Razan, 19 Dec 2026: never on top of another photo,
+    where it hid a face). It is shown whole, low in the photo area, over a blurred copy of itself, so
+    the top band under Snapchat's buttons stays free of readable text."""
     from newsroom.snapchat.embeds import overlay_card
 
-    if photo is None:
-        img = Image.open(io.BytesIO(poster)).convert("RGB")
-        scale = max(PHOTO_W / img.width, PHOTO_H / img.height)
-        img = img.resize((round(img.width * scale), round(img.height * scale)), Image.Resampling.LANCZOS)
-        img = img.filter(ImageFilter.GaussianBlur(40))
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=90)
-        photo = buf.getvalue()
-    return overlay_card(photo, poster)
+    img = Image.open(io.BytesIO(poster)).convert("RGB")
+    scale = max(PHOTO_W / img.width, PHOTO_H / img.height)
+    img = img.resize((round(img.width * scale), round(img.height * scale)), Image.Resampling.LANCZOS)
+    img = img.filter(ImageFilter.GaussianBlur(40))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=90)
+    return overlay_card(buf.getvalue(), poster)
 
 
 # ── The run ─────────────────────────────────────────────────────────────────────────────────────────
@@ -886,15 +885,20 @@ def prepare_posts(
             if poster is None:  # a film/show post must show its real poster (Razan, 19 Dec 2026)
                 log.info("snap.agent.no_poster", ref=pick.ref, title=pick.title_work)
                 continue
-            photo_urls = [u for u in photo_urls if u != poster[1]]
-        got = best_photo(
-            photo_urls,
-            deps.http,
-            opts.max_photo_upscale,
-            reject=partial(photo_rejected, deps.llm, session, headline=pick.headline, caption=pick.caption),
+        got = (
+            None
+            if poster
+            else best_photo(
+                photo_urls,
+                deps.http,
+                opts.max_photo_upscale,
+                reject=partial(
+                    photo_rejected, deps.llm, session, headline=pick.headline, caption=pick.caption
+                ),
+            )
         )
         if poster is not None:
-            photo, photo_url = with_poster(got[0] if got else None, poster[0]), poster[1]
+            photo, photo_url = with_poster(poster[0]), poster[1]
         elif got is None:
             log.info("snap.agent.no_good_photo", ref=pick.ref, headline=pick.headline)
             continue

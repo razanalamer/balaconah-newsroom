@@ -389,6 +389,5 @@ def test_film_posts_find_and_show_the_poster() -> None:
     got = ag.find_poster(list(files), "العمدة", http, llm, FakeSession())  # type: ignore[arg-type]
     assert got is not None and got[1] == "https://img/poster.jpg"
     assert llm.asked == 1  # the landscape still is never a poster, so Claude isn't asked about it
-    for background in (still, None):  # over the story photo, or over a blurred copy of the poster
-        out = Image.open(io.BytesIO(ag.with_poster(background, got[0])))
-        assert out.size[0] >= 1000
+    out = Image.open(io.BytesIO(ag.with_poster(got[0])))  # the poster alone, over a blur of itself
+    assert out.size[0] >= 1000
