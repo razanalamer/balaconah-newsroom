@@ -40,11 +40,36 @@ from newsroom.snapchat.slack import (
     permalink_from_blocks,
     reject_modal,
 )
+from newsroom.snapchat.suggest import links_in
 
 log = structlog.get_logger()
 
 
-def build_app(token: str, signing_secret: str, verify_token: bool = True) -> App:
+def suggestion_links(event: dict[str, Any], snap_channel: str | None) -> list[str]:
+    """Links to turn into posts: only top-level messages by people in the Snapchat channel."""
+    if event.get("subtype") or event.get("bot_id") or event.get("thread_ts"):
+        return []
+    if event.get("channel_type") not in (None, "group", "channel"):
+        return []
+    if snap_channel and snap_channel.startswith(("C", "G")) and event.get("channel") != snap_channel:
+        return []
+    return links_in(str(event.get("text") or ""))
+
+
+def run_suggestion(url: str, channel: str, ts: str, user: str) -> None:
+    """Run ``newsroom snap suggest`` in a child process, keeping Chromium out of the web service's memory."""
+    import subprocess
+    import sys
+
+    cmd = [sys.executable, "-m", "newsroom.cli", "snap", "suggest", "--url", url, "--channel", channel]
+    cmd += ["--thread-ts", ts, "--user", user]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
+    log.info("snap.suggest.done", code=result.returncode, out=result.stdout[-300:], err=result.stderr[-500:])
+
+
+def build_app(
+    token: str, signing_secret: str, verify_token: bool = True, snap_channel: str | None = None
+) -> App:
     app = App(
         token=token,
         signing_secret=signing_secret,
@@ -140,6 +165,20 @@ def build_app(token: str, signing_secret: str, verify_token: bool = True) -> App
             view = reject_modal(row, req.channel, req.permalink)
         client.views_open(trigger_id=body["trigger_id"], view=view)
 
+    # ── Suggestions: a link pasted in the channel becomes a designed post in its thread (Razan, 19 Dec) ──
+
+    @app.event("message")
+    def on_message(event: dict[str, Any], client: WebClient) -> None:
+        links = suggestion_links(event, snap_channel)
+        if not links:
+            return
+        try:
+            client.reactions_add(channel=event["channel"], timestamp=event["ts"], name="eyes")
+        except Exception as exc:  # noqa: BLE001 - the 👀 is only a courtesy
+            log.warning("snap.suggest.no_reaction", error=str(exc)[:200])
+        for url in links:
+            run_suggestion(url, str(event["channel"]), str(event["ts"]), str(event.get("user", "")))
+
     @app.view(REJECT_CALLBACK)
     def save_rejection(ack: Ack, body: dict[str, Any], client: WebClient) -> None:
         ack()
@@ -154,7 +193,7 @@ def serve() -> None:
         raise SystemExit(
             "SLACK_BOT_TOKEN and SLACK_SIGNING_SECRET are required for the Snapchat web service."
         )
-    app = build_app(env.slack_bot_token, env.slack_signing_secret)
+    app = build_app(env.slack_bot_token, env.slack_signing_secret, snap_channel=env.slack_snapchat_channel)
     from socketserver import ThreadingMixIn
     from wsgiref.simple_server import WSGIServer, make_server
 

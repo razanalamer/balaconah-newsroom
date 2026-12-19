@@ -17,7 +17,7 @@ Try one: `uv run newsroom snap render --headline "…" --photo photo.jpg`.
 
 - **One template:** every post uses `beige`; no colour rotation (Razan, 17 Dec 2026, decision A17).
 - **Snapchat safe area:** nothing important goes in the top 192px, the bottom 340px or the outer 65px on each side.
-- **No text in the top 192px, ever** (Razan, 19 Dec 2026, A25): not ours, and not text inside the photo, a screenshot or a logo. The story agent checks each photo's top strip and skips photos with text there. A screenshot (e.g. a tweet) sits over the lower part of the real story photo, never at the top.
+- **No text in the top 192px, ever** (Razan, 19 Dec 2026, A25): not ours, and not text inside the photo, a screenshot or a logo. The story agent checks each photo's top strip and skips photos with text there. A screenshot (e.g. a tweet) sits over the lower part of the real story photo, never at the top, and only when the tweet itself is the news (a statement, quote or reaction), not for a rebrand or a product (Razan, 19 Dec 2026).
 - **No tag/strip** on the image (Razan, 17 Dec 2026).
 - **Headline** 60px, **caption** 38px. **No source line** on the image (the source goes in the Slack caption).
 - **Company logo:** a white box of the same size for every brand (260×130), at the photo's bottom-left corner, flush with the left edge and the photo's bottom edge, when the story is about one company (Razan moved it back here on 18 Dec 2026).

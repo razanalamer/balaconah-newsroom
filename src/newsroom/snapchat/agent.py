@@ -33,7 +33,7 @@ import httpx
 import structlog
 import yaml
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from newsroom.collectors.base import USER_AGENT, Collector, collect_all
@@ -192,11 +192,15 @@ def team_decisions(session: Session, today: date, days: int = 30, limit: int = 6
     """
     rows = session.scalars(
         select(SnapPostRow)
-        .where(SnapPostRow.send_date >= today - timedelta(days=days), SnapPostRow.decision.is_not(None))
-        .order_by(SnapPostRow.decided_at.desc())
+        .where(
+            SnapPostRow.send_date >= today - timedelta(days=days),
+            or_(SnapPostRow.decision.is_not(None), SnapPostRow.suggested_by.is_not(None)),
+        )
+        .order_by(SnapPostRow.created_at.desc())
         .limit(limit * 2)
     ).all()
-    published = [r.headline for r in rows if r.decision == "published"][:limit]
+    suggested = [r.headline for r in rows if r.suggested_by][:limit]
+    published = [r.headline for r in rows if r.decision == "published" and not r.suggested_by][:limit]
     rejected = []
     for r in rows:
         if r.decision != "rejected" or r.decision_reason == "design":
@@ -206,12 +210,14 @@ def team_decisions(session: Session, today: date, days: int = 30, limit: int = 6
         )
         extra = "; ".join(x for x in (why, r.decision_note or "") if x)
         rejected.append(r.headline + (f" ({extra})" if extra else ""))
-    if not published and not rejected:
+    if not published and not rejected and not suggested:
         return ""
+    sug = "\n".join(f"- {h}" for h in suggested) or "- (none yet)"
     pub = "\n".join(f"- {h}" for h in published) or "- (none yet)"
     rej = "\n".join(f"- {h}" for h in rejected[:limit]) or "- (none yet)"
     return (
         f"TEAM DECISIONS, last {days} days (what Balaconah actually published, and what it chose not to):\n"
+        f"SUGGESTED BY THE TEAM (the strongest examples of what they want):\n{sug}\n"
         f"PUBLISHED:\n{pub}\nNOT PUBLISHED:\n{rej}\n\n"
     )
 
