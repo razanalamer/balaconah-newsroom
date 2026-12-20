@@ -57,6 +57,11 @@ class RevisionPlan(BaseModel):
         description="For photo 'other': what the new photo must show, in English (e.g. 'a portrait of "
         "Abdulhamid Al-Muhaidib alone', 'the product'); empty when the team said nothing about it.",
     )
+    search_query: str = Field(
+        default="",
+        description="For photo 'other': a short web news search that finds other articles about this story "
+        "(Arabic or English, as it is best known), to look for photos beyond the source.",
+    )
     logo_company: str = Field(
         default="",
         description="When the team asks to add the company's logo and the post has NO company logo box: the "
@@ -90,6 +95,7 @@ not work (e.g. «ما تغير شي», «نفس الصورة», «أرسل ال�
 asked for earlier in the thread, more strongly (a "whole" that changed nothing becomes "other"; a
 photo that still had text becomes "other" with no_text). Requests made earlier in the thread still apply
 (e.g. «بدون نصوص» keeps no_text true).
+«دور أنت» / "find one yourself" means photo "other": you search the source and other articles.
 A request you cannot do with these options (e.g. make the logo box bigger): set is_edit_request false and
 say in reply, in Arabic, what you cannot change and that they can upload the picture or logo from «تعديل»."""
 
@@ -235,6 +241,11 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
         return (current is not None and looks_same(photo, current)) or check(photo)
 
     got = ag.best_photo(src.photo_urls, deps.http, 2.0, reject=reject)
+    if got is None:  # search other articles about the story (Muath, 20 Dec 2026: «دور أنت»)
+        from newsroom.snapchat.suggest import more_photo_urls
+
+        more = more_photo_urls(plan.search_query or plan.headline, deps.http, src.photo_urls)
+        got = ag.best_photo(more, deps.http, 2.0, reject=reject)
     if got is None:
         raise RevisionError("لم أجد صورة أخرى مناسبة في مصدر الخبر. ارفع الصورة التي تريدها من «تعديل».")
     return got[0]
