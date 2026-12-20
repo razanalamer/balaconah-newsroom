@@ -11,9 +11,10 @@ newsroom snap prune            drop old photo bytes kept for «تعديل»
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
 import structlog
@@ -451,7 +452,14 @@ def snap_revise(
 
     from newsroom.snapchat.agent import default_deps, load_agent_opts
     from newsroom.snapchat.photos import PhotoError
-    from newsroom.snapchat.revise import RevisionError, post_in_thread, revise_post, thread_ts_list
+    from newsroom.snapchat.revise import (
+        RevisionError,
+        post_in_thread,
+        revise_post,
+        thread_history,
+        thread_messages,
+        thread_ts_list,
+    )
     from newsroom.snapchat.slack import EditRequest, apply_edit, fetch_slack_file, reply_with_design
 
     env = get_env()
@@ -467,19 +475,25 @@ def snap_revise(
     deps = default_deps(config, opts, LLM(config), None)
     try:
         with session_scope() as s:
-            row = post_in_thread(s, channel, thread_ts, thread_ts_list(client, channel, thread_ts))
+            messages = thread_messages(client, channel, thread_ts)
+            row = post_in_thread(s, channel, thread_ts, thread_ts_list(messages))
             if row is None:
                 typer.echo("no post in this thread")
                 return
             attached = [fetch_slack_file(u, env.slack_bot_token, deps.http) for u in file or []]
-            plan = revise_post(s, config, opts, deps, row, text, attached)
+            plan = revise_post(s, config, opts, deps, row, text, attached, thread_history(messages, ts))
             if not plan.is_edit_request:
+                # never leave 👀 without an answer (Razan, 20 Dec 2026: "it stopped responding to us")
+                calls: list[tuple[Callable[..., Any], str]] = [(client.reactions_remove, "eyes")]
                 if plan.is_praise:  # a compliment: ❤ instead of 👀 (Razan, 19 Dec 2026)
-                    for call, name in ((client.reactions_remove, "eyes"), (client.reactions_add, "heart")):
-                        try:
-                            call(channel=channel, timestamp=ts, name=name)
-                        except Exception:  # noqa: BLE001, S112 - reactions are only a courtesy
-                            continue
+                    calls.append((client.reactions_add, "heart"))
+                for call, name in calls:
+                    try:
+                        call(channel=channel, timestamp=ts, name=name)
+                    except Exception:  # noqa: BLE001, S112 - reactions are only a courtesy
+                        continue
+                if plan.reply.strip() and not plan.is_praise:
+                    say(plan.reply.strip())
                 typer.echo("not an edit request")
                 return
             req = EditRequest(

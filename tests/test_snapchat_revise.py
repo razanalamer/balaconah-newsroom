@@ -188,3 +188,52 @@ def test_praise_gets_a_heart_not_an_edit() -> None:
         assert is_praise(t), t
     for t in ["حلو بس كبّر الشعار", "غيّر العنوان", "الشعارات ناقصة", "حلو، خل الصورة كاملة"]:
         assert not is_praise(t), t
+
+
+def test_a_small_attached_picture_is_upscaled_not_refused() -> None:
+    plan = rv.RevisionPlan(is_edit_request=True, headline="قديم", caption="نص", photo="attached", reply="تم")
+    r = row()
+    small = jpeg(500, 520, (120, 30, 30))  # needs ~2.2× to cover 1080×1150
+    rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, "هذي الصورة", attached=[small])  # type: ignore[arg-type]
+    img = Image.open(io.BytesIO(r.photo or b""))
+    assert img.width >= PHOTO_W and img.height >= PHOTO_H
+
+
+def test_the_thread_so_far_is_given_with_the_reply() -> None:
+    messages = [
+        {"ts": "1.0", "bot_id": "B1", "text": "المنشور"},
+        {"ts": "2.0", "user": "U1", "text": "الصورة تكون للشخص فقط بدون نصوص"},
+        {"ts": "3.0", "bot_id": "B1", "text": "✅ غيّرت الصورة"},
+        {"ts": "4.0", "user": "U1", "text": "ما تغير شي"},
+    ]
+    history = rv.thread_history(messages, "4.0")
+    assert history[1] == ("team", "الصورة تكون للشخص فقط بدون نصوص") and len(history) == 3
+    assert rv.thread_ts_list(messages) == ["1.0", "3.0"]
+    plan = rv.RevisionPlan(is_edit_request=False, headline="قديم", caption="نص", photo="keep", reply="")
+    d = deps(plan)
+    rv.revise_post(None, load_config(), ag.AgentOpts(), d, row(), "ما تغير شي", history=history)  # type: ignore[arg-type]
+    assert "بدون نصوص" in d.llm.user and "EARLIER IN THE THREAD" in d.llm.user  # type: ignore[attr-defined]
+
+
+def test_another_photo_is_never_a_copy_of_the_current_one() -> None:
+    from newsroom.snapchat.photos import looks_same, prepare_photo
+
+    current, _ = prepare_photo(jpeg(1600, 1700, (150, 90, 60)))
+    copy_, _ = prepare_photo(jpeg(2000, 2125, (150, 90, 60)))  # same picture, bigger
+
+    assert looks_same(current, copy_)
+    img = Image.new("RGB", (1600, 1700), (230, 200, 120))
+    img.paste((40, 40, 40), (0, 0, 800, 1700))  # a different picture: dark left half
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    assert not looks_same(current, buf.getvalue())
+
+
+def test_no_text_request_rejects_text_anywhere_on_the_photo() -> None:
+    class LLM:
+        def parse(self, **kw: Any) -> Any:
+            return ag.PhotoCheck(has_text=False, unnamed_person=False, text_overlay=True)
+
+    photo = jpeg(1600, 1700)
+    assert not ag.photo_rejected(LLM(), None, photo, headline="h", caption="c")  # type: ignore[arg-type]
+    assert ag.photo_rejected(LLM(), None, photo, headline="h", caption="c", no_text_anywhere=True)  # type: ignore[arg-type]

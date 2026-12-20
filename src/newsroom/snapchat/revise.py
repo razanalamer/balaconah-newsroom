@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from newsroom.config import Config
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
-from newsroom.snapchat.photos import PhotoError, fit_photo, prepare_photo
+from newsroom.snapchat.photos import UPLOAD_UPSCALE, PhotoError, fit_photo, looks_same, prepare_photo
 
 log = structlog.get_logger()
 
@@ -47,12 +47,21 @@ class RevisionPlan(BaseModel):
         "attached = use the image the team attached AS the post's "
         "photo. other = use a different photo of the story (e.g. 'change the photo', 'wrong person')."
     )
+    no_text: bool = Field(
+        default=False,
+        description="True when the team wants the photo WITHOUT any writing on it (e.g. «بدون نصوص», "
+        "«بدون كتابة», 'no text on the photo'), now or earlier in the thread.",
+    )
     drop_logo: bool = Field(
         default=False,
         description="True when the team asks to remove the company-logo box (e.g. the photo already shows "
         "the logo, 'no need to repeat the logo').",
     )
-    reply: str = Field(description="One short Arabic sentence telling the team what you changed.")
+    reply: str = Field(
+        description="One short Arabic sentence for the thread. For an edit: what you changed. Otherwise: "
+        "an answer to the team (e.g. what you cannot do and that they can upload a picture from «تعديل»), "
+        "or an empty string when nothing needs an answer (e.g. a plain 'ok')."
+    )
 
 
 REVISE_RULES = """You are revising ONE Snapchat post that Balaconah's team already has in Slack, following a
@@ -62,7 +71,14 @@ REBRAND (new identity) posts: the photo is always the rebrand template (photo be
 source's own logos; never "whole", "other" or "attached" for them (an image the team attaches to a rebrand
 post is an EXAMPLE of the layout, not content). Their headline is always «اسم الجهة» تكشف عن هويتها الجديدة
 (يكشف عن هويته for a masculine name), and they have no company-logo box (drop_logo true).
-Never claim in reply a change you did not make."""
+Never claim in reply a change you did not make.
+THREAD HISTORY: earlier messages in the thread are given for context. If the team says the last change did
+not work (e.g. «ما تغير شي», «نفس الصورة», «أرسل النسخة الجديدة»), that IS an edit request: redo what they
+asked for earlier in the thread, more strongly (a "whole" that changed nothing becomes "other"; a
+photo that still had text becomes "other" with no_text). Requests made earlier in the thread still apply
+(e.g. «بدون نصوص» keeps no_text true).
+A request you cannot do with these options (e.g. make the logo box bigger): set is_edit_request false and
+say in reply, in Arabic, what you cannot change and that they can upload the picture or logo from «تعديل»."""
 
 
 class RevisionError(Exception):
@@ -70,11 +86,17 @@ class RevisionError(Exception):
 
 
 def revision_prompt(
-    row: SnapPostRow, request: str, attached: Sequence[bytes] = ()
+    row: SnapPostRow,
+    request: str,
+    attached: Sequence[bytes] = (),
+    history: Sequence[tuple[str, str]] = (),
 ) -> str | list[dict[str, Any]]:
-    """The post, the reply, and (as images, so Claude can see an example layout) what the reply attached."""
+    """The post, the thread so far, the reply, and (as images, so Claude can see an example layout) what
+    the reply attached."""
+    earlier = "".join(f"- {who}: {said}\n" for who, said in history[-12:])
     text = (
-        f"CURRENT POST\nheadline: {row.headline}\ncaption: {row.caption}\n"
+        (f"EARLIER IN THE THREAD (oldest first):\n{earlier}\n" if earlier else "")
+        + f"CURRENT POST\nheadline: {row.headline}\ncaption: {row.caption}\n"
         f"company logo box: {'yes' if row.company_logo else 'no'}\n"
         f"source: {', '.join(row.source_urls or [])}\n\n"
         f"THE TEAM'S REPLY IN THE POST'S THREAD:\n{request}"
@@ -120,13 +142,14 @@ def revise_post(
     row: SnapPostRow,
     request: str,
     attached: Sequence[bytes] = (),
+    history: Sequence[tuple[str, str]] = (),
 ) -> RevisionPlan:
     """Work out and apply the change to the row's words and photo (rendering and Slack come after)."""
     snap_editorial = ag._snapchat_yaml().get("editorial") or {}
     plan = deps.llm.parse(
         agent="snapchat_editor",
         system=[ag.system_prompt(config.editorial_profile, snap_editorial, opts.examples), REVISE_RULES],
-        user=revision_prompt(row, request, attached),
+        user=revision_prompt(row, request, attached, history),
         output_model=RevisionPlan,
         session=session,
         run_id=None,
@@ -143,7 +166,7 @@ def revise_post(
     elif plan.photo == "attached":
         if not attached:
             raise RevisionError("لم أجد صورة مرفقة في ردّك. أرفق الصورة مع الرد نفسه.")
-        row.photo, _ = prepare_photo(attached[0], max_upscale=opts.max_photo_upscale)
+        row.photo, _ = prepare_photo(attached[0], max_upscale=UPLOAD_UPSCALE)
     elif plan.photo == "other":
         row.photo = other_photo(session, deps, row, plan)
     if plan.drop_logo:
@@ -179,11 +202,19 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
         src = read_source(row.source_urls[0], deps.http)
     except httpx.HTTPError as exc:
         raise RevisionError("تعذّر فتح مصدر الخبر لأبحث عن صورة أخرى. ارفع الصورة من «تعديل».") from exc
-    check = partial(ag.photo_rejected, deps.llm, session, headline=plan.headline, caption=plan.caption)
+    check = partial(
+        ag.photo_rejected,
+        deps.llm,
+        session,
+        headline=plan.headline,
+        caption=plan.caption,
+        no_text_anywhere=plan.no_text,
+    )
     current = row.photo
 
     def reject(photo: bytes) -> bool:
-        return photo == current or check(photo)
+        # another copy of the same picture (other size or crop) is not "another photo"
+        return (current is not None and looks_same(photo, current)) or check(photo)
 
     got = ag.best_photo(src.photo_urls, deps.http, 2.0, reject=reject)
     if got is None:
@@ -191,6 +222,25 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
     return got[0]
 
 
-def thread_ts_list(client: Any, channel: str, thread_ts: str) -> list[str]:
+def thread_messages(client: Any, channel: str, thread_ts: str) -> list[dict[str, Any]]:
     resp = client.conversations_replies(channel=channel, ts=thread_ts, limit=100)
-    return [str(m["ts"]) for m in resp.get("messages") or [] if m.get("bot_id")]
+    return list(resp.get("messages") or [])
+
+
+def thread_ts_list(messages: Sequence[dict[str, Any]]) -> list[str]:
+    """The bot's messages in a thread (one of them may be the post itself)."""
+    return [str(m["ts"]) for m in messages if m.get("bot_id")]
+
+
+def thread_history(messages: Sequence[dict[str, Any]], before_ts: str) -> list[tuple[str, str]]:
+    """What was said in the thread before the reply being handled, as (who, text), so a reply like
+    «ما تغير شي» can be understood (Razan, 20 Dec 2026: the bot went silent on it)."""
+    out: list[tuple[str, str]] = []
+    for m in messages:
+        if float(m.get("ts", 0)) >= float(before_ts):
+            continue
+        said = " ".join(str(m.get("text") or "").split())[:400]
+        if not said:
+            continue
+        out.append(("Balaconah bot" if m.get("bot_id") else "team", said))
+    return out

@@ -19,6 +19,10 @@ SNAP_SAFE_TOP = 192
 MAX_BYTES = 20 * 1024 * 1024
 MAX_PIXELS = 60_000_000
 WORK_SIDE = 2 * PHOTO_H  # decode target for draft(); JPEG keeps at least this on the short side
+# A picture the TEAM chose (uploaded in «تعديل» or attached to a thread reply) is enlarged up to 4× with
+# LANCZOS + a light sharpen instead of being refused (Razan, 20 Dec 2026: "can't it fix the quality
+# automatically?"). Pictures the agent finds on its own keep the stricter ``max_photo_upscale``.
+UPLOAD_UPSCALE = 4.0
 
 
 class PhotoError(ValueError):
@@ -297,3 +301,24 @@ def prepare_logo(data: bytes) -> bytes:
     out = io.BytesIO()
     img.save(out, format="PNG")
     return out.getvalue()
+
+
+def dhash(photo: bytes, size: int = 8) -> int:
+    """A 64-bit difference hash: two versions of the same picture (other size, crop margin or JPEG
+    quality) get hashes a few bits apart."""
+    img = Image.open(io.BytesIO(photo)).convert("L").resize((size + 1, size), Image.Resampling.LANCZOS)
+    px = img.tobytes()
+    bits = 0
+    for y in range(size):
+        for x in range(size):
+            bits = (bits << 1) | (px[y * (size + 1) + x] > px[y * (size + 1) + x + 1])
+    return bits
+
+
+def looks_same(a: bytes, b: bytes, max_bits: int = 10) -> bool:
+    """True when ``a`` and ``b`` are the same picture (the team said «ما تغير شي» when the bot swapped a
+    photo for another copy of it, 20 Dec 2026)."""
+    try:
+        return bin(dhash(a) ^ dhash(b)).count("1") <= max_bits
+    except Exception:  # noqa: BLE001 - an unreadable image is not "the same"
+        return False
