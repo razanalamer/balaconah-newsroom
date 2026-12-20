@@ -178,6 +178,12 @@ class PhotoCheck(BaseModel):
         description="When the team asked for a particular photo (WISH below): True only if image 2 clearly "
         "shows it (e.g. the named person's face, not a logo or a crowd). True when there is no WISH.",
     )
+    about_story: bool = Field(
+        default=True,
+        description="True if image 2 shows this story's own subject: the company, brand, product, campaign, "
+        "event, place or person the headline/caption is about. False for a generic or unrelated picture "
+        "(a city skyline, stock photo, another brand's ad) that merely shares a topic.",
+    )
 
 
 # ── Candidates ──────────────────────────────────────────────────────────────────────────────────────
@@ -499,10 +505,13 @@ def photo_rejected(
     caption: str,
     no_text_anywhere: bool = False,
     wish: str = "",
+    story_only: bool = False,
 ) -> bool:
     """Ask Claude whether a photo breaks a post rule: text under Snapchat's top buttons (Razan, 19 Dec
     2026), or a person whom the copy does not name (always name people). With ``no_text_anywhere`` (the
-    team asked for a picture without writing on it, 20 Dec 2026) any text added over the photo fails too."""
+    team asked for a picture without writing on it, 20 Dec 2026) any text added over the photo fails too.
+    With ``story_only`` (photos found by searching other articles) a picture that does not show the story's
+    own subject fails (Razan, 20 Dec 2026: the bot used an unrelated photo for the Shawarmer campaign)."""
 
     def b64(data: bytes) -> str:
         return base64.standard_b64encode(data).decode()
@@ -529,7 +538,12 @@ def photo_rejected(
                 {
                     "type": "text",
                     "text": PHOTO_CHECK_PROMPT.format(headline=headline, caption=caption)
-                    + (f"\nWISH (what the team asked this photo to show): {wish}" if wish else ""),
+                    + (f"\nWISH (what the team asked this photo to show): {wish}" if wish else "")
+                    + (
+                        "\nThis photo comes from a web search: does it show this story's own subject?"
+                        if story_only
+                        else ""
+                    ),
                 },
             ],
             output_model=PhotoCheck,
@@ -547,10 +561,13 @@ def photo_rejected(
         log.info("snap.agent.text_overlay")
     if wish and not check.matches_wish:
         log.info("snap.agent.not_the_wished_photo", wish=wish[:80])
+    if story_only and not check.about_story:
+        log.info("snap.agent.unrelated_photo", headline=headline[:80])
     return (
         check.has_text
         or check.unnamed_person
         or (no_text_anywhere and check.text_overlay)
+        or (story_only and not check.about_story)
         or bool(wish and not check.matches_wish)
     )
 
@@ -848,6 +865,30 @@ def with_poster(poster: bytes) -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=90)
     return overlay_card(buf.getvalue(), poster)
+
+
+def lowered_photo(
+    urls: Sequence[str], http: httpx.Client, reject: Callable[[bytes], bool] | None = None
+) -> tuple[bytes, str] | None:
+    """The link's own picture shown whole, low, over a blur of itself, for when it was turned down only
+    because of text in the top band. The story's own photos beat any searched picture (Razan, 20 Dec
+    2026: «صار يحط صور مالها علاقة مع اننا حاطين له الخبر بصور»)."""
+    for u in urls[:8]:
+        for v in bigger_variants(u):
+            try:
+                resp = http.get(v, headers=BROWSER_HEADERS)
+                if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image"):
+                    continue
+                img = Image.open(io.BytesIO(resp.content))
+                if min(img.size) < 400:
+                    continue
+                photo = with_poster(resp.content)
+            except (httpx.HTTPError, OSError):
+                continue
+            if reject is not None and reject(photo):
+                break
+            return photo, v
+    return None
 
 
 # ── The run ─────────────────────────────────────────────────────────────────────────────────────────

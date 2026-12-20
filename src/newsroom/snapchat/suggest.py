@@ -179,8 +179,11 @@ def find_photo(
             if poster is not None:
                 return ag.with_poster(poster[0]), poster[1]
     got = ag.best_photo(src.photo_urls, deps.http, opts.max_photo_upscale, reject=reject)
+    if got is None:  # the link's own photo, moved below the top band, before any searched picture
+        got = ag.lowered_photo(src.photo_urls, deps.http, reject=reject)
     if got is None:
-        got = ag.best_photo(more(), deps.http, opts.max_photo_upscale, reject=reject)
+        searched = partial(reject, story_only=True)
+        got = ag.best_photo(more(), deps.http, opts.max_photo_upscale, reject=searched)
     return got
 
 

@@ -236,16 +236,18 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
     )
     current = row.photo
 
-    def reject(photo: bytes) -> bool:
+    def reject(photo: bytes, story_only: bool = False) -> bool:
         # another copy of the same picture (other size or crop) is not "another photo"
-        return (current is not None and looks_same(photo, current)) or check(photo)
+        return (current is not None and looks_same(photo, current)) or check(photo, story_only=story_only)
 
     got = ag.best_photo(src.photo_urls, deps.http, 2.0, reject=reject)
+    if got is None:  # the source's own photo, moved below the top band (Razan, 20 Dec 2026)
+        got = ag.lowered_photo(src.photo_urls, deps.http, reject=reject)
     if got is None:  # search other articles about the story (Muath, 20 Dec 2026: «دور أنت»)
         from newsroom.snapchat.suggest import more_photo_urls
 
         more = more_photo_urls(plan.search_query or plan.headline, deps.http, src.photo_urls)
-        got = ag.best_photo(more, deps.http, 2.0, reject=reject)
+        got = ag.best_photo(more, deps.http, 2.0, reject=partial(reject, story_only=True))
     if got is None:
         raise RevisionError("لم أجد صورة أخرى مناسبة في مصدر الخبر. ارفع الصورة التي تريدها من «تعديل».")
     return got[0]

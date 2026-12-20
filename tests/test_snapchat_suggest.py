@@ -176,3 +176,28 @@ def test_other_articles_are_searched_when_the_link_has_no_usable_photo() -> None
         "https://img.example/b.jpg",
         "https://img.example/c.jpg",
     ]
+
+
+def test_the_links_own_photo_is_moved_down_before_any_searched_picture() -> None:
+    """Razan, 20 Dec 2026: the Shawarmer tweet had its own billboard photo, but text in its top band made
+    the bot use an unrelated searched picture. Now the tweet's photo is shown whole, below the top band."""
+
+    class LLM(FakeLLM):
+        checks = 0
+
+        def parse(self, **kw: Any) -> Any:
+            if kw["output_model"] is ag.PhotoCheck:
+                LLM.checks += 1
+                return ag.PhotoCheck(has_text=LLM.checks == 1, unnamed_person=False)
+            return sg.SuggestionCopy(
+                headline="«شاورمر» تطلق حملة اختبارات لغوية",
+                caption="وصف قصير.",
+                single_company=True,
+                embed_tweet=False,
+            )
+
+    out = sg.prepare_suggestion(
+        FakeSession(), load_config(), ag.AgentOpts(), deps(LLM(False)), TWEET, date(2026, 12, 20)
+    )  # type: ignore[arg-type]
+    assert out.photo_url.startswith("https://pbs.twimg.com/media/A.jpg")
+    assert LLM.checks == 2  # the plain photo, then the lowered one; no search
