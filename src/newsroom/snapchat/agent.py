@@ -152,8 +152,8 @@ class SnapSelection(BaseModel):
 
 class PosterCheck(BaseModel):
     is_poster: bool = Field(
-        description="True only if the image is the official poster or key art of the named title "
-        "(designed artwork with its title), not a still, a photo of people, or a news graphic."
+        description="True only if the image is the official poster, key art or book cover of the named "
+        "title (designed artwork with its title), not a still, a photo of people, or a news graphic."
     )
 
 
@@ -783,11 +783,20 @@ def find_logo(pick: SnapPick, library: LogoLibrary, http: httpx.Client) -> bytes
     return logo_for(pick.company_name_en, pick.company_domain, library, http)
 
 
-POSTER_PROMPT = "Is this image the official poster or key art of «{title}»?"
+POSTER_PROMPT = (
+    "Is this image the official poster, key art or (for a book, or a series/film based on one) the book "
+    "cover of «{title}»?"
+)
 
 
 def find_poster(
-    urls: Sequence[str], title: str, http: httpx.Client, llm: LLMProtocol, session: Session
+    urls: Sequence[str],
+    title: str,
+    http: httpx.Client,
+    llm: LLMProtocol,
+    session: Session,
+    *,
+    upright_only: bool = True,
 ) -> tuple[bytes, str] | None:
     """The story's official poster among its images (Razan, 19 Dec 2026: a post about a film, show or
     play must show its real poster). Returns (image bytes, URL) or None."""
@@ -799,7 +808,8 @@ def find_poster(
             img = Image.open(io.BytesIO(resp.content)).convert("RGB")
         except (httpx.HTTPError, OSError):
             continue
-        if min(img.size) < 500 or img.height < img.width * 0.9:  # posters are big and upright
+        # posters are big and upright; a suggestion also accepts a wide crop of the cover (a tweet's card)
+        if min(img.size) < (500 if upright_only else 400) or (upright_only and img.height < img.width * 0.9):
             continue
         img.thumbnail((768, 768))
         buf = io.BytesIO()

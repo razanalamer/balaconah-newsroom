@@ -10,6 +10,7 @@ link with the finished design. Suggested stories are kept as the strongest examp
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from functools import partial
@@ -50,6 +51,16 @@ class SuggestionCopy(BaseModel):
     rebrand: bool = Field(
         default=False,
         description="True when the story is a brand/organisation unveiling a new visual identity or logo.",
+    )
+    title_work: str | None = Field(
+        default=None,
+        description="When the story is about a film, series, play, show, album, game or BOOK (incl. a "
+        "series based on a novel): its title as on its poster or cover. Its poster/cover goes on the post.",
+    )
+    search_query: str = Field(
+        default="",
+        description="A short web news search (Arabic or English, as the story is best known) that finds "
+        "other articles about this same story, to look for a better photo. E.g. «مسلسل بنات الرياض».",
     )
     embed_tweet: bool = Field(
         description="Tweets only. True when the tweet ITSELF is the news: a person's statement, quote, "
@@ -114,6 +125,65 @@ def suggestion_prompt(src: Source) -> str:
     )
 
 
+def more_photo_urls(query: str, http: httpx.Client, skip: Sequence[str] = ()) -> list[str]:
+    """Photos from other articles about the same story (Bing News search), for when the suggested link
+    has none we can use (Razan, 20 Dec 2026: "why can't it read the story and search for a photo?")."""
+    from newsroom.collectors.rss import bing_article_url, bing_news_url
+
+    if not query.strip():
+        return []
+    lang = "ar" if re.search(r"[\u0600-\u06FF]", query) else "en"
+    try:
+        feed = http.get(bing_news_url(query, lang), headers=ag.BROWSER_HEADERS)
+        feed.raise_for_status()
+    except httpx.HTTPError:
+        return []
+    found: list[str] = []
+    found += re.findall(r"<News:Image>([^<]+)</News:Image>", feed.text)
+    links = [bing_article_url(unescape(u)) for u in re.findall(r"<link>([^<]+)</link>", feed.text)]
+    for link in [u for u in links if "bing.com" not in httpx.URL(u).host][:4]:
+        try:
+            page = http.get(link, headers=ag.BROWSER_HEADERS)
+            if page.status_code == 200 and not ag.is_opinion(page.text, str(page.url)):
+                found += ag.page_images(page.text, str(page.url))
+        except httpx.HTTPError:
+            continue
+    out: list[str] = []
+    for u in found:
+        u = unescape(u)
+        if u.startswith("http") and u not in out and u not in skip:
+            out.append(u)
+    log.info("snap.suggest.more_photos", query=query[:80], found=len(out))
+    return out
+
+
+def find_photo(
+    session: Session, opts: ag.AgentOpts, deps: ag.AgentDeps, src: Source, copy: SuggestionCopy
+) -> tuple[bytes, str] | None:
+    """The post's photo: the work's poster or book cover when the story is about one, else the best photo
+    from the link, else from other articles about the same story. Only then give up."""
+    reject = partial(ag.photo_rejected, deps.llm, session, headline=copy.headline, caption=copy.caption)
+    extra: list[str] | None = None
+
+    def more() -> list[str]:
+        nonlocal extra
+        if extra is None:
+            extra = more_photo_urls(
+                copy.search_query or copy.title_work or copy.headline, deps.http, src.photo_urls
+            )
+        return extra
+
+    if copy.title_work:
+        for urls in (src.photo_urls, more()):
+            poster = ag.find_poster(urls, copy.title_work, deps.http, deps.llm, session, upright_only=False)
+            if poster is not None:
+                return ag.with_poster(poster[0]), poster[1]
+    got = ag.best_photo(src.photo_urls, deps.http, opts.max_photo_upscale, reject=reject)
+    if got is None:
+        got = ag.best_photo(more(), deps.http, opts.max_photo_upscale, reject=reject)
+    return got
+
+
 @dataclass
 class SuggestedPost:
     post: OutgoingPost
@@ -164,12 +234,7 @@ def prepare_suggestion(
             source_urls=[url],
         )
         return SuggestedPost(post, copy, src.photo_urls[0] if src.photo_urls else "")
-    got = ag.best_photo(
-        src.photo_urls,
-        deps.http,
-        opts.max_photo_upscale,
-        reject=partial(ag.photo_rejected, deps.llm, session, headline=copy.headline, caption=copy.caption),
-    )
+    got = find_photo(session, opts, deps, src, copy)
     if got is None:
         raise SuggestionError(
             "لم أجد صورة عالية الجودة لهذا الخبر (أو كان أعلاها نصًا، أو تُظهر شخصًا غير مذكور في النص). "
@@ -177,7 +242,7 @@ def prepare_suggestion(
             "أو اطلب التصميم ثم غيّر الصورة من «تعديل»."
         )
     photo, photo_url = got
-    if src.is_tweet and copy.embed_tweet:
+    if src.is_tweet and copy.embed_tweet and not copy.title_work:
         from newsroom.snapchat.embeds import overlay_card, tweet_card
 
         try:
