@@ -129,3 +129,50 @@ def test_tweet_card_sits_low_on_the_photo_and_never_in_the_top_zone() -> None:
         column = [out.getpixel((862, y)) for y in range(out.height)]
         white = [y for y, v in enumerate(column) if v > 200]
         assert min(white) > 192 + 20 and max(white) < 1150 - 30
+
+
+def test_a_book_story_uses_the_cover_even_when_the_photo_check_fails() -> None:
+    """Razan, 20 Dec 2026: the «بنات الرياض» suggestion was refused; its tweet image is the book cover."""
+
+    class LLM(FakeLLM):
+        def parse(self, **kw: Any) -> Any:
+            if kw["output_model"] is ag.PhotoCheck:
+                return ag.PhotoCheck(has_text=True, unnamed_person=False)  # the title is in the top band
+            if kw["output_model"] is ag.PosterCheck:
+                return ag.PosterCheck(is_poster=True)
+            return sg.SuggestionCopy(
+                headline="رواية «بنات الرياض» تتحول إلى مسلسل",
+                caption="وصف قصير.",
+                single_company=False,
+                embed_tweet=True,
+                title_work="بنات الرياض",
+            )
+
+    out = sg.prepare_suggestion(
+        FakeSession(), load_config(), ag.AgentOpts(), deps(LLM(False)), TWEET, date(2026, 12, 20)
+    )  # type: ignore[arg-type]
+    assert out.photo_url == "https://pbs.twimg.com/media/A.jpg"
+    assert Image.open(io.BytesIO(out.post.photo)).size[0] >= 1080
+
+
+def test_other_articles_are_searched_when_the_link_has_no_usable_photo() -> None:
+    photo = jpeg(1600, 1200)
+    feed = (
+        "<rss><channel><item><link>https://www.bing.com/news/apiclick.aspx?url=https%3A%2F%2Fnews.example"
+        "%2Fa</link><News:Image>https://img.example/b.jpg</News:Image></item></channel></rss>"
+    )
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "www.bing.com":
+            return httpx.Response(200, text=feed)
+        if req.url.host == "news.example":
+            return httpx.Response(200, text='<meta property="og:image" content="https://img.example/c.jpg">')
+        if req.url.host == "img.example":
+            return httpx.Response(200, content=photo, headers={"content-type": "image/jpeg"})
+        return httpx.Response(404)
+
+    http = httpx.Client(transport=httpx.MockTransport(answer))
+    assert sg.more_photo_urls("مسلسل بنات الرياض", http) == [
+        "https://img.example/b.jpg",
+        "https://img.example/c.jpg",
+    ]
