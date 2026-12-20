@@ -260,3 +260,20 @@ def test_asking_for_the_logo_adds_it_when_the_post_has_none() -> None:
     r = row()
     rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "حط اللوقو")  # type: ignore[arg-type]
     assert r.company_logo == b"LOGO"
+
+
+def test_a_reply_under_a_refused_suggestion_retries_its_link() -> None:
+    from newsroom.snapchat.revise import refused_suggestion
+
+    link = "https://x.com/THEWOLFOFTASI/status/2133944375126130865"
+    messages = [
+        {"ts": "1.0", "user": "U1", "text": f"<{link}>"},
+        {"ts": "2.0", "bot_id": "B1", "text": "لم أصمّم هذا الاقتراح: لم أجد صورة"},
+        {"ts": "3.0", "user": "U1", "text": "دور أنت"},
+    ]
+    assert refused_suggestion(messages, "1.0") == link
+    # a thread started by the bot (a normal post) is not a suggestion
+    assert refused_suggestion([{"ts": "1.0", "bot_id": "B1", "text": link}], "1.0") is None
+    # gives up after three refusals
+    many = messages + [{"ts": f"{i}.5", "bot_id": "B1", "text": "لم أصمّم هذا الاقتراح"} for i in (4, 5)]
+    assert refused_suggestion(many, "1.0") is None

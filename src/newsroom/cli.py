@@ -10,6 +10,7 @@ newsroom snap prune            drop old photo bytes kept for «تعديل»
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -455,6 +456,7 @@ def snap_revise(
     from newsroom.snapchat.revise import (
         RevisionError,
         post_in_thread,
+        refused_suggestion,
         revise_post,
         thread_history,
         thread_messages,
@@ -473,12 +475,38 @@ def snap_revise(
     config = load_config(env=env)
     opts = load_agent_opts()
     deps = default_deps(config, opts, LLM(config), None)
+
+    def retry_suggestion(s: Any, link: str, suggested_by: str) -> None:
+        from newsroom.snapchat.slack import send_suggestion
+        from newsroom.snapchat.suggest import SuggestionError, prepare_suggestion
+
+        today = datetime.now(RIYADH).date()
+        try:
+            ready = prepare_suggestion(s, config, opts, deps, link, today)
+        except (SuggestionError, PhotoError) as exc:
+            say(f"لم أصمّم هذا الاقتراح: {exc}")
+            raise typer.Exit(code=1) from exc
+        send_suggestion(s, client, channel, thread_ts, ready.post, suggested_by, today)
+        typer.echo(f"suggestion posted on retry: {ready.post.headline}")
+
     try:
         with session_scope() as s:
             messages = thread_messages(client, channel, thread_ts)
             row = post_in_thread(s, channel, thread_ts, thread_ts_list(messages))
             if row is None:
-                typer.echo("no post in this thread")
+                # never leave 👀 without an answer (Razan, 20 Dec 2026: «للحين ما انحلت»)
+                with contextlib.suppress(Exception):  # reactions are only a courtesy
+                    client.reactions_remove(channel=channel, timestamp=ts, name="eyes")
+                link = refused_suggestion(messages, thread_ts)
+                if link is None:
+                    say("لا يوجد منشور في هذا الثريد لأعدّله. أرسل رابط الخبر في القناة وسأصمّمه.")
+                    typer.echo("no post in this thread")
+                    return
+                say("أبشر، أبحث عن صورة أخرى لهذا الخبر وأحاول مرة ثانية.")
+                parent_user = next(
+                    (str(m.get("user", "")) for m in messages if str(m.get("ts")) == thread_ts), user
+                )
+                retry_suggestion(s, link, parent_user)
                 return
             attached = [fetch_slack_file(u, env.slack_bot_token, deps.http) for u in file or []]
             plan = revise_post(s, config, opts, deps, row, text, attached, thread_history(messages, ts))
