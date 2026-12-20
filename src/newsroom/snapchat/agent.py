@@ -173,6 +173,11 @@ class PhotoCheck(BaseModel):
         "caption, banner, name tag, watermark, cut-off words from a video thumbnail or another outlet's "
         "branding. False for text that is naturally part of the scene (a logo on a product or a shirt).",
     )
+    matches_wish: bool = Field(
+        default=True,
+        description="When the team asked for a particular photo (WISH below): True only if image 2 clearly "
+        "shows it (e.g. the named person's face, not a logo or a crowd). True when there is no WISH.",
+    )
 
 
 # ── Candidates ──────────────────────────────────────────────────────────────────────────────────────
@@ -493,6 +498,7 @@ def photo_rejected(
     headline: str,
     caption: str,
     no_text_anywhere: bool = False,
+    wish: str = "",
 ) -> bool:
     """Ask Claude whether a photo breaks a post rule: text under Snapchat's top buttons (Razan, 19 Dec
     2026), or a person whom the copy does not name (always name people). With ``no_text_anywhere`` (the
@@ -520,7 +526,11 @@ def photo_rejected(
                         "data": b64(preview_jpeg(photo)),
                     },
                 },
-                {"type": "text", "text": PHOTO_CHECK_PROMPT.format(headline=headline, caption=caption)},
+                {
+                    "type": "text",
+                    "text": PHOTO_CHECK_PROMPT.format(headline=headline, caption=caption)
+                    + (f"\nWISH (what the team asked this photo to show): {wish}" if wish else ""),
+                },
             ],
             output_model=PhotoCheck,
             session=session,
@@ -535,7 +545,14 @@ def photo_rejected(
         log.info("snap.agent.unnamed_person", headline=headline[:80])
     if no_text_anywhere and check.text_overlay:
         log.info("snap.agent.text_overlay")
-    return check.has_text or check.unnamed_person or (no_text_anywhere and check.text_overlay)
+    if wish and not check.matches_wish:
+        log.info("snap.agent.not_the_wished_photo", wish=wish[:80])
+    return (
+        check.has_text
+        or check.unnamed_person
+        or (no_text_anywhere and check.text_overlay)
+        or bool(wish and not check.matches_wish)
+    )
 
 
 def best_photo(

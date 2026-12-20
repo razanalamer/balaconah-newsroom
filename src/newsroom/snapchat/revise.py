@@ -52,6 +52,17 @@ class RevisionPlan(BaseModel):
         description="True when the team wants the photo WITHOUT any writing on it (e.g. «بدون نصوص», "
         "«بدون كتابة», 'no text on the photo'), now or earlier in the thread.",
     )
+    photo_wish: str = Field(
+        default="",
+        description="For photo 'other': what the new photo must show, in English (e.g. 'a portrait of "
+        "Abdulhamid Al-Muhaidib alone', 'the product'); empty when the team said nothing about it.",
+    )
+    logo_company: str = Field(
+        default="",
+        description="When the team asks to add the company's logo and the post has NO company logo box: the "
+        "company's best-known English name (e.g. 'ACWA Power'). Empty otherwise.",
+    )
+    logo_domain: str = Field(default="", description="That company's website domain, e.g. 'acwapower.com'.")
     drop_logo: bool = Field(
         default=False,
         description="True when the team asks to remove the company-logo box (e.g. the photo already shows "
@@ -71,7 +82,9 @@ REBRAND (new identity) posts: the photo is always the rebrand template (photo be
 source's own logos; never "whole", "other" or "attached" for them (an image the team attaches to a rebrand
 post is an EXAMPLE of the layout, not content). Their headline is always «اسم الجهة» تكشف عن هويتها الجديدة
 (يكشف عن هويته for a masculine name), and they have no company-logo box (drop_logo true).
-Never claim in reply a change you did not make.
+Never claim in reply a change you did not make, and never describe a new photo you have not seen (say
+"another photo from the story", not who or what is in it). If the post has no company logo box and the team
+asks for the logo, fill logo_company and logo_domain.
 THREAD HISTORY: earlier messages in the thread are given for context. If the team says the last change did
 not work (e.g. «ما تغير شي», «نفس الصورة», «أرسل النسخة الجديدة»), that IS an edit request: redo what they
 asked for earlier in the thread, more strongly (a "whole" that changed nothing becomes "other"; a
@@ -171,6 +184,10 @@ def revise_post(
         row.photo = other_photo(session, deps, row, plan)
     if plan.drop_logo:
         row.company_logo = None
+    elif plan.logo_company and row.company_logo is None:
+        row.company_logo = ag.logo_for(plan.logo_company, plan.logo_domain or None, deps.library, deps.http)
+        if row.company_logo is None:
+            raise RevisionError(f"لم أجد شعار «{plan.logo_company}». ارفع الشعار من «تعديل».")
     row.headline, row.caption = plan.headline.strip(), plan.caption.strip()
     return plan
 
@@ -209,6 +226,7 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
         headline=plan.headline,
         caption=plan.caption,
         no_text_anywhere=plan.no_text,
+        wish=plan.photo_wish,
     )
     current = row.photo
 
