@@ -273,3 +273,24 @@ def thread_history(messages: Sequence[dict[str, Any]], before_ts: str) -> list[t
             continue
         out.append(("Balaconah bot" if m.get("bot_id") else "team", said))
     return out
+
+
+MAX_SUGGESTION_TRIES = 3
+
+
+def refused_suggestion(messages: Sequence[dict[str, Any]], thread_ts: str) -> str | None:
+    """The link to try again when someone replies under a suggestion the bot could not design.
+
+    Muath's «دور أنت» and «الو؟» under the refused Salla suggestion got only 👀 (Razan, 20 Dec 2026:
+    «للحين ما انحلت»): the thread had no post, so the reply was dropped. A reply there now means
+    "try again". Gives up after MAX_SUGGESTION_TRIES refusals so the bot does not loop."""
+    from newsroom.snapchat.suggest import links_in
+
+    parent = next((m for m in messages if str(m.get("ts")) == thread_ts), None)
+    if parent is None or parent.get("bot_id"):
+        return None
+    links = links_in(str(parent.get("text") or ""))
+    if not links:
+        return None
+    refusals = sum(1 for m in messages if m.get("bot_id") and "لم أصمّم" in str(m.get("text") or ""))
+    return links[0] if refusals < MAX_SUGGESTION_TRIES else None
