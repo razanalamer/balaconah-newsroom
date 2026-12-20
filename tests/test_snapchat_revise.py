@@ -237,3 +237,26 @@ def test_no_text_request_rejects_text_anywhere_on_the_photo() -> None:
     photo = jpeg(1600, 1700)
     assert not ag.photo_rejected(LLM(), None, photo, headline="h", caption="c")  # type: ignore[arg-type]
     assert ag.photo_rejected(LLM(), None, photo, headline="h", caption="c", no_text_anywhere=True)  # type: ignore[arg-type]
+
+
+def test_a_photo_that_does_not_show_what_the_team_asked_for_is_rejected() -> None:
+    class LLM:
+        def parse(self, **kw: Any) -> Any:
+            assert "Al-Muhaidib" in kw["user"][-1]["text"]
+            return ag.PhotoCheck(has_text=False, unnamed_person=False, matches_wish=False)
+
+    photo = jpeg(1600, 1700)
+    wish = "a portrait of Abdulhamid Al-Muhaidib alone"
+    assert ag.photo_rejected(LLM(), None, photo, headline="h", caption="c", wish=wish)  # type: ignore[arg-type]
+
+
+def test_asking_for_the_logo_adds_it_when_the_post_has_none() -> None:
+    plan = rv.RevisionPlan(
+        is_edit_request=True, headline="قديم", caption="نص", photo="keep", reply="تم",
+        logo_company="Acme", logo_domain="acme.example",
+    )  # fmt: skip
+    d = deps(plan)
+    d.library.find = lambda name, domain: b"LOGO" if name == "Acme" else None  # type: ignore[method-assign]
+    r = row()
+    rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "حط اللوقو")  # type: ignore[arg-type]
+    assert r.company_logo == b"LOGO"
