@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat.design import SnapPost, build_html, load_settings, render_png
-from newsroom.snapchat.photos import PhotoError, prepare_logo, prepare_photo
+from newsroom.snapchat.photos import UPLOAD_UPSCALE, PhotoError, prepare_logo, prepare_photo
 
 log = structlog.get_logger()
 
@@ -667,7 +667,9 @@ def apply_edit(
     try:
         token = str(getattr(client, "token", "") or "")
         if req.photo_file:
-            row.photo, _ = prepare_photo(fetch_slack_file(req.photo_file, token, http))
+            row.photo, _ = prepare_photo(
+                fetch_slack_file(req.photo_file, token, http), max_upscale=UPLOAD_UPSCALE
+            )
         if req.logo_file:
             row.company_logo = prepare_logo(fetch_slack_file(req.logo_file, token, http))
     finally:

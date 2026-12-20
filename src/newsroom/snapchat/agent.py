@@ -167,6 +167,12 @@ class PhotoCheck(BaseModel):
         "people and the headline/caption does not name every one of those people. False for crowds, "
         "people in the background, products, places, logos, or when the copy names who is shown."
     )
+    text_overlay: bool = Field(
+        default=False,
+        description="True if the full photo (image 2) has text ADDED on top of it anywhere: a headline, "
+        "caption, banner, name tag, watermark, cut-off words from a video thumbnail or another outlet's "
+        "branding. False for text that is naturally part of the scene (a logo on a product or a shirt).",
+    )
 
 
 # ── Candidates ──────────────────────────────────────────────────────────────────────────────────────
@@ -474,13 +480,23 @@ PHOTO_CHECK_PROMPT = (
     "The post's headline: {headline}\nThe post's caption: {caption}\n"
     "Answer: is any text visible in image 1? And is image 2 mainly a photo of a person (or a few people) "
     "whom the headline/caption does not name? Readers must always know who is in the photo; a "
-    "columnist's or author's byline picture on a story that is not about them counts as unnamed."
+    "columnist's or author's byline picture on a story that is not about them counts as unnamed. "
+    "Also: is any text added on top of image 2 (banners, captions, watermarks, cut-off thumbnail words)?"
 )
 
 
-def photo_rejected(llm: LLMProtocol, session: Session, photo: bytes, *, headline: str, caption: str) -> bool:
+def photo_rejected(
+    llm: LLMProtocol,
+    session: Session,
+    photo: bytes,
+    *,
+    headline: str,
+    caption: str,
+    no_text_anywhere: bool = False,
+) -> bool:
     """Ask Claude whether a photo breaks a post rule: text under Snapchat's top buttons (Razan, 19 Dec
-    2026), or a person whom the copy does not name (always name people)."""
+    2026), or a person whom the copy does not name (always name people). With ``no_text_anywhere`` (the
+    team asked for a picture without writing on it, 20 Dec 2026) any text added over the photo fails too."""
 
     def b64(data: bytes) -> str:
         return base64.standard_b64encode(data).decode()
@@ -517,7 +533,9 @@ def photo_rejected(llm: LLMProtocol, session: Session, photo: bytes, *, headline
         log.info("snap.agent.text_on_top")
     if check.unnamed_person:
         log.info("snap.agent.unnamed_person", headline=headline[:80])
-    return check.has_text or check.unnamed_person
+    if no_text_anywhere and check.text_overlay:
+        log.info("snap.agent.text_overlay")
+    return check.has_text or check.unnamed_person or (no_text_anywhere and check.text_overlay)
 
 
 def best_photo(
