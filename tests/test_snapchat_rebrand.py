@@ -8,7 +8,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP
-from newsroom.snapchat.rebrand import BG, RebrandError, RebrandLayout, from_images, split_logos
+from newsroom.snapchat.rebrand import BG, RebrandError, RebrandLayout, from_images, split_logos, trim_panels
 
 
 def picture(stacked: bool) -> bytes:
@@ -80,3 +80,22 @@ def test_an_arrow_between_the_logos_is_left_out() -> None:
     old, new = split_logos(img, "left")
     assert old.width < 400 and new.width < 420  # neither picked up the arrow
     assert old.getpixel((old.width - 3, old.height // 2)) == (255, 255, 255)  # a margin, not a cut
+
+
+def test_a_finished_rebrand_post_is_cut_down_to_its_two_logos() -> None:
+    """Balaconah's own rebrand posts: a divider with a chevron between the logos and a beige headline box
+    with text under them. Only the logos go to the template (21 Dec, the Saudi Bar Association post)."""
+    img = Image.new("RGB", (1200, 1500), (243, 243, 243))
+    d = ImageDraw.Draw(img)
+    d.rectangle((300, 120, 900, 380), fill=(200, 20, 20))  # old
+    d.line([(0, 480), (320, 480), (380, 530), (440, 480), (1200, 480)], fill=(225, 214, 198), width=10)
+    d.rectangle((250, 620, 950, 820), fill=(20, 40, 200))  # new
+    d.rectangle((0, 1000, 1200, 1500), fill=(238, 228, 215))  # headline box
+    d.rectangle((700, 1100, 1100, 1180), fill=(230, 80, 40))  # label
+    d.rectangle((200, 1250, 1100, 1320), fill=(30, 50, 120))  # headline text
+    trimmed = trim_panels(img)
+    assert trimmed.height == 1000
+    old, new = split_logos(trimmed, "top")
+    assert old.getpixel((old.width // 2, old.height // 2))[0] > 150
+    assert new.getpixel((new.width // 2, new.height // 2))[2] > 150
+    assert old.height < 330 and new.height < 260  # no divider, no headline box

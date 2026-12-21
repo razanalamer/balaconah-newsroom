@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from newsroom.config import Config
 from newsroom.snapchat import agent as ag
+from newsroom.snapchat.photos import UPLOAD_UPSCALE
 from newsroom.snapchat.slack import OutgoingPost
 
 log = structlog.get_logger()
@@ -178,9 +179,12 @@ def find_photo(
             poster = ag.find_poster(urls, copy.title_work, deps.http, deps.llm, session, upright_only=False)
             if poster is not None:
                 return ag.with_poster(poster[0]), poster[1]
-    got = ag.best_photo(src.photo_urls, deps.http, opts.max_photo_upscale, reject=reject)
+    # The link's own photos come first and are always upscaled when small (Razan, 21 Dec 2026). A tweet's
+    # own picture is the story's official image, so people in it are not a reason to refuse it.
+    own = partial(reject, own_photo=src.is_tweet)
+    got = ag.best_photo(src.photo_urls, deps.http, UPLOAD_UPSCALE, reject=own)
     if got is None:  # the link's own photo, moved below the top band, before any searched picture
-        got = ag.lowered_photo(src.photo_urls, deps.http, reject=reject)
+        got = ag.lowered_photo(src.photo_urls, deps.http, reject=own)
     if got is None:
         searched = partial(reject, story_only=True)
         got = ag.best_photo(more(), deps.http, opts.max_photo_upscale, reject=searched)

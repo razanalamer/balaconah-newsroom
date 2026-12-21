@@ -28,7 +28,7 @@ from functools import partial
 from html import unescape
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 
 import httpx
 import structlog
@@ -457,14 +457,34 @@ def page_images(html: str, base: str) -> list[str]:
         a = _attrs(tag)
         src = a.get("data-src") or a.get("src") or ""
         width = int(re.sub(r"\D", "", a.get("width", "")) or 0)
-        if src and not src.startswith("data:") and (width >= 800 or "wp-content/uploads" in src):
+        inner = _next_image(src)  # Next.js sites (balaconah.com): the real picture is in ?url=
+        if inner and not inner.startswith("/_next/static/"):
+            found.append(inner)
+        elif (
+            src
+            and not src.startswith("data:")
+            and (width >= 800 or "wp-content/uploads" in src or _CONTENT_CDN.search(src))
+        ):
             found.append(src)
     out: list[str] = []
     for u in found:
         full = urljoin(base, u.strip())
-        if full.startswith("http") and full not in out:
+        if full.startswith("http") and full not in out and not _SITE_ICON.search(full):
             out.append(full)
     return out
+
+
+# Picture CDNs whose images are the article's own content, even without a width attribute.
+_CONTENT_CDN = re.compile(r"//(images\.ctfassets\.net|cdn\.sanity\.io|images\.prismic\.io)/", re.I)
+# The site's own icon or logo as og:image (balaconah.com shares favicon-1200.png): never the story.
+_SITE_ICON = re.compile(r"favicon|apple-touch-icon|/_next/static/media/", re.I)
+
+
+def _next_image(src: str) -> str | None:
+    if "/_next/image" not in src:
+        return None
+    got = parse_qs(urlparse(unescape(src)).query).get("url")
+    return got[0] if got else None
 
 
 _WP_SIZE = re.compile(r"-\d{2,4}x\d{2,4}(?=\.(?:jpe?g|png|webp)$)", re.I)
@@ -506,12 +526,15 @@ def photo_rejected(
     no_text_anywhere: bool = False,
     wish: str = "",
     story_only: bool = False,
+    own_photo: bool = False,
 ) -> bool:
     """Ask Claude whether a photo breaks a post rule: text under Snapchat's top buttons (Razan, 19 Dec
     2026), or a person whom the copy does not name (always name people). With ``no_text_anywhere`` (the
     team asked for a picture without writing on it, 20 Dec 2026) any text added over the photo fails too.
     With ``story_only`` (photos found by searching other articles) a picture that does not show the story's
-    own subject fails (Razan, 20 Dec 2026: the bot used an unrelated photo for the Shawarmer campaign)."""
+    own subject fails (Razan, 20 Dec 2026: the bot used an unrelated photo for the Shawarmer campaign).
+    With ``own_photo`` (the suggested tweet's own picture) people in it are not a reason to refuse: it is
+    the story's official image (Razan, 21 Dec 2026, on the refused Super Cup poster)."""
 
     def b64(data: bytes) -> str:
         return base64.standard_b64encode(data).decode()
@@ -565,7 +588,7 @@ def photo_rejected(
         log.info("snap.agent.unrelated_photo", headline=headline[:80])
     return (
         check.has_text
-        or check.unnamed_person
+        or (check.unnamed_person and not own_photo)
         or (no_text_anywhere and check.text_overlay)
         or (story_only and not check.about_story)
         or bool(wish and not check.matches_wish)
@@ -583,7 +606,7 @@ def best_photo(
     ``reject`` (see ``photo_rejected``) turns down a photo with text under Snapchat's top buttons or an
     unnamed person; the next candidate photo is tried instead (Razan, 19 Dec 2026).
     """
-    for u in urls[:8]:
+    for u in urls[:12]:
         for v in bigger_variants(u):
             try:
                 resp = http.get(v, headers=BROWSER_HEADERS)
@@ -677,9 +700,10 @@ def svg_to_png(svg: bytes, width: int = 900) -> bytes:
 def usable_logo(data: bytes, content_type: str, url: str) -> bytes | None:
     try:
         if "svg" in content_type or url.lower().split("?")[0].endswith(".svg"):
-            # Rasterising needs Chromium, and Chromium on top of the story finder ran out of Render's 512 MB.
-            # Wikipedia already serves logos as PNG, so a site's SVG logo is simply skipped.
-            return None
+            # Many brand sites only have an SVG logo (Razan, 21 Dec 2026: the bot missed Sami Electronics'
+            # logo). Suggestions, edits and the story run all work in a child process, one at a time, so
+            # rasterising with the lean Chromium fits in Render's 512 MB.
+            data = svg_to_png(data)
         logo = prepare_logo(data)
     except Exception:  # noqa: BLE001 - any bad candidate is just skipped
         return None
@@ -757,24 +781,92 @@ def wikipedia_logo(name: str, http: httpx.Client) -> bytes | None:
 
 
 def logo_for(name: str | None, domain: str | None, library: LogoLibrary, http: httpx.Client) -> bytes | None:
-    """One company's logo: the shipped library, then its Wikipedia infobox, then its own website."""
+    """One company's logo, searched hard (Razan, 21 Dec 2026: "it failed to find the logo of Sami
+    Electronics although it was very easy to find"): the shipped library, the company's own website
+    (SVG logos included), its Wikipedia infobox (also via a Wikipedia search when the name is not the
+    page title), then Wikimedia Commons."""
     if (known := library.find(name, domain)) is not None:
         return known
+    if domain and (site := site_logo(domain, http)) is not None:
+        return site
     if name and (wiki := wikipedia_logo(name, http)) is not None:
         return wiki
-    if not domain:
-        return None
+    if name:
+        for title in wikipedia_titles(name, http):
+            if title.lower() != name.lower() and (wiki := wikipedia_logo(title, http)) is not None:
+                return wiki
+        if (commons := commons_logo(name, http)) is not None:
+            return commons
+    log.info("snap.agent.no_logo", name=name, domain=domain)
+    return None
+
+
+def site_logo(domain: str, http: httpx.Client) -> bytes | None:
     home = f"https://{domain.removeprefix('https://').removeprefix('http://').strip('/')}"
     try:
         page = http.get(home, headers=BROWSER_HEADERS)
         page.raise_for_status()
     except httpx.HTTPError:
         return None
-    for u in site_logo_urls(page.text, str(page.url))[:6]:
+    for u in site_logo_urls(page.text, str(page.url))[:8]:
         try:
             resp = http.get(u, headers=BROWSER_HEADERS)
             if resp.status_code == 200 and (
                 logo := usable_logo(resp.content, resp.headers.get("content-type", ""), u)
+            ):
+                return logo
+        except httpx.HTTPError:
+            continue
+    return None
+
+
+def wikipedia_titles(name: str, http: httpx.Client) -> list[str]:
+    """English Wikipedia page titles that a search for the company name finds."""
+    try:
+        resp = http.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "query", "list": "search", "srsearch": name, "srlimit": 3, "format": "json"},
+            headers=WIKI_HEADERS,
+        )
+        hits = resp.json().get("query", {}).get("search", []) if resp.status_code == 200 else []
+    except (httpx.HTTPError, ValueError):
+        return []
+    return [str(h.get("title")) for h in hits if h.get("title")]
+
+
+def commons_logo(name: str, http: httpx.Client) -> bytes | None:
+    """A file named like "<company> logo" on Wikimedia Commons, rendered to PNG by Wikimedia."""
+    try:
+        resp = http.get(
+            "https://commons.wikimedia.org/w/api.php",
+            params={
+                "action": "query",
+                "list": "search",
+                "srsearch": f"{name} logo",
+                "srnamespace": 6,
+                "srlimit": 5,
+                "format": "json",
+            },
+            headers=WIKI_HEADERS,
+        )
+        hits = resp.json().get("query", {}).get("search", []) if resp.status_code == 200 else []
+    except (httpx.HTTPError, ValueError):
+        return None
+    words = [w for w in re.split(r"\W+", name.lower()) if len(w) > 2]
+    for h in hits:
+        title = str(h.get("title", ""))
+        low = title.lower()
+        if "logo" not in low or not all(w in low for w in words):
+            continue
+        try:
+            img = http.get(
+                f"https://commons.wikimedia.org/wiki/Special:FilePath/{quote(title.removeprefix('File:'))}",
+                params={"width": 800},
+                headers=WIKI_HEADERS,
+                follow_redirects=True,
+            )
+            if img.status_code == 200 and (
+                logo := usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))
             ):
                 return logo
         except httpx.HTTPError:

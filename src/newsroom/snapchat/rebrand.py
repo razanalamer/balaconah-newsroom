@@ -56,7 +56,10 @@ class RebrandLayout(BaseModel):
 
 LAYOUT_PROMPT = """These images come from a news story about a brand changing its visual identity (logo).
 Say where the OLD logo and the NEW logo are. Look at labels such as قديم/جديد, السابق/الجديد, old/new,
-arrows, or the order the story describes; in Arabic graphics the old logo is often on the RIGHT."""
+arrows, or the order the story describes; in Arabic graphics the old logo is often on the RIGHT.
+When two separate images each show one logo of the same brand (no labels), they are the old and the new logo
+in the order the story shows them: image 1 the OLD, image 2 the NEW (layout two_images). Answer none only when
+the images really don't show two different logos of the brand."""
 
 
 def _open(data: bytes) -> Image.Image:
@@ -137,9 +140,21 @@ def _drop_inner_bits(
         else:
             clusters.append([r])
     mass = [sum(sum(prof[a:b]) for a, b in c) for c in clusters]
+    mask = _mask(img, bg)
+    across = img.width if axis == "y" else img.height
+
+    def is_rule(c: list[tuple[int, int]]) -> bool:
+        """A divider line (often with a small chevron) drawn across the source picture, not a logo."""
+        a, b = c[0][0], c[-1][1]
+        part = mask.crop((0, a, img.width, b) if axis == "y" else (a, 0, b, img.height)).getbbox()
+        if not part:
+            return False
+        span = part[2] - part[0] if axis == "y" else part[3] - part[1]
+        return span >= 0.85 * across and b - a <= 0.08 * len(prof)
+
     while len(clusters) > 1:
         i = -1 if inner_end else 0
-        if mass[i] >= 0.15 * max(mass):
+        if mass[i] >= 0.15 * max(mass) and not is_rule(clusters[i]):
             break
         clusters.pop(i)
         mass.pop(i)
@@ -149,6 +164,33 @@ def _drop_inner_bits(
         if b > a:
             out.paste(bg, (a, 0, b, img.height) if axis == "x" else (0, a, img.width, b))
     return out
+
+
+def _row_colour(px: object, w: int, y: int, x0: int) -> tuple[int, int, int]:
+    cols = [px[x, y] for x in range(x0, x0 + max(1, w // 50))]  # type: ignore[index]
+    return tuple(sorted(c[i] for c in cols)[len(cols) // 2] for i in range(3))
+
+
+def trim_panels(img: Image.Image) -> Image.Image:
+    """Cut off a coloured band across the top or bottom of the source picture (an outlet's headline box
+    under the logos, as in Balaconah's own rebrand posts), so its text never counts as part of a logo."""
+    w, h = img.size
+    px = img.load()
+    bg = _edge_colour(img.crop((0, h // 4, w, 3 * h // 4)))
+
+    def panel(y: int) -> bool:
+        left, right = _row_colour(px, w, y, 1), _row_colour(px, w, y, w - 2 - max(1, w // 50))
+        far = max(abs(a - b) for a, b in zip(left, bg, strict=True)) > 10
+        return far and max(abs(a - b) for a, b in zip(left, right, strict=True)) <= 8
+
+    top, bottom = 0, h
+    while top < h // 2 and panel(top):
+        top += 1
+    while bottom > h // 2 and panel(bottom - 1):
+        bottom -= 1
+    top = top if top >= 0.08 * h else 0
+    bottom = bottom if h - bottom >= 0.08 * h else h
+    return img if (top, bottom) == (0, h) else img.crop((0, top, w, bottom))
 
 
 def cut_logo(img: Image.Image, bg: tuple[int, int, int] | None = None) -> Image.Image:
@@ -241,7 +283,7 @@ def from_images(images: Sequence[bytes], plan: RebrandLayout) -> bytes:
     if plan.layout == "none":
         raise RebrandError("صور الخبر لا تُظهر الشعار القديم والجديد معًا.")
     try:
-        pics = [_open(d) for d in images]
+        pics = [trim_panels(_open(d)) for d in images]
     except Exception as exc:  # noqa: BLE001
         raise RebrandError("تعذّر فتح صور الخبر.") from exc
     pick = plan.image - 1

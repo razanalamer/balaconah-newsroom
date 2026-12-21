@@ -201,3 +201,23 @@ def test_the_links_own_photo_is_moved_down_before_any_searched_picture() -> None
     )  # type: ignore[arg-type]
     assert out.photo_url.startswith("https://pbs.twimg.com/media/A.jpg")
     assert LLM.checks == 2  # the plain photo, then the lowered one; no search
+
+
+def test_people_in_the_tweets_own_picture_are_not_a_reason_to_refuse_it() -> None:
+    """Razan, 21 Dec 2026: the official Super Cup image (two players and the trophy) was refused 3 times."""
+
+    class LLM(FakeLLM):
+        def parse(self, **kw: Any) -> Any:
+            if kw["output_model"] is ag.PhotoCheck:
+                return ag.PhotoCheck(has_text=False, unnamed_person=True)
+            return sg.SuggestionCopy(
+                headline="«النصر» و«الأهلي» في نهائي «السوبر السعودي»",
+                caption="وصف قصير.",
+                single_company=False,
+                embed_tweet=False,
+            )
+
+    out = sg.prepare_suggestion(
+        FakeSession(), load_config(), ag.AgentOpts(), deps(LLM(False)), TWEET, date(2026, 12, 21)
+    )  # type: ignore[arg-type]
+    assert out.photo_url.startswith("https://pbs.twimg.com/media/A.jpg")
