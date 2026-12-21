@@ -457,3 +457,15 @@ def test_photo_check_sees_the_photo_as_it_will_be_cropped() -> None:
     seen = Image.open(io.BytesIO(visible_photo(out.getvalue())))
     assert abs(seen.width / seen.height - 1080 / 1150) < 0.01
     assert seen.getpixel((seen.width // 2, seen.height // 2))[0] > 200
+
+
+def test_snapchat_reads_the_newsrooms_official_x_accounts_too() -> None:
+    from newsroom.collectors.monid import MonidCollector
+    from newsroom.config import load_config
+
+    config = load_config()
+    collectors = ag.build_snap_collectors(config, ag.load_agent_opts(), "key")
+    monid = [c for c in collectors if isinstance(c, MonidCollector)]
+    assert monid, "Monid runs when its key is set"
+    keys = [p.key for p in monid[0].opts.probes]
+    assert keys[0].startswith("official_") and "snap_watch" in keys
