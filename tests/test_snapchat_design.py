@@ -111,8 +111,8 @@ def test_editorial_excludes_uae_and_mixes_fun_with_business() -> None:
 
 def test_english_names_stay_left_to_right() -> None:
     out = caption_html("تعاون «H&M» مع «Dune: Part Three» بنسبة 93% <script>.")
-    assert '«<bdi dir="ltr">H&amp;M</bdi>»' in out
-    assert '<bdi dir="ltr">Dune: Part Three</bdi>' in out
+    assert '«<bdi dir="ltr" style="white-space:nowrap">H&amp;M</bdi>»' in out
+    assert '<bdi dir="ltr" style="white-space:nowrap">Dune: Part Three</bdi>' in out
     assert '<bdi dir="ltr">93%</bdi>' in out
     assert "<script>" not in out
 
@@ -134,3 +134,14 @@ def test_logo_row_gets_a_wide_tile(tmp_path: Path) -> None:
         SnapPost(headline="خبر", published=date(2026, 12, 19), photo=photo, company_logo=row), "beige"
     )
     assert 'class="co-logo row" style="width:600px"' in page
+
+
+def test_short_latin_names_never_break_across_lines() -> None:
+    """«Claude for Ads» and «GPT-Ada» split mid-name and their «» landed on the wrong lines (21 Dec 2026)."""
+    from newsroom.snapchat.design import headline_html
+
+    out = headline_html("«Fastlane» تطلق «Claude for Ads» و«GPT-Ada»")
+    assert '<bdi dir="ltr" style="white-space:nowrap">Claude for Ads</bdi>' in out
+    assert '<bdi dir="ltr" style="white-space:nowrap">GPT-Ada</bdi>' in out
+    long_run = "A very long English campaign slogan here"
+    assert f'<bdi dir="ltr">{long_run}</bdi>' in headline_html(f"حملة «{long_run}»")
