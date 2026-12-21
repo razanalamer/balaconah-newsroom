@@ -89,6 +89,11 @@ def is_praise(text: str) -> bool:
 # One designing child process at a time: two at once (a suggestion and a rebrand pasted a minute apart,
 # 21 Dec 2026) ran Render's 512 MB out of memory, the child was killed and the team got only 👀.
 _ONE_AT_A_TIME = threading.Lock()
+RETRY_MARK = "repeat"  # 🔁 the bot puts on a link or reply before re-running a lost job (see catch_up)
+LOST = (
+    "تعذّر عليّ إكمال هذا الطلب مرتين: يبدو أن الصورة أو المقطع في هذا الرابط أكبر من طاقة الخادم. "
+    "أرسل رابطًا آخر للخبر نفسه، أو ارفع الصورة من «تعديل»."
+)
 REPLIED = "SLACK_REPLIED"  # printed by the child once it has answered in Slack (see newsroom.cli)
 FALLBACK = (
     "تعذّر عليّ إكمال هذا الطلب (انقطع العمل قبل أن ينتهي). "
@@ -178,11 +183,39 @@ def unanswered_links(client: WebClient, channel: str, since: float) -> list[tupl
     return sorted(out, key=lambda x: float(x[1]))
 
 
+def _bot_reacted(message: dict[str, Any], bot_user: str, name: str) -> bool:
+    return any(
+        r.get("name") == name and bot_user in (r.get("users") or []) for r in message.get("reactions") or []
+    )
+
+
+def give_up_or_mark(
+    client: WebClient, channel: str, message: dict[str, Any], bot_user: str, thread_ts: str
+) -> bool:
+    """A lost job is re-run once, marked 🔁 first. A message already marked 🔁 crashed the service twice
+    (21 Dec 2026: an OpenAI link ran the 512 MB service out of memory, and each restart re-ran it, so the
+    bot was down for an hour): answer it and never run it again. Returns True when it may be run."""
+    ts = str(message.get("ts"))
+    if bot_user and _bot_reacted(message, bot_user, RETRY_MARK):
+        log.warning("snap.lost_twice", ts=ts)
+        with contextlib.suppress(Exception):  # the answer matters, the reactions are a courtesy
+            client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=LOST)
+        with contextlib.suppress(Exception):
+            client.reactions_remove(channel=channel, timestamp=ts, name="eyes")
+        return False
+    with contextlib.suppress(Exception):
+        client.reactions_add(channel=channel, timestamp=ts, name=RETRY_MARK)
+    return True
+
+
 def catch_up(client: WebClient, channel: str, hours: float = 3.0, min_age: float = 0.0) -> None:
     """Design every recent suggestion that was left unanswered (on start-up, then by the watchdog)."""
     import time
 
     try:
+        bot_user = str(client.auth_test().get("user_id") or "")
+        history = client.conversations_history(channel=channel, oldest=f"{time.time() - hours * 3600:.6f}")
+        by_ts = {str(m.get("ts")): m for m in history.get("messages") or []}
         todo = unanswered_links(client, channel, time.time() - hours * 3600)
     except Exception as exc:  # noqa: BLE001 - catching up is best effort
         log.warning("snap.catch_up.failed", error=str(exc)[:200])
@@ -190,10 +223,8 @@ def catch_up(client: WebClient, channel: str, hours: float = 3.0, min_age: float
     todo = [t for t in todo if t[1] not in _IN_FLIGHT and time.time() - float(t[1]) >= min_age]
     log.info("snap.catch_up", found=len(todo))
     for url, ts, user in todo:
-        run_suggestion(url, channel, ts, user, client)
-
-
-_RETRIED: set[str] = set()  # replies the watchdog already re-ran once: never again (no repeat answers)
+        if give_up_or_mark(client, channel, by_ts.get(ts, {"ts": ts}), bot_user, ts):
+            run_suggestion(url, channel, ts, user, client)
 
 
 def stuck_replies(
@@ -233,14 +264,13 @@ def stuck_replies(
             if not (eyes and bot_user in (eyes[0].get("users") or [])):
                 continue
             answered = any(t > float(ts) for t in bot_times)
-            if answered or ts in _RETRIED or is_praise(str(r.get("text") or "")):
+            if answered or is_praise(str(r.get("text") or "")):
                 log.info("snap.watchdog.stale_eyes", ts=ts, answered=answered)
                 with contextlib.suppress(Exception):  # reactions are only a courtesy
                     client.reactions_remove(channel=channel, timestamp=ts, name="eyes")
                 continue
             event = {**r, "channel": channel, "channel_type": "group", "thread_ts": m["ts"]}
-            if edit_reply(event, channel):
-                _RETRIED.add(ts)
+            if edit_reply(event, channel) and give_up_or_mark(client, channel, r, bot_user, str(m["ts"])):
                 out.append(event)
     return out
 

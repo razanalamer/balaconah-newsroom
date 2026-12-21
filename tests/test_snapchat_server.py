@@ -111,6 +111,8 @@ def test_watchdog_never_reruns_an_answered_reply_a_compliment_or_a_reply_twice()
     answered, praise, lost = (f"{now - s:.6f}" for s in (3000, 2900, 2800))
     eyes = [{"name": "eyes", "users": ["UBOT"]}]
     removed: list[str] = []
+    marked: set[str] = set()
+    said: list[str] = []
 
     class Client:
         def conversations_history(self, **kw: object) -> dict[str, object]:
@@ -123,18 +125,55 @@ def test_watchdog_never_reruns_an_answered_reply_a_compliment_or_a_reply_twice()
                     {"ts": answered, "user": "U1", "text": "دور أنت", "reactions": eyes},
                     {"ts": f"{now - 2950:.6f}", "bot_id": "B1", "text": "post"},  # answers it
                     {"ts": praise, "user": "U1", "text": "شاطر", "reactions": eyes},
-                    {"ts": lost, "user": "U1", "text": "غيّر الصورة", "reactions": eyes},
+                    {
+                        "ts": lost,
+                        "user": "U1",
+                        "text": "غيّر الصورة",
+                        "reactions": eyes
+                        + ([{"name": "repeat", "users": ["UBOT"]}] if lost in marked else []),
+                    },
                 ]
             }
 
         def reactions_remove(self, **kw: object) -> None:
             removed.append(str(kw["timestamp"]))
 
+        def reactions_add(self, **kw: object) -> None:
+            marked.add(str(kw["timestamp"]))
+
+        def chat_postMessage(self, **kw: object) -> None:  # noqa: N802 - Slack's name
+            said.append(str(kw["text"]))
+
     client = Client()
     got = server.stuck_replies(client, "C1", "UBOT", now - 3 * 3600, 480.0)  # type: ignore[arg-type]
     assert [e["ts"] for e in got] == [lost]
     assert removed == [answered, praise]  # stale 👀 cleared, nothing re-run
     again = server.stuck_replies(client, "C1", "UBOT", now - 3 * 3600, 480.0)  # type: ignore[arg-type]
-    assert again == [] and removed[-1] == lost  # a reply is re-run at most once
+    assert again == [] and removed[-1] == lost  # a reply is re-run at most once, even after a restart
+    assert len(said) == 1 and "مرتين" in said[0]  # and then answered, never left hanging
     old = server.stuck_replies(client, "C1", "UBOT", now - 60, 0.0)  # type: ignore[arg-type]
     assert old == []  # only the last 3 hours are looked at
+
+
+def test_a_link_that_crashed_the_service_twice_is_answered_not_run_again() -> None:
+    """21 Dec 2026: an OpenAI link ran the service out of memory; every restart re-ran it for an hour."""
+    from newsroom.snapchat import server
+
+    calls: list[tuple[str, str]] = []
+    msg = {"ts": "5.0", "reactions": [{"name": "repeat", "users": ["UBOT"]}]}
+
+    class Client:
+        def chat_postMessage(self, **kw: object) -> None:  # noqa: N802 - Slack's name
+            calls.append(("say", str(kw["thread_ts"])))
+
+        def reactions_remove(self, **kw: object) -> None:
+            calls.append(("unreact", str(kw["name"])))
+
+        def reactions_add(self, **kw: object) -> None:
+            calls.append(("react", str(kw["name"])))
+
+    assert server.give_up_or_mark(Client(), "C1", msg, "UBOT", "5.0") is False  # type: ignore[arg-type]
+    assert calls == [("say", "5.0"), ("unreact", "eyes")]
+    calls.clear()
+    assert server.give_up_or_mark(Client(), "C1", {"ts": "6.0"}, "UBOT", "6.0") is True  # type: ignore[arg-type]
+    assert calls == [("react", "repeat")]  # first retry: marked before it runs
