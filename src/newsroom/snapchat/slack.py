@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat.design import SnapPost, build_html, load_settings, render_png
+from newsroom.snapchat.fetch import CappedClient
 from newsroom.snapchat.photos import UPLOAD_UPSCALE, PhotoError, prepare_logo, prepare_photo
 
 log = structlog.get_logger()
@@ -663,7 +664,7 @@ def apply_edit(
     if row is None or not row.slack_ts:
         raise PhotoError("لم أجد هذا المنشور. ربما حُذف من قاعدة البيانات.")
     own_http = http is None
-    http = http or httpx.Client(headers={"User-Agent": "BalaconahNewsroom/1.0"})
+    http = http or CappedClient(headers={"User-Agent": "BalaconahNewsroom/1.0"})
     try:
         token = str(getattr(client, "token", "") or "")
         if req.photo_file:

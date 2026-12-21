@@ -18,6 +18,9 @@ PHOTO_W, PHOTO_H = 1080, 1150
 SNAP_SAFE_TOP = 192
 MAX_BYTES = 20 * 1024 * 1024
 MAX_PIXELS = 60_000_000
+# PNG/WebP/GIF can't be decoded at a reduced size like JPEG: a 30-megapixel PNG takes ~120 MB as RGBA and
+# twice that while converting. An OpenAI page's giant PNG ran the 512 MB service out of memory, 21 Dec 2026.
+MAX_PIXELS_UNREDUCED = 16_000_000
 WORK_SIDE = 2 * PHOTO_H  # decode target for draft(); JPEG keeps at least this on the short side
 # A picture the TEAM chose (uploaded in «تعديل» or attached to a thread reply) is enlarged up to 4× with
 # LANCZOS + a light sharpen instead of being refused (Razan, 20 Dec 2026: "can't it fix the quality
@@ -85,6 +88,8 @@ def prepare_photo(data: bytes, max_upscale: float = 1.0) -> tuple[bytes, PhotoIn
     try:
         opened = Image.open(io.BytesIO(data))
         if opened.width * opened.height > MAX_PIXELS:
+            raise PhotoError("أبعاد الصورة كبيرة جدًا.")
+        if opened.format != "JPEG" and opened.width * opened.height > MAX_PIXELS_UNREDUCED:
             raise PhotoError("أبعاد الصورة كبيرة جدًا.")
         # Decode big JPEGs at a reduced size: Render's 512 MB instances ran out of memory on 6000px originals.
         opened.draft("RGB", (WORK_SIDE, WORK_SIDE))
@@ -298,7 +303,11 @@ def prepare_logo(data: bytes) -> bytes:
     """Trim the transparent or white margin around a logo so it fills its white box; returns PNG."""
     try:
         opened = Image.open(io.BytesIO(data))
+        if opened.width * opened.height > MAX_PIXELS_UNREDUCED:
+            raise PhotoError("الشعار كبير جدًا.")
         opened.load()
+    except PhotoError:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise PhotoError("تعذّر فتح الشعار. استخدم ملف PNG أو JPG.") from exc
     img: Image.Image = opened.convert("RGBA")
