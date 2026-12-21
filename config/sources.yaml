@@ -173,6 +173,13 @@ social:                          # Social media scan through Monid (monid.ai), p
       - JahezApp
       - stcpay_ksa
       - PIF_ar
+      # busy Saudi news accounts (Razan, 21 Dec 2026): last, in the smallest search, so they crowd out
+      # few of the brands above
+      - SaudiNews50       # أخبار السعودية
+      - AZK_SA            # عبدالله الخميس
+      - Helyyil           # هليل
+      - Argaam            # أرقام
+      - aleqtisadiah      # الاقتصادية
 
 extend:                          # PENDING DECISION: sector monitor on extend's social-listening platform
   monitors: []                   # e.g. a "Saudi marketing & comms sector" keyword monitor
