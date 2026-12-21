@@ -46,6 +46,7 @@ from newsroom.db.models import SnapPostRow
 from newsroom.llm import LLMError, LLMProtocol
 from newsroom.schemas import RawItemIn
 from newsroom.snapchat.design import LEAN_CHROMIUM_ARGS
+from newsroom.snapchat.fetch import CappedClient
 from newsroom.snapchat.photos import (
     PHOTO_H,
     PHOTO_W,
@@ -1240,6 +1241,6 @@ def default_deps(config: Config, opts: AgentOpts, llm: LLMProtocol, monid_api_ke
     return AgentDeps(
         llm=llm,
         collectors=build_snap_collectors(config, opts, monid_api_key),
-        http=httpx.Client(timeout=25.0, follow_redirects=True, headers=BROWSER_HEADERS),
+        http=CappedClient(timeout=25.0, follow_redirects=True, headers=BROWSER_HEADERS),
         library=LogoLibrary.load(),
     )
