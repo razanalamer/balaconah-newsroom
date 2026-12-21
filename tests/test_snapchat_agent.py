@@ -391,3 +391,46 @@ def test_film_posts_find_and_show_the_poster() -> None:
     assert llm.asked == 1  # the landscape still is never a poster, so Claude isn't asked about it
     out = Image.open(io.BytesIO(ag.with_poster(got[0])))  # the poster alone, over a blur of itself
     assert out.size[0] >= 1000
+
+
+def test_logo_search_falls_back_to_a_wikipedia_search_and_commons() -> None:
+    """Razan, 21 Dec 2026: the bot missed Sami Electronics' logo, which is easy to find."""
+    import io as _io
+
+    import httpx as _httpx
+    from PIL import Image as _Image
+
+    buf = _io.BytesIO()
+    _Image.new("RGB", (600, 300), (20, 40, 120)).save(buf, format="PNG")
+    png = buf.getvalue()
+
+    def answer(req: _httpx.Request) -> _httpx.Response:
+        if req.url.host == "commons.wikimedia.org" and req.url.path == "/w/api.php":
+            return _httpx.Response(
+                200, json={"query": {"search": [{"title": "File:Sami Electronics logo.png"}]}}
+            )
+        if req.url.host == "commons.wikimedia.org":
+            return _httpx.Response(200, content=png, headers={"content-type": "image/png"})
+        if req.url.host == "en.wikipedia.org" and req.url.params.get("list") == "search":
+            return _httpx.Response(200, json={"query": {"search": []}})
+        return _httpx.Response(404)
+
+    http = _httpx.Client(transport=_httpx.MockTransport(answer), follow_redirects=True)
+    assert ag.logo_for("Sami Electronics", None, ag.LogoLibrary(), http) is not None
+
+
+def test_page_images_reads_next_js_pictures_and_skips_the_site_icon() -> None:
+    """balaconah.com identity pages: og:image is the site's favicon, the logos sit in /_next/image?url=."""
+    from newsroom.snapchat.agent import page_images
+
+    html = (
+        '<meta property="og:image" content="/_next/static/media/favicon-1200.7b193a6e.png">'
+        '<img src="/_next/image?url=%2F_next%2Fstatic%2Fmedia%2Fsearch-icon.svg&amp;w=96&amp;q=75">'
+        '<img src="/_next/image?url=https%3A%2F%2Fimages.ctfassets.net%2Fx%2Fold%2Fimage.png&amp;w=640">'
+        '<img src="/_next/image?url=https%3A%2F%2Fimages.ctfassets.net%2Fx%2Fnew%2Fimage.png&amp;w=640">'
+        '<img src="https://images.ctfassets.net/x/old/image.png">'
+    )
+    assert page_images(html, "https://www.balaconah.com/news/identities/x") == [
+        "https://images.ctfassets.net/x/old/image.png",
+        "https://images.ctfassets.net/x/new/image.png",
+    ]

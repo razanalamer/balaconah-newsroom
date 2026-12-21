@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -84,9 +85,41 @@ def is_praise(text: str) -> bool:
     return 0 < len(words) <= 40 and bool(_PRAISE.match(words))
 
 
-def run_revision(event: dict[str, Any]) -> None:
-    """Run ``newsroom snap revise`` in a child process (it may re-design the post with Chromium)."""
+# One designing child process at a time: two at once (a suggestion and a rebrand pasted a minute apart,
+# 21 Dec 2026) ran Render's 512 MB out of memory, the child was killed and the team got only 👀.
+_ONE_AT_A_TIME = threading.Lock()
+REPLIED = "SLACK_REPLIED"  # printed by the child once it has answered in Slack (see newsroom.cli)
+FALLBACK = (
+    "تعذّر عليّ إكمال هذا الطلب (انقطع العمل قبل أن ينتهي). "
+    "أعد إرسال الرابط أو الرد بعد دقيقة، وسأحاول من جديد."
+)
+
+
+def run_child(cmd: list[str], client: WebClient | None, channel: str, thread_ts: str, event: str) -> None:
+    """Run a ``newsroom snap …`` child process and make sure the team always gets an answer
+    (Razan, 21 Dec 2026: "the bot gives us the eyes and does nothing")."""
     import subprocess
+
+    for attempt in (1, 2):  # a child killed before answering (memory, restart) gets one more try
+        with _ONE_AT_A_TIME:
+            try:
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
+                code, out, err = result.returncode, result.stdout or "", result.stderr or ""
+            except subprocess.TimeoutExpired as exc:
+                code, out, err = -1, str(exc.stdout or ""), "timeout"
+        log.info(event, code=code, attempt=attempt, out=out[-300:], err=err[-500:])
+        if REPLIED in out or code >= 0:
+            break
+    if REPLIED not in out and client is not None:
+        log.warning("snap.child.silent", job=event, code=code)
+        try:
+            client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=FALLBACK)
+        except Exception as exc:  # noqa: BLE001 - nothing more we can do
+            log.warning("snap.child.fallback_failed", error=str(exc)[:200])
+
+
+def run_revision(event: dict[str, Any], client: WebClient | None = None) -> None:
+    """Run ``newsroom snap revise`` in a child process (it may re-design the post with Chromium)."""
     import sys
 
     cmd = [sys.executable, "-m", "newsroom.cli", "snap", "revise", "--channel", str(event["channel"])]
@@ -95,19 +128,51 @@ def run_revision(event: dict[str, Any]) -> None:
     for f in (event.get("files") or [])[:2]:
         if str(f.get("mimetype", "")).startswith("image/") and f.get("url_private_download"):
             cmd += ["--file", str(f["url_private_download"])]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
-    log.info("snap.revise.done", code=result.returncode, out=result.stdout[-300:], err=result.stderr[-500:])
+    run_child(cmd, client, str(event["channel"]), str(event["thread_ts"]), "snap.revise.done")
 
 
-def run_suggestion(url: str, channel: str, ts: str, user: str) -> None:
+def run_suggestion(url: str, channel: str, ts: str, user: str, client: WebClient | None = None) -> None:
     """Run ``newsroom snap suggest`` in a child process, keeping Chromium out of the web service's memory."""
-    import subprocess
     import sys
 
     cmd = [sys.executable, "-m", "newsroom.cli", "snap", "suggest", "--url", url, "--channel", channel]
     cmd += ["--thread-ts", ts, "--user", user]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
-    log.info("snap.suggest.done", code=result.returncode, out=result.stdout[-300:], err=result.stderr[-500:])
+    run_child(cmd, client, channel, ts, "snap.suggest.done")
+
+
+def unanswered_links(client: WebClient, channel: str, since: float) -> list[tuple[str, str, str]]:
+    """Links pasted in the channel since ``since`` that never got an answer from the bot, as
+    (url, ts, user). Render restarts the service when it runs out of memory, and the Slack event that was
+    being handled is lost with it (21 Dec 2026: the lawyers' association rebrand got only 👀)."""
+    resp = client.conversations_history(channel=channel, oldest=f"{since:.6f}", limit=50)
+    out: list[tuple[str, str, str]] = []
+    for m in resp.get("messages") or []:
+        event = {**m, "channel": channel, "channel_type": "group"}
+        links = suggestion_links(event, channel)
+        if not links:
+            continue
+        if int(m.get("reply_count") or 0) > 0:
+            replies = (
+                client.conversations_replies(channel=channel, ts=m["ts"], limit=50).get("messages") or []
+            )
+            if any(r.get("bot_id") for r in replies if r.get("ts") != m["ts"]):
+                continue
+        out.append((links[0], str(m["ts"]), str(m.get("user", ""))))
+    return sorted(out, key=lambda x: float(x[1]))
+
+
+def catch_up(client: WebClient, channel: str, hours: float = 3.0) -> None:
+    """On start-up, design every recent suggestion that was left unanswered."""
+    import time
+
+    try:
+        todo = unanswered_links(client, channel, time.time() - hours * 3600)
+    except Exception as exc:  # noqa: BLE001 - catching up is best effort
+        log.warning("snap.catch_up.failed", error=str(exc)[:200])
+        return
+    log.info("snap.catch_up", found=len(todo))
+    for url, ts, user in todo:
+        run_suggestion(url, channel, ts, user, client)
 
 
 def build_app(
@@ -223,7 +288,7 @@ def build_app(
                 client.reactions_add(channel=event["channel"], timestamp=event["ts"], name="eyes")
             except Exception as exc:  # noqa: BLE001 - the 👀 is only a courtesy
                 log.warning("snap.revise.no_reaction", error=str(exc)[:200])
-            run_revision(event)
+            run_revision(event, client)
             return
         links = suggestion_links(event, snap_channel)
         if not links:
@@ -233,7 +298,7 @@ def build_app(
         except Exception as exc:  # noqa: BLE001 - the 👀 is only a courtesy
             log.warning("snap.suggest.no_reaction", error=str(exc)[:200])
         for url in links:
-            run_suggestion(url, str(event["channel"]), str(event["ts"]), str(event.get("user", "")))
+            run_suggestion(url, str(event["channel"]), str(event["ts"]), str(event.get("user", "")), client)
 
     @app.view(REJECT_CALLBACK)
     def save_rejection(ack: Ack, body: dict[str, Any], client: WebClient) -> None:
@@ -271,6 +336,9 @@ def serve() -> None:
 
     port = int(os.environ.get("PORT", "10000"))
     log.info("snap.server.start", port=port)
+    channel = env.slack_snapchat_channel
+    if channel and channel.startswith(("C", "G")):
+        threading.Thread(target=catch_up, args=(app.client, channel), daemon=True).start()
     make_server("0.0.0.0", port, wsgi, server_class=Server).serve_forever()
 
 

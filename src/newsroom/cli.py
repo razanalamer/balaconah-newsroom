@@ -29,6 +29,9 @@ from newsroom.orchestration.editor_in_chief import EditorInChief, RunDeps, build
 from newsroom.publishing.slack import SlackPublisher
 
 RIYADH = ZoneInfo("Asia/Riyadh")
+# Printed by `snap suggest` / `snap revise` once they have answered in Slack; the web service posts a
+# fallback message when a child process ends without it (killed, timed out, crashed early).
+REPLIED = "SLACK_REPLIED"
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 sources_app = typer.Typer(no_args_is_help=True)
@@ -426,9 +429,10 @@ def snap_suggest(
         with session_scope() as s:
             ready = prepare_suggestion(s, config, opts, deps, url, today)
             send_suggestion(s, client, channel, thread_ts, ready.post, user, today)
-        typer.echo(f"suggestion posted: {ready.post.headline}")
+        typer.echo(f"suggestion posted: {ready.post.headline}\n{REPLIED}")
     except (SuggestionError, PhotoError) as exc:
         client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=f"لم أصمّم هذا الاقتراح: {exc}")
+        typer.echo(REPLIED)
         raise typer.Exit(code=1) from exc
     except Exception as exc:
         client.chat_postMessage(
@@ -436,7 +440,11 @@ def snap_suggest(
             thread_ts=thread_ts,
             text="حدث خطأ أثناء تصميم هذا الاقتراح. حاول مرة أخرى بعد قليل.",
         )
+        typer.echo(REPLIED)
         raise exc
+    finally:  # the 👀 means "working on it": take it off once done, whatever happened
+        with contextlib.suppress(Exception):
+            client.reactions_remove(channel=channel, timestamp=thread_ts, name="eyes")
 
 
 @snap_app.command("revise")
@@ -471,6 +479,7 @@ def snap_revise(
 
     def say(message: str) -> None:
         client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=message)
+        typer.echo(REPLIED)
 
     config = load_config(env=env)
     opts = load_agent_opts()
@@ -487,7 +496,7 @@ def snap_revise(
             say(f"لم أصمّم هذا الاقتراح: {exc}")
             raise typer.Exit(code=1) from exc
         send_suggestion(s, client, channel, thread_ts, ready.post, suggested_by, today)
-        typer.echo(f"suggestion posted on retry: {ready.post.headline}")
+        typer.echo(f"suggestion posted on retry: {ready.post.headline}\n{REPLIED}")
 
     try:
         with session_scope() as s:
@@ -520,8 +529,14 @@ def snap_revise(
                         call(channel=channel, timestamp=ts, name=name)
                     except Exception:  # noqa: BLE001, S112 - reactions are only a courtesy
                         continue
-                if plan.reply.strip() and not plan.is_praise:
+                if plan.is_praise:
+                    typer.echo(REPLIED)
+                elif plan.reply.strip():
                     say(plan.reply.strip())
+                else:  # never silent (Razan, 21 Dec 2026: "the bot gives us the eyes and does nothing")
+                    say(
+                        "وصلتني ملاحظتك 👍 إذا تبي تعديلًا، اكتبه بوضوح، مثل: «غيّر الصورة» أو «اختصر العنوان»."
+                    )
                 typer.echo("not an edit request")
                 return
             req = EditRequest(
@@ -535,7 +550,11 @@ def snap_revise(
             )
             apply_edit(s, client, req)
             reply_with_design(client, row, channel, thread_ts, f"✅ {plan.reply}")
-        typer.echo(f"revised post {row.id}")
+            with contextlib.suppress(Exception):
+                client.reactions_remove(channel=channel, timestamp=ts, name="eyes")
+        typer.echo(f"revised post {row.id}\n{REPLIED}")
+    except typer.Exit:  # already answered in the thread (a refused retry): don't add an error message
+        raise
     except (RevisionError, PhotoError) as exc:
         say(f"لم أعدّل المنشور: {exc}")
         raise typer.Exit(code=1) from exc
