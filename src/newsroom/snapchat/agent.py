@@ -203,7 +203,14 @@ class Candidate:
 
 def build_snap_collectors(config: Config, opts: AgentOpts, monid_api_key: str | None) -> list[Collector]:
     out: list[Collector] = []
-    social = build_monid_collector(monid_api_key, opts.social)
+    social_opts = opts.social
+    if opts.use_newsroom_sources and not opts.social.official_accounts.handles:
+        # The newsroom's official X accounts (config/sources.yaml) are read here too: rebrands and launches
+        # often appear only there (Razan, 21 Dec 2026: Monid for Snapchat too).
+        keys = {p.key for p in opts.social.probes}
+        extra = [p for p in config.social.official_accounts.probes() if p.key not in keys]
+        social_opts = opts.social.model_copy(update={"probes": extra + list(opts.social.probes)})
+    social = build_monid_collector(monid_api_key, social_opts)
     if social is not None:
         out.append(social)
     for f in opts.feeds:
