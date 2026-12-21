@@ -240,7 +240,7 @@ social:                          # Social media scan through Monid (monid.ai), p
         max_items: 30
         handles:
           - SaudiNews50       # أخبار السعودية
-          - AZK_SA            # عبدالله الخميس (handle not on Razan's sheet: confirm)
+          - AZK_SA            # عبدالله الخميس (Razan confirmed 21 Dec)
           - AJELNEWS24        # خبر عاجل
           - sabqorg           # سبق
           - sabq3             # سبق عاجل

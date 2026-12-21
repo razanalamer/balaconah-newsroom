@@ -479,6 +479,9 @@ def snap_revise(
 
     def say(message: str) -> None:
         client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=message)
+        # an answered reply never keeps 👀: the watchdog would take it as lost and run it again
+        with contextlib.suppress(Exception):  # reactions are only a courtesy
+            client.reactions_remove(channel=channel, timestamp=ts, name="eyes")
         typer.echo(REPLIED)
 
     config = load_config(env=env)

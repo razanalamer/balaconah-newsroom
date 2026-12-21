@@ -99,3 +99,42 @@ def test_a_reply_still_showing_the_bots_eyes_is_picked_up_again() -> None:
     got = server.stuck_replies(Client(), "C1", "UBOT", 0.0, 480.0)  # type: ignore[arg-type]
     assert [e["ts"] for e in got] == [old]
     assert got[0]["thread_ts"] == "1.0" and got[0]["channel"] == "C1"
+
+
+def test_watchdog_never_reruns_an_answered_reply_a_compliment_or_a_reply_twice() -> None:
+    """21 Dec 2026: Muath's «دور أنت» (answered the day before, 👀 left on) was re-run every 10 minutes."""
+    import time
+
+    from newsroom.snapchat import server
+
+    now = time.time()
+    answered, praise, lost = (f"{now - s:.6f}" for s in (3000, 2900, 2800))
+    eyes = [{"name": "eyes", "users": ["UBOT"]}]
+    removed: list[str] = []
+
+    class Client:
+        def conversations_history(self, **kw: object) -> dict[str, object]:
+            return {"messages": [{"ts": "1.0", "reply_count": 5, "user": "U1", "text": "x"}]}
+
+        def conversations_replies(self, **kw: object) -> dict[str, object]:
+            return {
+                "messages": [
+                    {"ts": "1.0", "user": "U1", "text": "x"},
+                    {"ts": answered, "user": "U1", "text": "دور أنت", "reactions": eyes},
+                    {"ts": f"{now - 2950:.6f}", "bot_id": "B1", "text": "post"},  # answers it
+                    {"ts": praise, "user": "U1", "text": "شاطر", "reactions": eyes},
+                    {"ts": lost, "user": "U1", "text": "غيّر الصورة", "reactions": eyes},
+                ]
+            }
+
+        def reactions_remove(self, **kw: object) -> None:
+            removed.append(str(kw["timestamp"]))
+
+    client = Client()
+    got = server.stuck_replies(client, "C1", "UBOT", now - 3 * 3600, 480.0)  # type: ignore[arg-type]
+    assert [e["ts"] for e in got] == [lost]
+    assert removed == [answered, praise]  # stale 👀 cleared, nothing re-run
+    again = server.stuck_replies(client, "C1", "UBOT", now - 3 * 3600, 480.0)  # type: ignore[arg-type]
+    assert again == [] and removed[-1] == lost  # a reply is re-run at most once
+    old = server.stuck_replies(client, "C1", "UBOT", now - 60, 0.0)  # type: ignore[arg-type]
+    assert old == []  # only the last 3 hours are looked at
