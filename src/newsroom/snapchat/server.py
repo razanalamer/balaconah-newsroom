@@ -95,9 +95,23 @@ FALLBACK = (
 )
 
 
-def run_child(cmd: list[str], client: WebClient | None, channel: str, thread_ts: str, event: str) -> None:
+_IN_FLIGHT: set[str] = set()  # ts of the Slack messages being handled right now (the watchdog skips them)
+
+
+def run_child(
+    cmd: list[str], client: WebClient | None, channel: str, thread_ts: str, event: str, ts: str = ""
+) -> None:
     """Run a ``newsroom snap …`` child process and make sure the team always gets an answer
     (Razan, 21 Dec 2026: "the bot gives us the eyes and does nothing")."""
+    key = ts or thread_ts
+    _IN_FLIGHT.add(key)
+    try:
+        _run_child(cmd, client, channel, thread_ts, event)
+    finally:
+        _IN_FLIGHT.discard(key)
+
+
+def _run_child(cmd: list[str], client: WebClient | None, channel: str, thread_ts: str, event: str) -> None:
     import subprocess
 
     for attempt in (1, 2):  # a child killed before answering (memory, restart) gets one more try
@@ -128,7 +142,9 @@ def run_revision(event: dict[str, Any], client: WebClient | None = None) -> None
     for f in (event.get("files") or [])[:2]:
         if str(f.get("mimetype", "")).startswith("image/") and f.get("url_private_download"):
             cmd += ["--file", str(f["url_private_download"])]
-    run_child(cmd, client, str(event["channel"]), str(event["thread_ts"]), "snap.revise.done")
+    run_child(
+        cmd, client, str(event["channel"]), str(event["thread_ts"]), "snap.revise.done", str(event["ts"])
+    )
 
 
 def run_suggestion(url: str, channel: str, ts: str, user: str, client: WebClient | None = None) -> None:
@@ -161,8 +177,8 @@ def unanswered_links(client: WebClient, channel: str, since: float) -> list[tupl
     return sorted(out, key=lambda x: float(x[1]))
 
 
-def catch_up(client: WebClient, channel: str, hours: float = 3.0) -> None:
-    """On start-up, design every recent suggestion that was left unanswered."""
+def catch_up(client: WebClient, channel: str, hours: float = 3.0, min_age: float = 0.0) -> None:
+    """Design every recent suggestion that was left unanswered (on start-up, then by the watchdog)."""
     import time
 
     try:
@@ -170,9 +186,62 @@ def catch_up(client: WebClient, channel: str, hours: float = 3.0) -> None:
     except Exception as exc:  # noqa: BLE001 - catching up is best effort
         log.warning("snap.catch_up.failed", error=str(exc)[:200])
         return
+    todo = [t for t in todo if t[1] not in _IN_FLIGHT and time.time() - float(t[1]) >= min_age]
     log.info("snap.catch_up", found=len(todo))
     for url, ts, user in todo:
         run_suggestion(url, channel, ts, user, client)
+
+
+def stuck_replies(
+    client: WebClient, channel: str, bot_user: str, since: float, min_age: float
+) -> list[dict[str, Any]]:
+    """Replies in post threads that still carry the bot's 👀 (it is removed once answered) and are old
+    enough to be finished: the job behind them was lost. Returned as message events for ``run_revision``."""
+    import time
+
+    out: list[dict[str, Any]] = []
+    history = client.conversations_history(channel=channel, oldest=f"{since:.6f}", limit=50)
+    for m in history.get("messages") or []:
+        if int(m.get("reply_count") or 0) == 0:
+            continue
+        replies = client.conversations_replies(channel=channel, ts=m["ts"], limit=100).get("messages") or []
+        for r in replies:
+            if r.get("ts") == m["ts"] or r.get("bot_id") or r.get("ts") in _IN_FLIGHT:
+                continue
+            if time.time() - float(r["ts"]) < min_age:
+                continue
+            eyes = [x for x in r.get("reactions") or [] if x.get("name") == "eyes"]
+            if eyes and bot_user in (eyes[0].get("users") or []):
+                event = {**r, "channel": channel, "channel_type": "group", "thread_ts": m["ts"]}
+                if edit_reply(event, channel):
+                    out.append(event)
+    return out
+
+
+def watchdog(client: WebClient, channel: str, every: float = 600.0, min_age: float = 480.0) -> None:
+    """Every 10 minutes, answer what was left hanging: links with no reply and thread replies still
+    showing 👀 (Razan, 21 Dec 2026: "I don't want to come to you with the same issue every time")."""
+    import time
+
+    try:
+        bot_user = str(client.auth_test().get("user_id") or "")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("snap.watchdog.auth_failed", error=str(exc)[:200])
+        bot_user = ""
+    while True:
+        time.sleep(every)
+        catch_up(client, channel, hours=3.0, min_age=min_age)
+        if not bot_user:
+            continue
+        try:
+            stuck = stuck_replies(client, channel, bot_user, time.time() - 3 * 86400, min_age)
+        except Exception as exc:  # noqa: BLE001 - best effort, try again next round
+            log.warning("snap.watchdog.failed", error=str(exc)[:200])
+            continue
+        if stuck:
+            log.warning("snap.watchdog.stuck_replies", found=len(stuck))
+        for event in stuck:
+            run_revision(event, client)
 
 
 def build_app(
@@ -339,6 +408,7 @@ def serve() -> None:
     channel = env.slack_snapchat_channel
     if channel and channel.startswith(("C", "G")):
         threading.Thread(target=catch_up, args=(app.client, channel), daemon=True).start()
+        threading.Thread(target=watchdog, args=(app.client, channel), daemon=True).start()
     make_server("0.0.0.0", port, wsgi, server_class=Server).serve_forever()
 
 

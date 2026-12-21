@@ -229,6 +229,20 @@ def before_after(data: bytes) -> bytes:
     return out.getvalue()
 
 
+def visible_photo(photo: bytes, side: int = 768) -> bytes:
+    """What readers will actually see of a prepared photo: the template's ``background-size: cover`` crop
+    to 1080×1150, centred, as a small JPEG. Photo checks look at this, so words the crop cuts are caught."""
+    img = Image.open(io.BytesIO(photo)).convert("RGB")
+    scale = max(PHOTO_W / img.width, PHOTO_H / img.height)
+    cw, ch = PHOTO_W / scale, PHOTO_H / scale
+    left, top = (img.width - cw) / 2, (img.height - ch) / 2
+    img = img.crop((round(left), round(top), round(left + cw), round(top + ch)))
+    img.thumbnail((side, side), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=85)
+    return out.getvalue()
+
+
 def preview_jpeg(photo: bytes, side: int = 768) -> bytes:
     """A small JPEG of the whole photo, enough for Claude to see who or what it shows."""
     img = Image.open(io.BytesIO(photo)).convert("RGB")

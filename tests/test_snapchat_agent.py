@@ -434,3 +434,26 @@ def test_page_images_reads_next_js_pictures_and_skips_the_site_icon() -> None:
         "https://images.ctfassets.net/x/old/image.png",
         "https://images.ctfassets.net/x/new/image.png",
     ]
+
+
+def test_photo_with_cut_off_writing_is_refused_even_when_it_is_the_links_own() -> None:
+    """Razan, 21 Dec 2026: never a main picture whose text is not fully visible."""
+
+    class LLM:
+        def parse(self, **kw: object) -> ag.PhotoCheck:
+            return ag.PhotoCheck(has_text=False, unnamed_person=False, text_cut_off=True)
+
+    photo = jpeg(1600, 1200)
+    assert ag.photo_rejected(LLM(), None, photo, headline="h", caption="c", own_photo=True)  # type: ignore[arg-type]
+
+
+def test_photo_check_sees_the_photo_as_it_will_be_cropped() -> None:
+    from newsroom.snapchat.photos import visible_photo
+
+    img = Image.new("RGB", (2400, 1150), (0, 0, 255))
+    img.paste((255, 0, 0), (1000, 0, 1400, 1150))  # only the centre survives the crop to 1080×1150
+    out = io.BytesIO()
+    img.save(out, format="JPEG")
+    seen = Image.open(io.BytesIO(visible_photo(out.getvalue())))
+    assert abs(seen.width / seen.height - 1080 / 1150) < 0.01
+    assert seen.getpixel((seen.width // 2, seen.height // 2))[0] > 200
