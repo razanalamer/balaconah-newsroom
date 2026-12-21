@@ -88,7 +88,7 @@ social:                          # Social media scan through Monid (monid.ai), p
                                  # topic spreading on TikTok/Instagram/X counts on its first day.
                                  # Prices are Monid's listed prices (Dec 2026). Inputs follow `monid inspect`.
   enabled: true
-  max_usd_per_run: 1.00          # hard stop per run (≈ $22/month at most on 22 working days)
+  max_usd_per_run: 2.50          # hard stop per run; 21 X searches at most (Razan 21 Dec: top up if needed)
   max_usd_per_call: 0.10         # Monid refuses, unbilled, any call estimated above this
   min_engagement: 20             # likes + comments + shares; drops posts nobody reacted to
   probes:
@@ -173,13 +173,129 @@ social:                          # Social media scan through Monid (monid.ai), p
       - JahezApp
       - stcpay_ksa
       - PIF_ar
-      # busy Saudi news accounts (Razan, 21 Dec 2026): last, in the smallest search, so they crowd out
-      # few of the brands above
-      - SaudiNews50       # أخبار السعودية
-      - AZK_SA            # عبدالله الخميس
-      - Helyyil           # هليل
-      - Argaam            # أرقام
-      - aleqtisadiah      # الاقتصادية
+    # Razan's list «حسابات الأخبار على إكس» (21 Dec 2026, handles checked on X that day) and similar
+    # accounts. Busy accounts share a search with only a few others so they don't hide the quiet ones;
+    # the groups run in this order, so the run budget cuts the general-news ones first.
+    groups:
+      - name: marketing_platforms       # ad, brand-identity and platform news: Balaconah's core
+        per_call: 8
+        max_items: 40
+        handles:
+          - Helyyil           # هليّل
+          - adssplus          # أدزبلس
+          - CampaignME
+          - CommunicateME
+          - ArabAd_mag        # quiet since 2025 (sheet note): costs nothing while silent
+          - Cannes_Lions
+          - avstorm           # Andreas Storm: new identities
+          - brrranding
+          - bpandopinion      # Richard Baird's identity reviews (opinion)
+          - abduzeedo
+          - CreativeBloq
+          - designtaxi
+          - adsoftheworld
+          - LBBOnline
+          - adage
+          - Adweek
+          - TheDrum
+          - MarketingWeekEd
+          - Campaignmag
+          - marketingdive
+          - Digiday
+          - prweekuknews
+          - FastCompany
+          - socialmedia2day
+          - MetaNewsroom
+          - mosseri           # Instagram's head
+          - XBusiness
+          - MattNavarra
+          - alex193a          # features still in testing: not confirmed news
+          - aitnews           # البوابة التقنية
+          - TechCrunch
+          - verge
+          # similar accounts already read by the Snapchat watch list
+          - wasmenia          # وصمة
+          - logohut
+      - name: saudi_official            # government news, market filings, media regulators
+        per_call: 7
+        max_items: 40
+        handles:
+          - SPAregions        # واس العام
+          - SPAeconomic       # واس الاقتصادي
+          - SPAqualitylife    # واس جودة الحياة
+          - SPA_Spor          # واس الرياضي
+          - CGCSaudi          # مركز التواصل الحكومي
+          - SaudiYaqeen       # يقين
+          - Stats_Saudi       # الهيئة العامة للإحصاء
+          - SaudiCMA          # هيئة السوق المالية
+          - tadawul           # تداول السعودية
+          - TadawulFeed       # أخبار تداول
+          - media_ksa         # وزارة الإعلام
+          - spokesman_media   # المتحدث الرسمي لوزارة الإعلام
+          - Gmedia_SA         # الهيئة العامة لتنظيم الإعلام
+          - SBAgovSA          # هيئة الإذاعة والتلفزيون
+          - SaudiDecisions    # القرارات السعودية
+      - name: saudi_media               # Saudi papers, channels and breaking-news accounts (busy)
+        per_call: 5
+        max_items: 30
+        handles:
+          - SaudiNews50       # أخبار السعودية
+          - AZK_SA            # عبدالله الخميس (handle not on Razan's sheet: confirm)
+          - AJELNEWS24        # خبر عاجل
+          - sabqorg           # سبق
+          - sabq3             # سبق عاجل
+          - OKAZ_online       # عكاظ
+          - okaz_brk          # عكاظ عاجل
+          - AlRiyadh          # الرياض
+          - ajlnews           # عاجل
+          - Akhbaar24         # أخبار 24
+          - alekhbariyatv     # الإخبارية
+          - alekhbariyaNews   # الإخبارية: آخر الأخبار
+          - saudiatv          # قناة السعودية
+          - arabnews
+          - AlArabiya_KSA     # العربية السعودية
+          - AsharqNewsKSA     # الشرق للأخبار: السعودية
+      - name: business                  # Saudi and Gulf business news (busy)
+        per_call: 5
+        max_items: 30
+        handles:
+          - Argaam            # أرقام
+          - aleqtisadiah      # الاقتصادية
+          - AsharqbKSA        # الشرق بلومبرق: السعودية
+          - AlArabiyaBN_KSA   # العربية Business: السعودية
+          - ArabNewsBiz
+          - WamdaME           # ومضة
+          - ForbesME
+          - AB_Arabic         # أريبيان بزنس
+          - ArabianBusiness
+          - agbinews
+          - AsharqBusiness    # الشرق بلومبرق
+          - CNNBusinessAr
+          - AlArabiya_Bn      # العربية Business
+          - SNABusiness       # اقتصاد سكاي نيوز عربية
+      - name: general_news              # regional and world news, last: the budget cuts these first
+        per_call: 7
+        max_items: 25
+        handles:
+          - AlArabiya_Brk
+          - AsharqNewsBrk
+          - SkyNewsArabia_B
+          - bbcarabicalerts
+          - AlArabiya
+          - AsharqNews
+          - aawsat_News       # الشرق الأوسط
+          - skynewsarabia
+          - BBCArabic
+          - cnnarabic
+          - AFPar
+          - AFPfactMENA       # في ميزان فرانس برس
+          - Reuters
+          - AP
+          - AFP
+          - BBCBreaking
+          - cnnbrk
+          - business          # Bloomberg
+          - FT
 
 extend:                          # PENDING DECISION: sector monitor on extend's social-listening platform
   monitors: []                   # e.g. a "Saudi marketing & comms sector" keyword monitor
