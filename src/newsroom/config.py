@@ -235,6 +235,7 @@ class SocialOpts(BaseModel):
     enabled: bool = False
     max_usd_per_run: float = 1.0  # hard stop: no new call once this is spent
     max_usd_per_call: float = 0.10  # sent to Monid as maxCost; a pricier call is refused unbilled
+    workers: int = 6  # probes run at the same time (each X search waits up to 2 minutes on Monid)
     min_engagement: int = 0  # drop posts with fewer likes + comments + shares
     probes: list[SocialProbe] = Field(default_factory=list)
     official_accounts: WatchAccounts = WatchAccounts()

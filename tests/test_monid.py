@@ -289,3 +289,29 @@ def test_shipped_watch_list_has_no_duplicates_and_fits_the_budget() -> None:
     ]
     assert len(handles) == len(set(handles))
     assert len(probes) * config.social.max_usd_per_call <= config.social.max_usd_per_run
+
+
+def test_probes_run_at_the_same_time_and_keep_their_order() -> None:
+    """21 X searches one after another took the 18:00 Snapchat send past 15 minutes (21 Dec 2026)."""
+    import threading
+
+    barrier = threading.Barrier(3, timeout=5)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        barrier.wait()  # only passes if three calls are in flight together
+        text = (
+            body["input"]["body"]["searchTerms"][0] if "searchTerms" in body["input"].get("body", {}) else "t"
+        )
+        return httpx.Response(200, json=completed([{"id": text, "text": text, "likeCount": 99}]))
+
+    probes = [X.model_copy(update={"key": f"p{i}"}) for i in range(3)]
+    probes = [
+        p.model_copy(update={"input": {"body": {"searchTerms": [f"q{i}"], "maxItems": 5}}})
+        for i, p in enumerate(probes)
+    ]
+    collector, sent = make_collector(handler, probes=probes, workers=3)
+    items = collector.collect(SINCE)
+    assert len(sent) == 3
+    assert [r.key for r in collector.reports] == ["p0", "p1", "p2"]
+    assert [i.title or i.summary for i in items][:3] != []

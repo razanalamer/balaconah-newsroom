@@ -895,11 +895,59 @@ def commons_logo(name: str, http: httpx.Client) -> bytes | None:
     return None
 
 
-def find_logo(pick: SnapPick, library: LogoLibrary, http: httpx.Client) -> bytes | None:
+class LogoCheck(BaseModel):
+    is_the_logo: bool = Field(
+        description="True only when the image is the logo (wordmark or symbol) of the named company itself: "
+        "not another brand's logo, a product, a screenshot, a banner or a photo."
+    )
+
+
+def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str) -> bool:
+    """Ask Claude whether a found logo really is that company's (21 Dec 2026: the SADAFCO post showed
+    a Mövenpick logo and a screenshot thumbnail found on the companies' websites)."""
+    try:
+        png = io.BytesIO()
+        Image.open(io.BytesIO(logo)).convert("RGBA").save(png, "PNG")
+        data = base64.standard_b64encode(png.getvalue()).decode()
+        check = llm.parse(
+            agent="snapchat_photo_check",
+            system=["You check brand logos for a news publisher. Answer only about the image you are given."],
+            user=[
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
+                {"type": "text", "text": f"Is this image the logo of «{name}»?"},
+            ],
+            output_model=LogoCheck,
+            session=session,
+            run_id=None,
+        )
+    except Exception as exc:  # noqa: BLE001 - an unchecked logo is not used
+        log.warning("snap.agent.logo_check_failed", error=str(exc)[:200])
+        return False
+    if not check.is_the_logo:
+        log.info("snap.agent.wrong_logo", company=name[:80])
+    return check.is_the_logo
+
+
+def find_logo(
+    pick: SnapPick,
+    library: LogoLibrary,
+    http: httpx.Client,
+    is_logo: Callable[[bytes, str], bool] | None = None,
+) -> bytes | None:
     """The single company's logo, or a row of every company's logo for a story about 2-4 of them
-    (Razan, 19 Dec 2026). A row is only used when every logo was found: a row with a gap looks wrong."""
+    (Razan, 19 Dec 2026). A row is only used when every logo was found: a row with a gap looks wrong.
+    With ``is_logo``, every logo not from the shipped library is checked to be that company's."""
+
+    def one(name: str | None, domain: str | None) -> bytes | None:
+        if library.find(name, domain) is not None:  # the shipped library is checked by hand
+            return library.find(name, domain)
+        logo = logo_for(name, domain, library, http)
+        if logo is not None and is_logo is not None and not is_logo(logo, name or domain or ""):
+            return None
+        return logo
+
     if len(pick.companies) >= 2:
-        logos = [logo_for(c.name_en, c.domain, library, http) for c in pick.companies[:4]]
+        logos = [one(c.name_en, c.domain) for c in pick.companies[:4]]
         found = [lg for lg in logos if lg is not None]
         if len(found) == len(logos):
             try:
@@ -910,7 +958,7 @@ def find_logo(pick: SnapPick, library: LogoLibrary, http: httpx.Client) -> bytes
         return None
     if not pick.single_company:
         return None
-    return logo_for(pick.company_name_en, pick.company_domain, library, http)
+    return one(pick.company_name_en, pick.company_domain)
 
 
 POSTER_PROMPT = (
@@ -1085,9 +1133,26 @@ def prepare_posts(
         except Exception as exc:  # noqa: BLE001
             log.info("snap.agent.page_failed", ref=pick.ref, error=str(exc)[:200])
             continue
+        searched: list[str] | None = None
+
+        def more_photos(
+            pick: SnapPick = pick, item: RawItemIn = item, skip: list[str] = photo_urls
+        ) -> list[str]:
+            """Photos from other articles about the same story (Bing News), searched once and only when
+            the link's own photos fail: a story is not dropped for its first photo (Razan, 21 Dec 2026:
+            5 posts at 18:00 against a 15-a-day minimum)."""
+            nonlocal searched
+            if searched is None:
+                from newsroom.snapchat.suggest import more_photo_urls
+
+                searched = more_photo_urls(pick.title_work or item.title or pick.headline, deps.http, skip)
+            return searched
+
         poster: tuple[bytes, str] | None = None
         if pick.title_work:
             poster = find_poster(photo_urls, pick.title_work, deps.http, deps.llm, session)
+            if poster is None:
+                poster = find_poster(more_photos(), pick.title_work, deps.http, deps.llm, session)
             if poster is None:  # a film/show post must show its real poster (Razan, 19 Dec 2026)
                 log.info("snap.agent.no_poster", ref=pick.ref, title=pick.title_work)
                 continue
@@ -1128,6 +1193,15 @@ def prepare_posts(
                 ),
             )
         )
+        if poster is None and got is None:  # the link's own photo, moved below the top band
+            reject = partial(photo_rejected, deps.llm, session, headline=pick.headline, caption=pick.caption)
+            got = lowered_photo(photo_urls, deps.http, reject=reject)
+            if got is None:  # then photos of the same story from other articles
+                got = best_photo(
+                    more_photos(), deps.http, opts.max_photo_upscale, reject=partial(reject, story_only=True)
+                )
+            if got is not None:
+                log.info("snap.agent.fallback_photo", ref=pick.ref, url=got[1][:200])
         if poster is not None:
             photo, photo_url = with_poster(poster[0]), poster[1]
         elif got is None:
@@ -1135,7 +1209,7 @@ def prepare_posts(
             continue
         else:
             photo, photo_url = got
-        logo = find_logo(pick, deps.library, deps.http)
+        logo = find_logo(pick, deps.library, deps.http, partial(logo_is, deps.llm, session))
         out.append(
             Prepared(
                 post=OutgoingPost(

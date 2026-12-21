@@ -273,33 +273,62 @@ class MonidCollector:
     def collect_probe(
         self, client: httpx.Client, probe: SocialProbe, since: datetime, run_tag: str
     ) -> list[RawItemIn]:
+        kept, cost = self._probe(client, probe, since, run_tag)
+        self.spent_usd += cost
+        self.reports.append(ProbeReport(probe.key, "ok", len(kept), cost))
+        return kept
+
+    def _probe(
+        self, client: httpx.Client, probe: SocialProbe, since: datetime, run_tag: str
+    ) -> tuple[list[RawItemIn], float]:
         data = self._run(client, probe, run_tag, since)
         cost = reported_cost_usd(data)
-        self.spent_usd += cost
         items = [it for rec in self._records(data) if (it := to_item(rec, probe)) is not None]
         items = [i for i in items if i.published_at is None or i.published_at >= since]
         floor = self.opts.min_engagement if probe.min_engagement is None else probe.min_engagement
         items = [i for i in items if _score(i) >= floor]
         items.sort(key=_score, reverse=True)
-        kept = items[: probe.max_items]
-        self.reports.append(ProbeReport(probe.key, "ok", len(kept), cost))
-        return kept
+        return items[: probe.max_items], cost
 
     def collect(self, since: datetime) -> list[RawItemIn]:
-        out: list[RawItemIn] = []
+        """Runs the probes ``opts.workers`` at a time: one after another, 21 X searches took the 18:00
+        Snapchat send past 15 minutes (21 Dec 2026). Each started call reserves ``max_usd_per_call`` so
+        calls in flight never take the run past its budget; results keep the probes' order."""
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
         run_tag = f"newsroom-{since:%Y%m%d%H}"
-        with self._client() as client:
-            for probe in self.opts.probes:
-                if self.spent_usd + self.opts.max_usd_per_call > self.opts.max_usd_per_run:
-                    self.reports.append(ProbeReport(probe.key, "skipped", error="run budget reached"))
+        lock = threading.Lock()
+        reserved = [0.0]
+        results: dict[int, list[RawItemIn]] = {}
+        reports: dict[int, ProbeReport] = {}
+
+        def one(i: int, probe: SocialProbe, client: httpx.Client) -> None:
+            with lock:
+                if self.spent_usd + reserved[0] + self.opts.max_usd_per_call > self.opts.max_usd_per_run:
+                    reports[i] = ProbeReport(probe.key, "skipped", error="run budget reached")
                     log.warning("social.budget_reached", spent_usd=round(self.spent_usd, 4), probe=probe.key)
-                    continue
-                try:
-                    out.extend(self.collect_probe(client, probe, since, run_tag))
-                except (MonidError, httpx.HTTPError, ValueError, KeyError) as exc:
-                    err = f"{type(exc).__name__}: {exc}"[:300]
-                    self.reports.append(ProbeReport(probe.key, "failed", error=err))
-                    log.warning("social.probe_failed", probe=probe.key, endpoint=probe.endpoint, error=err)
+                    return
+                reserved[0] += self.opts.max_usd_per_call
+            try:
+                kept, cost = self._probe(client, probe, since, run_tag)
+                with lock:
+                    self.spent_usd += cost
+                results[i] = kept
+                reports[i] = ProbeReport(probe.key, "ok", len(kept), cost)
+            except (MonidError, httpx.HTTPError, ValueError, KeyError) as exc:
+                err = f"{type(exc).__name__}: {exc}"[:300]
+                reports[i] = ProbeReport(probe.key, "failed", error=err)
+                log.warning("social.probe_failed", probe=probe.key, endpoint=probe.endpoint, error=err)
+            finally:
+                with lock:
+                    reserved[0] -= self.opts.max_usd_per_call
+
+        with self._client() as client, ThreadPoolExecutor(max_workers=max(1, self.opts.workers)) as pool:
+            for future in [pool.submit(one, i, p, client) for i, p in enumerate(self.opts.probes)]:
+                future.result()
+        out = [item for i in sorted(results) for item in results[i]]
+        self.reports.extend(reports[i] for i in sorted(reports))
         log.info(
             "social.done",
             items=len(out),

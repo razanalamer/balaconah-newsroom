@@ -277,7 +277,7 @@ def prepare_suggestion(
         company_name_en=copy.company_name_en,
         company_domain=copy.company_domain,
     )
-    logo = ag.find_logo(pick, deps.library, deps.http)
+    logo = ag.find_logo(pick, deps.library, deps.http, partial(ag.logo_is, deps.llm, session))
     source = src.author and f"حساب {src.author} على «X»" or ag._registrable(httpx.URL(src.url).host) or ""
     post = OutgoingPost(
         headline=copy.headline.strip(),

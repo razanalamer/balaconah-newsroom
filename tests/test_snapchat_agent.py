@@ -96,9 +96,15 @@ def test_white_logos_are_refused() -> None:
 
 class FakeLLM:
     def __init__(
-        self, picks: list[ag.SnapPick], text_on_top: bool = False, unnamed_person: bool = False
+        self,
+        picks: list[ag.SnapPick],
+        text_on_top: bool = False,
+        unnamed_person: bool = False,
+        wrong_logo: bool = False,
     ) -> None:
         self.picks = picks
+        self.wrong_logo = wrong_logo
+        self.logo_checks: list[str] = []
         self.user: Any = ""
         self.text_on_top = text_on_top
         self.unnamed_person = unnamed_person
@@ -108,6 +114,9 @@ class FakeLLM:
     def parse(
         self, *, agent: str, system: list[str], user: Any, output_model: Any, session: Any, run_id: Any
     ) -> Any:
+        if agent == "snapchat_photo_check" and output_model is ag.LogoCheck:
+            self.logo_checks.append(user[1]["text"])
+            return ag.LogoCheck(is_the_logo=not self.wrong_logo)
         if agent == "snapchat_photo_check":
             assert [b["type"] for b in user] == ["image", "image", "text"] and output_model is ag.PhotoCheck
             self.checks += 1
@@ -190,6 +199,12 @@ def test_full_run_skips_stories_without_a_good_photo() -> None:
     assert "[1]" in llm.user and "evening" in llm.user
     assert llm.checks == 2  # every published photo was checked (top-band text, unnamed people)
     assert "«كنتاكي» تطلق قائمة جديدة" in llm.check_prompts[0]  # the check sees the post's own copy
+    assert llm.logo_checks == ["Is this image the logo of «NewCo»?"]  # KFC comes from the checked library
+
+    # A logo found on the web that is another brand's is not used (SADAFCO showed Mövenpick, 21 Dec 2026).
+    deps.llm = FakeLLM(picks, wrong_logo=True)
+    out = ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19))  # type: ignore[arg-type]
+    assert [p.logo_found for p in out] == [True, False]
 
     # A photo with text under Snapchat's top buttons is never used (Razan, 19 Dec 2026).
     texty = FakeLLM(picks, text_on_top=True)
@@ -469,3 +484,36 @@ def test_snapchat_reads_the_newsrooms_official_x_accounts_too() -> None:
     assert monid, "Monid runs when its key is set"
     keys = [p.key for p in monid[0].opts.probes]
     assert keys[0].startswith("official_") and "snap_watch" in keys
+
+
+def test_a_story_whose_own_photo_fails_gets_one_from_other_articles() -> None:
+    """21 Dec 2026: 5 posts at 18:00 because every story whose first photo failed was dropped."""
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        if "bing.com" in url:
+            rss = "<rss><channel><item><News:Image>https://img.other.com/big.jpg</News:Image></item></channel></rss>"
+            return httpx.Response(200, text=rss, headers={"content-type": "application/rss+xml"})
+        if url.rstrip("/") == "https://pub.com/tiny":
+            page = '<meta property="og:image" content="https://img.pub.com/tiny.jpg">'
+            return httpx.Response(200, text=page, headers={"content-type": "text/html"})
+        if url == "https://img.pub.com/tiny.jpg":
+            return httpx.Response(200, content=jpeg(400, 300), headers={"content-type": "image/jpeg"})
+        if url == "https://img.other.com/big.jpg":
+            return httpx.Response(200, content=jpeg(1600, 1200), headers={"content-type": "image/jpeg"})
+        return httpx.Response(404)
+
+    picks = [
+        ag.SnapPick(ref=1, headline="مؤشر الفنادق يرتفع", caption="وصف.", region="saudi", kind="business",
+                    single_company=False),
+    ]  # fmt: skip
+    deps = ag.AgentDeps(
+        llm=FakeLLM(picks),
+        collectors=[FakeCollector([item(1, "https://pub.com/tiny", "Hotel occupancy rises")])],
+        http=httpx.Client(transport=httpx.MockTransport(answer), follow_redirects=True),
+        library=ag.LogoLibrary.load(),
+        now=lambda: NOW,
+    )
+    opts = ag.AgentOpts(posts_per_slot={"18:00": 5})
+    out = ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 21))  # type: ignore[arg-type]
+    assert [p.photo_url for p in out] == ["https://img.other.com/big.jpg"]
