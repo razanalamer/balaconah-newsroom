@@ -8,7 +8,7 @@ h1{font-family:var(--font-display);font-weight:900;font-size:60px;line-height:1.
 .cap b{font-weight:600}
 /* Fixed spot, 160px from the bottom and 70px wide (Razan 17 Dec 2026; raised from 120px on 19 Dec). The logo sits a little inside the cautious Snapchat margins (top 192, bottom 340, sides 65) at her request.
    Text never enters the logo column: left 72 + logo 70 + 40 gap = --logo-col (182px). */
-.logo{position:absolute;left:72px;bottom:160px;width:70px;z-index:5}
+.logo{position:absolute;left:72px;bottom:185px;width:70px;z-index:5}
 /* Company logo tile (Razan, 17 Dec 2026): same size for every brand, flush with the photo's bottom-left corner. */
 .co-logo{position:absolute;left:0;bottom:calc(1920px - var(--co-y));width:260px;height:130px;background:#fff;display:flex;align-items:center;justify-content:center;padding:20px 26px;z-index:4}
 .co-logo img{display:block;max-width:100%;max-height:100%;object-fit:contain}

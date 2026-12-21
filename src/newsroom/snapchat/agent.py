@@ -54,8 +54,8 @@ from newsroom.snapchat.photos import (
     logo_row,
     prepare_logo,
     prepare_photo,
-    preview_jpeg,
     top_band,
+    visible_photo,
 )
 from newsroom.snapchat.slack import OutgoingPost
 
@@ -177,6 +177,12 @@ class PhotoCheck(BaseModel):
         default=True,
         description="When the team asked for a particular photo (WISH below): True only if image 2 clearly "
         "shows it (e.g. the named person's face, not a logo or a crowd). True when there is no WISH.",
+    )
+    text_cut_off: bool = Field(
+        default=False,
+        description="True if any writing in image 2 (a headline, slogan, sign, poster title, logo wordmark, "
+        "caption, screenshot) is cut off by the picture's edge or partly hidden, so readers cannot read it "
+        "whole. False when every piece of writing is fully visible, or there is none.",
     )
     about_story: bool = Field(
         default=True,
@@ -309,6 +315,8 @@ WHAT TO PICK (Razan's rules)
 - Pop culture lens: {lens}
 - Prefer stories with a real news photo (a product, a person, an event); skip opinion pieces, listicles,
   market-price tables, crime, politics, war, religion and anything sensitive.
+- Photos: never a main picture whose writing (a headline, slogan, sign, poster title) is cut off or partly
+  hidden; all text in the picture must be fully readable, or another picture is used (Razan, 21 Dec 2026).
 - Never pick two items about the same story, and never repeat a story already sent (listed by the user).
 - Learn the team's taste from TEAM DECISIONS when given: favour the kinds of stories they published and
   steer away from the kinds they chose not to publish (and from the reasons they gave).
@@ -507,12 +515,15 @@ def bigger_variants(url: str) -> list[str]:
 
 PHOTO_CHECK_PROMPT = (
     f"Image 1 is the top {SNAP_SAFE_TOP}px (plus a small margin) of a Snapchat news story's photo. "
-    "Snapchat's own buttons cover it, so no text may appear there. Image 2 is the whole photo.\n"
+    "Snapchat's own buttons cover it, so no text may appear there. Image 2 is the photo exactly as readers "
+    "will see it (already cropped to the post's frame).\n"
     "The post's headline: {headline}\nThe post's caption: {caption}\n"
     "Answer: is any text visible in image 1? And is image 2 mainly a photo of a person (or a few people) "
     "whom the headline/caption does not name? Readers must always know who is in the photo; a "
     "columnist's or author's byline picture on a story that is not about them counts as unnamed. "
-    "Also: is any text added on top of image 2 (banners, captions, watermarks, cut-off thumbnail words)?"
+    "Also: is any text added on top of image 2 (banners, captions, watermarks, cut-off thumbnail words)? "
+    "And is any writing in image 2 cut off by its edges or partly hidden? Balaconah never publishes a "
+    "picture whose words are not fully readable (Razan, 21 Dec 2026)."
 )
 
 
@@ -555,7 +566,7 @@ def photo_rejected(
                     "source": {
                         "type": "base64",
                         "media_type": "image/jpeg",
-                        "data": b64(preview_jpeg(photo)),
+                        "data": b64(visible_photo(photo)),
                     },
                 },
                 {
@@ -586,8 +597,11 @@ def photo_rejected(
         log.info("snap.agent.not_the_wished_photo", wish=wish[:80])
     if story_only and not check.about_story:
         log.info("snap.agent.unrelated_photo", headline=headline[:80])
+    if check.text_cut_off:
+        log.info("snap.agent.text_cut_off", headline=headline[:80])
     return (
         check.has_text
+        or check.text_cut_off
         or (check.unnamed_person and not own_photo)
         or (no_text_anywhere and check.text_overlay)
         or (story_only and not check.about_story)

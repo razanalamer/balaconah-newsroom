@@ -18,7 +18,7 @@ from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP
 
 TWEET_ID = re.compile(r"https?://(?:www\.)?(?:x|twitter)\.com/[^/]+/status/(\d+)")
 CARD_W = 940  # px of the 1080px-wide photo area
-CARD_BOTTOM = 40  # gap between the card and the photo's bottom edge
+CARD_BOTTOM = 160  # above the 130px brand-logo box at the bottom-left, which hid the tweet (21 Dec 2026)
 CARD_RADIUS = 28
 
 # Header and text of the embedded tweet: from the top of the card down to its photo (or to its date line).

@@ -65,3 +65,37 @@ def test_links_left_unanswered_by_a_restart_are_found() -> None:
 
     found = server.unanswered_links(History(), "C1", 0.0)  # type: ignore[arg-type]
     assert found == [("https://x.com/a/status/3", "3.0", "U1")]
+
+
+def test_a_reply_still_showing_the_bots_eyes_is_picked_up_again() -> None:
+    import time
+
+    from newsroom.snapchat import server
+
+    old = f"{time.time() - 3600:.6f}"
+    fresh = f"{time.time() - 30:.6f}"
+
+    class Client:
+        def conversations_history(self, **kw: object) -> dict[str, object]:
+            return {"messages": [{"ts": "1.0", "reply_count": 4, "user": "U1", "text": "x"}]}
+
+        def conversations_replies(self, **kw: object) -> dict[str, object]:
+            eyes = [{"name": "eyes", "users": ["UBOT"]}]
+            return {
+                "messages": [
+                    {"ts": "1.0", "user": "U1", "text": "x"},
+                    {"ts": "2.0", "bot_id": "B1", "text": "post"},
+                    {"ts": old, "user": "U1", "text": "غيّر الصورة", "reactions": eyes},  # lost
+                    {"ts": fresh, "user": "U1", "text": "اختصر العنوان", "reactions": eyes},  # still running
+                    {
+                        "ts": "3.0",
+                        "user": "U1",
+                        "text": "حلو",
+                        "reactions": [{"name": "heart", "users": ["UBOT"]}],
+                    },
+                ]
+            }
+
+    got = server.stuck_replies(Client(), "C1", "UBOT", 0.0, 480.0)  # type: ignore[arg-type]
+    assert [e["ts"] for e in got] == [old]
+    assert got[0]["thread_ts"] == "1.0" and got[0]["channel"] == "C1"

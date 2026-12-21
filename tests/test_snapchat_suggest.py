@@ -221,3 +221,19 @@ def test_people_in_the_tweets_own_picture_are_not_a_reason_to_refuse_it() -> Non
         FakeSession(), load_config(), ag.AgentOpts(), deps(LLM(False)), TWEET, date(2026, 12, 21)
     )  # type: ignore[arg-type]
     assert out.photo_url.startswith("https://pbs.twimg.com/media/A.jpg")
+
+
+def test_a_link_whose_news_cannot_be_read_is_explained_not_designed() -> None:
+    """21 Dec 2026: a SAR tweet linking to an X article became «تنشر مقالًا جديدًا عبر حسابها في X»."""
+
+    class Unclear(FakeLLM):
+        def parse(self, **kw: Any) -> Any:
+            got = super().parse(**kw)
+            return (
+                got.model_copy(update={"news_unclear": True}) if isinstance(got, sg.SuggestionCopy) else got
+            )
+
+    with pytest.raises(sg.SuggestionError, match="لم أستطع معرفة الخبر"):
+        sg.prepare_suggestion(
+            FakeSession(), load_config(), ag.AgentOpts(), deps(Unclear(False)), TWEET, date(2026, 12, 21)
+        )  # type: ignore[arg-type]
