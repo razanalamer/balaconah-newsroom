@@ -159,36 +159,75 @@ class SocialProbe(BaseModel):
     min_engagement: int | None = None  # overrides SocialOpts.min_engagement for this probe
 
 
+class WatchGroup(BaseModel):
+    """A further set of official X accounts with its own search size.
+
+    Busy news accounts post dozens of times a day, so they share a search with only a few others: in a
+    15-account search they would fill the ``max_posts`` alone and hide the quieter accounts' posts.
+    """
+
+    name: str
+    handles: list[str] = Field(default_factory=list)
+    per_call: int = 15
+    max_posts: int = 100
+    max_items: int = 60
+
+
 class WatchAccounts(BaseModel):
     """Official X accounts read in full every run, whatever their engagement.
 
     An official body or brand often announces a new identity only in its own post, without the word
     «هوية» (SCFPA, Dec 2026: «ملامحٌ جديدة.. ورسالةٌ ثابتة»), so a keyword search misses it. Handles are
-    grouped into one X search per ``per_call`` accounts: ``(from:a OR from:b …) since:<date>``.
+    grouped into one X search per ``per_call`` accounts: ``(from:a OR from:b …) since:<date>``. ``handles``
+    come first, then each of ``groups`` in order, so the run budget cuts the last groups first.
     """
 
     handles: list[str] = Field(default_factory=list)
     per_call: int = 15  # handles per search; X caps the length of a query
     max_posts: int = 100  # posts asked from the scraper per search (billed per post)
     max_items: int = 60  # posts kept per search
+    groups: list[WatchGroup] = Field(default_factory=list)
+
+    def all_groups(self) -> list[WatchGroup]:
+        first = WatchGroup(
+            name="main",
+            handles=self.handles,
+            per_call=self.per_call,
+            max_posts=self.max_posts,
+            max_items=self.max_items,
+        )
+        return [first, *self.groups]
+
+    def is_empty(self) -> bool:
+        return not any(h.strip() for g in self.all_groups() for h in g.handles)
 
     def probes(self) -> list[SocialProbe]:
-        handles = [h.strip().lstrip("@") for h in self.handles if h.strip()]
         out: list[SocialProbe] = []
-        for i in range(0, len(handles), self.per_call):
-            chunk = handles[i : i + self.per_call]
-            query = "(" + " OR ".join(f"from:{h}" for h in chunk) + ") since:{since}"
-            out.append(
-                SocialProbe(
-                    key=f"official_{i // self.per_call + 1}",
-                    platform="x",
-                    provider="apify",
-                    endpoint="/apidojo/tweet-scraper",
-                    input={"body": {"searchTerms": [query], "sort": "Latest", "maxItems": self.max_posts}},
-                    max_items=self.max_items,
-                    min_engagement=0,
+        seen: set[str] = set()
+        for group in self.all_groups():
+            handles: list[str] = []
+            for raw in group.handles:
+                h = raw.strip().lstrip("@")
+                if h and h.lower() not in seen:
+                    seen.add(h.lower())
+                    handles.append(h)
+            step = max(1, group.per_call)
+            for i in range(0, len(handles), step):
+                chunk = handles[i : i + step]
+                query = "(" + " OR ".join(f"from:{h}" for h in chunk) + ") since:{since}"
+                out.append(
+                    SocialProbe(
+                        key=f"official_{len(out) + 1}",
+                        platform="x",
+                        provider="apify",
+                        endpoint="/apidojo/tweet-scraper",
+                        input={
+                            "body": {"searchTerms": [query], "sort": "Latest", "maxItems": group.max_posts}
+                        },
+                        max_items=group.max_items,
+                        min_engagement=0,
+                    )
                 )
-            )
         return out
 
 

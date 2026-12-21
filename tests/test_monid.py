@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,7 +18,7 @@ from newsroom.collectors.monid import (
     source_name,
     to_item,
 )
-from newsroom.config import SocialOpts, SocialProbe, WatchAccounts
+from newsroom.config import SocialOpts, SocialProbe, WatchAccounts, WatchGroup
 
 SINCE = datetime(2026, 12, 8, 0, 0, tzinfo=UTC)
 TIKTOK = SocialProbe(
@@ -257,3 +258,34 @@ def test_probe_engagement_floor_overrides_the_default() -> None:
     collector, sent = make_collector(handler, probes=[official, X], min_engagement=20)
     items = collector.collect(SINCE)
     assert [i.source_key for i in items] == ["social_x_official_1"]  # the default floor drops it for X
+
+
+def test_watch_groups_follow_the_main_list_with_their_own_sizes() -> None:
+    accounts = WatchAccounts(
+        handles=["a1", "a2"],
+        groups=[
+            WatchGroup(name="busy", handles=["b1", "b2", "B3", "a1"], per_call=2, max_posts=50, max_items=20),
+            WatchGroup(name="world", handles=["c1"]),
+        ],
+    )
+    probes = accounts.probes()
+    assert [p.key for p in probes] == ["official_1", "official_2", "official_3", "official_4"]
+    terms = [p.input["body"]["searchTerms"][0] for p in probes]
+    assert terms[0] == "(from:a1 OR from:a2) since:{since}"
+    assert terms[1] == "(from:b1 OR from:b2) since:{since}"
+    assert terms[2] == "(from:B3) since:{since}"  # a1 is already read in the main list
+    assert probes[1].input["body"]["maxItems"] == 50 and probes[1].max_items == 20
+    assert terms[3] == "(from:c1) since:{since}"
+    assert not accounts.is_empty() and WatchAccounts(groups=[WatchGroup(name="x")]).is_empty()
+
+
+def test_shipped_watch_list_has_no_duplicates_and_fits_the_budget() -> None:
+    from newsroom.config import load_config
+
+    config = load_config()
+    probes = config.social.official_accounts.probes()
+    handles = [
+        h.lower() for p in probes for h in re.findall(r"from:(\w+)", p.input["body"]["searchTerms"][0])
+    ]
+    assert len(handles) == len(set(handles))
+    assert len(probes) * config.social.max_usd_per_call <= config.social.max_usd_per_run
