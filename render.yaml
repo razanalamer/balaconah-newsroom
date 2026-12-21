@@ -38,7 +38,7 @@ services:
     dockerfilePath: ./deploy/Dockerfile
     dockerContext: .
     dockerCommand: newsroom snap serve   # applies migrations, then serves (a quoted "sh -c ..." is not split by Render)
-    plan: starter
+    plan: standard   # 2 GB: one heavy link OOM-crashed the 512 MB starter (Razan approved, 21 Dec 2026)
     region: frankfurt
     branch: main
     envVars:
