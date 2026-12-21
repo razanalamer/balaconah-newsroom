@@ -8,6 +8,7 @@ and does the work in a lazy listener (a background thread).
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import threading
@@ -192,29 +193,55 @@ def catch_up(client: WebClient, channel: str, hours: float = 3.0, min_age: float
         run_suggestion(url, channel, ts, user, client)
 
 
+_RETRIED: set[str] = set()  # replies the watchdog already re-ran once: never again (no repeat answers)
+
+
 def stuck_replies(
     client: WebClient, channel: str, bot_user: str, since: float, min_age: float
 ) -> list[dict[str, Any]]:
-    """Replies in post threads that still carry the bot's 👀 (it is removed once answered) and are old
-    enough to be finished: the job behind them was lost. Returned as message events for ``run_revision``."""
+    """Replies newer than ``since`` that still carry the bot's 👀 and were never answered: the job behind
+    them was lost. Returned as message events for ``run_revision``.
+
+    A reply the bot already answered (any bot message after it in the thread), a compliment, or one
+    already re-run once only loses its stale 👀: it is never re-run (21 Dec 2026, the watchdog re-ran
+    Muath's «دور أنت» from the day before every 10 minutes and posted the same answer four times).
+    """
     import time
 
     out: list[dict[str, Any]] = []
     history = client.conversations_history(channel=channel, oldest=f"{since:.6f}", limit=50)
-    for m in history.get("messages") or []:
+    parents = list(history.get("messages") or [])
+    # replies in an older post's thread move that thread's latest_reply into the window
+    older = client.conversations_history(channel=channel, oldest=f"{since - 3 * 86400:.6f}", limit=100)
+    seen = {str(m.get("ts")) for m in parents}
+    for m in older.get("messages") or []:
+        if str(m.get("ts")) not in seen and float(m.get("latest_reply") or 0) >= since:
+            parents.append(m)
+    for m in parents:
         if int(m.get("reply_count") or 0) == 0:
             continue
-        replies = client.conversations_replies(channel=channel, ts=m["ts"], limit=100).get("messages") or []
+        replies = client.conversations_replies(channel=channel, ts=m["ts"], limit=200).get("messages") or []
+        bot_times = [float(r["ts"]) for r in replies if r.get("bot_id") and r.get("ts") != m["ts"]]
         for r in replies:
-            if r.get("ts") == m["ts"] or r.get("bot_id") or r.get("ts") in _IN_FLIGHT:
+            ts = str(r.get("ts"))
+            if ts == m["ts"] or r.get("bot_id") or ts in _IN_FLIGHT:
                 continue
-            if time.time() - float(r["ts"]) < min_age:
+            age = time.time() - float(ts)
+            if float(ts) < since or age < min_age:
                 continue
             eyes = [x for x in r.get("reactions") or [] if x.get("name") == "eyes"]
-            if eyes and bot_user in (eyes[0].get("users") or []):
-                event = {**r, "channel": channel, "channel_type": "group", "thread_ts": m["ts"]}
-                if edit_reply(event, channel):
-                    out.append(event)
+            if not (eyes and bot_user in (eyes[0].get("users") or [])):
+                continue
+            answered = any(t > float(ts) for t in bot_times)
+            if answered or ts in _RETRIED or is_praise(str(r.get("text") or "")):
+                log.info("snap.watchdog.stale_eyes", ts=ts, answered=answered)
+                with contextlib.suppress(Exception):  # reactions are only a courtesy
+                    client.reactions_remove(channel=channel, timestamp=ts, name="eyes")
+                continue
+            event = {**r, "channel": channel, "channel_type": "group", "thread_ts": m["ts"]}
+            if edit_reply(event, channel):
+                _RETRIED.add(ts)
+                out.append(event)
     return out
 
 
@@ -234,7 +261,7 @@ def watchdog(client: WebClient, channel: str, every: float = 600.0, min_age: flo
         if not bot_user:
             continue
         try:
-            stuck = stuck_replies(client, channel, bot_user, time.time() - 3 * 86400, min_age)
+            stuck = stuck_replies(client, channel, bot_user, time.time() - 3 * 3600, min_age)
         except Exception as exc:  # noqa: BLE001 - best effort, try again next round
             log.warning("snap.watchdog.failed", error=str(exc)[:200])
             continue
