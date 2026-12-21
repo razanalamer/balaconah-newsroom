@@ -251,8 +251,20 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
 
         more = more_photo_urls(plan.search_query or plan.headline, deps.http, src.photo_urls)
         got = ag.best_photo(more, deps.http, 2.0, reject=partial(reject, story_only=True))
-    if got is None:
-        raise RevisionError("لم أجد صورة أخرى مناسبة في مصدر الخبر. ارفع الصورة التي تريدها من «تعديل».")
+    if got is None:  # never «لم أجد» (Razan, 21 Dec 2026): any related picture, else the logo, else the name
+        photo, _, logo_in_photo = ag.last_resort_photo(
+            name=None,
+            domain=None,
+            headline=plan.headline,
+            http=deps.http,
+            reject=reject,
+            logo=row.company_logo,
+            max_upscale=2.0,
+            skip=src.photo_urls,
+        )
+        if logo_in_photo:
+            row.company_logo = None  # the logo is the picture now; no second copy in the corner
+        return photo
     return got[0]
 
 

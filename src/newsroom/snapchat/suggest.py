@@ -168,7 +168,8 @@ def find_photo(
     session: Session, opts: ag.AgentOpts, deps: ag.AgentDeps, src: Source, copy: SuggestionCopy
 ) -> tuple[bytes, str] | None:
     """The post's photo: the work's poster or book cover when the story is about one, else the best photo
-    from the link, else from other articles about the same story. Only then give up."""
+    from the link, else from other articles about the same story. None when all of those fail (the caller
+    then falls back to ``last_resort_photo``)."""
     reject = partial(ag.photo_rejected, deps.llm, session, headline=copy.headline, caption=copy.caption)
     extra: list[str] | None = None
 
@@ -252,21 +253,6 @@ def prepare_suggestion(
             source_urls=[url],
         )
         return SuggestedPost(post, copy, src.photo_urls[0] if src.photo_urls else "")
-    got = find_photo(session, opts, deps, src, copy)
-    if got is None:
-        raise SuggestionError(
-            "لم أجد صورة عالية الجودة لهذا الخبر (أو كان أعلاها نصًا، أو تُظهر شخصًا غير مذكور في النص). "
-            "أرسل رابطًا آخر للخبر نفسه، "
-            "أو اطلب التصميم ثم غيّر الصورة من «تعديل»."
-        )
-    photo, photo_url = got
-    if src.is_tweet and copy.embed_tweet and not copy.title_work:
-        from newsroom.snapchat.embeds import overlay_card, tweet_card
-
-        try:
-            photo = overlay_card(photo, tweet_card(url))
-        except Exception as exc:  # noqa: BLE001 - the post still works with the photo alone
-            log.warning("snap.suggest.no_tweet_card", error=str(exc)[:200])
     pick = ag.SnapPick(
         ref=0,
         headline=copy.headline,
@@ -278,6 +264,31 @@ def prepare_suggestion(
         company_domain=copy.company_domain,
     )
     logo = ag.find_logo(pick, deps.library, deps.http, partial(ag.logo_is, deps.llm, session))
+    got = find_photo(session, opts, deps, src, copy)
+    if got is None:  # never «لم أجد»: any picture related to the topic, else the logo, else the name
+        photo, photo_url, logo_in_photo = ag.last_resort_photo(
+            name=copy.company_name_en or copy.title_work,
+            domain=copy.company_domain,
+            headline=copy.headline,
+            http=deps.http,
+            reject=partial(
+                ag.photo_rejected, deps.llm, session, headline=copy.headline, caption=copy.caption
+            ),
+            logo=logo if copy.single_company else None,
+            max_upscale=opts.max_photo_upscale,
+            skip=src.photo_urls,
+        )
+        if logo_in_photo:
+            logo = None
+    else:
+        photo, photo_url = got
+    if src.is_tweet and copy.embed_tweet and not copy.title_work:
+        from newsroom.snapchat.embeds import overlay_card, tweet_card
+
+        try:
+            photo = overlay_card(photo, tweet_card(url))
+        except Exception as exc:  # noqa: BLE001 - the post still works with the photo alone
+            log.warning("snap.suggest.no_tweet_card", error=str(exc)[:200])
     source = src.author and f"حساب {src.author} على «X»" or ag._registrable(httpx.URL(src.url).host) or ""
     post = OutgoingPost(
         headline=copy.headline.strip(),
