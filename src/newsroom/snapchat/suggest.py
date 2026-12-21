@@ -63,6 +63,12 @@ class SuggestionCopy(BaseModel):
         description="A short web news search (Arabic or English, as the story is best known) that finds "
         "other articles about this same story, to look for a better photo. E.g. «مسلسل بنات الرياض».",
     )
+    news_unclear: bool = Field(
+        default=False,
+        description="True when the source does not say what the news actually is, e.g. a tweet that only "
+        "links to an X article or a page you cannot see. Never write a post about the act of posting "
+        "(«تنشر مقالًا جديدًا»); say the news is unclear instead.",
+    )
     embed_tweet: bool = Field(
         description="Tweets only. True when the tweet ITSELF is the news: a person's statement, quote, "
         "praise, "
@@ -219,6 +225,11 @@ def prepare_suggestion(
         session=session,
         run_id=None,
     )
+    if copy.news_unclear:  # 21 Dec 2026: «سار تنشر مقالًا جديدًا عبر حسابها في X» said nothing
+        raise SuggestionError(
+            "لم أستطع معرفة الخبر من هذا الرابط (غالبًا مقال على X لا يظهر نصه). "
+            "اكتب الخبر في رد هنا بجملة، أو أرسل رابطه من موقع آخر."
+        )
     if copy.rebrand:  # Razan's rebrand template with the source's own logos, never other photos
         from newsroom.snapchat.photos import PhotoError, prepare_photo
         from newsroom.snapchat.rebrand import RebrandError, rebrand_photo
