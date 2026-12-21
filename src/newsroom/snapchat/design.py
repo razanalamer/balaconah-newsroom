@@ -119,6 +119,7 @@ PERCENT_RE = re.compile(r"\d[\d.,]*\s?%")
 
 # Runs of Latin words (brand names kept in English, e.g. «Ashi Studio», «Avengers: Doomsday») are isolated
 # left-to-right so their word order and punctuation never flip inside the Arabic line. Tags are skipped.
+MAX_UNBROKEN_LATIN = 24
 _ENTITY = r"&[a-z]+;|&#\d+;"
 _LATIN_TOKEN = rf"(?:[A-Za-z0-9'’.:/\\-]|{_ENTITY})"
 LATIN_RUN_RE = re.compile(rf"(<[^>]*>|{_ENTITY})|([A-Za-z]{_LATIN_TOKEN}*(?: [A-Za-z0-9]{_LATIN_TOKEN}*)*)")
@@ -130,7 +131,10 @@ def _ltr_latin(escaped: str) -> str:
             return m.group(1)
         run = m.group(2)
         core = run.rstrip(".:,'’-")
-        return f'<bdi dir="ltr">{core}</bdi>{run[len(core) :]}'
+        # A short name never breaks across lines: «Claude for Ads» and «GPT-Ada» split mid-name and their
+        # «» landed on the wrong lines (21 Dec 2026). Long runs may still wrap so they can't overflow.
+        keep = ' style="white-space:nowrap"' if len(core) <= MAX_UNBROKEN_LATIN else ""
+        return f'<bdi dir="ltr"{keep}>{core}</bdi>{run[len(core) :]}'
 
     return LATIN_RUN_RE.sub(sub, escaped)
 
