@@ -255,6 +255,11 @@ class Designed:
     note: str = ""  # told to the team in the post's thread
     attempts: int = 0
 
+    @property
+    def is_card(self) -> bool:
+        """A stand-in (name or logo on a plain card) used because no picture was good enough."""
+        return bool(self.note) and self.photo_url in ("name-card", "logo-card")
+
 
 @dataclass
 class Candidate:
@@ -554,9 +559,26 @@ class Designer:
                     return Designed(photo, got[1], None, NOTE_NO_LOGO, attempts)
         return self.fallback(brief, None, attempts) if found_any else None
 
-    def place(self, brief: Brief, image: bytes, *, whole: bytes) -> bytes:
+    def closer(self, brief: Brief, photo: bytes, zoom: float) -> bytes | None:
+        """The post's own picture shown bigger; None when that would cut something that matters."""
+        img = Image.open(io.BytesIO(photo)).convert("RGB")
+        w, h = round(img.width / zoom), round(img.height / zoom)
+        left, top = (img.width - w) // 2, (img.height - h) // 2
+        out = io.BytesIO()
+        img.crop((left, top, left + w, top + h)).save(out, format="JPEG", quality=95)
+        framed = frame_photo(out.getvalue())
+        return framed if self._keeps_all(brief, framed) else None
+
+    def _keeps_all(self, brief: Brief, photo: bytes) -> bool:
+        result = self.review(brief, photo, brief.logo, own=True)
+        return result is not None and not {"top_text", "cut_or_hidden", "bands"} & set(result[1])
+
+    def place(self, brief: Brief, image: bytes, *, whole: bytes, closer: bytes | None = None) -> bytes:
         """A picture the TEAM attached: always used, never refused. The agent only decides how it fills the
-        frame; when no crop keeps everything visible it is shown ``whole``, as prepared by the caller."""
+        frame; when no crop keeps everything visible it is shown ``whole``, as prepared by the caller, or
+        ``closer`` when the team asked for it bigger and nothing that matters is lost."""
+        if closer is not None and self._keeps_all(brief, closer):
+            whole = closer
         plan = PicturePlan(
             kind="event", must_show="the team's own picture", picture_is_news=True, searches=[]
         )
