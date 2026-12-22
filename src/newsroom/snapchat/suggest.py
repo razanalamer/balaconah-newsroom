@@ -214,45 +214,66 @@ def commons_photo_urls(query: str, http: httpx.Client) -> list[str]:
     return out
 
 
-SPA_SEARCH = "https://portalapi.spa.gov.sa/api/v1/news/search"
 SPA_MAX_AGE_DAYS = 730
 
 
 def spa_photo_urls(query: str, http: httpx.Client, person: bool = False, limit: int = 4) -> list[str]:
     """Official photos from «واس» (the Saudi Press Agency, free; Razan chose free sources, 22 Dec 2026):
-    good for officials, ministries and authorities. SPA's search matches any word of the title, so a story
-    counts only when its title holds every word of a person's name, or every word of another query (all but
-    one when the query has 4 or more words). Stories older than about two years and SPA's own logo graphics
-    are left out: no picture is better than an unrelated one, which only takes a place in the comparison.
-    Newest first. Originals are 1600 px wide with a small SPA mark in the top-left corner."""
+    good for officials, ministries and authorities. SPA's own search API barely covers recent years, so its
+    stories are found through the Bing News feed we already use, limited to spa.gov.sa, and each story's
+    own picture (og:image, 1600 px originals with a small SPA mark top-left) is read from its page.
+    A story counts only when its title holds every word of a person's name, or every word of another query
+    (all but one when it has 4 or more words). Stories older than about two years and logo graphics (PNG)
+    are left out: no picture is better than an unrelated one, which only takes a place in the comparison."""
+    from email.utils import parsedate_to_datetime
+
+    from newsroom.collectors.rss import bing_article_url, bing_news_url
+
     words = [w for w in dict.fromkeys(re.findall(r"\w+", _spaced_names(query))) if len(w) > 1]
     if not words:
         return []
     need = len(words) if person or len(words) < 4 else len(words) - 1
     try:
-        resp = http.get(
-            SPA_SEARCH, params={"title": query, "start": 1, "rows": 40, "l": "ar"}, headers=ag.BROWSER_HEADERS
-        )
-        resp.raise_for_status()
-        items = resp.json().get("data") or []
-    except (httpx.HTTPError, ValueError) as exc:
+        feed = http.get(bing_news_url(f"site:spa.gov.sa {query}", "ar"), headers=ag.BROWSER_HEADERS)
+        feed.raise_for_status()
+    except httpx.HTTPError as exc:
         log.info("snap.suggest.spa_failed", query=query[:80], error=str(exc)[:120])
         return []
     oldest = time.time() - SPA_MAX_AGE_DAYS * 86400
-    found: list[tuple[int, str]] = []
-    for item in items:
-        if not isinstance(item, dict):
+    stories: list[tuple[float, str]] = []
+    for item in re.findall(r"<item>(.*?)</item>", feed.text, re.S):
+        title = re.search(r"<title>(.*?)</title>", item, re.S)
+        link = re.search(r"<link>(.*?)</link>", item, re.S)
+        when = re.search(r"<pubDate>(.*?)</pubDate>", item, re.S)
+        if not (title and link and when):
             continue
-        image = str(item.get("image") or "")
-        when = int(item.get("published_at") or 0)
-        title = set(re.findall(r"\w+", _spaced_names(str(item.get("title") or ""))))
-        if not image.startswith("https://") or not re.search(r"\.jpe?g$", image, re.I) or when < oldest:
-            continue  # no photo, a logo graphic (PNG), or too old
-        if sum(w in title for w in words) >= need:
-            found.append((when, image))
-    out = [u for _, u in sorted(found, reverse=True)]
-    log.info("snap.suggest.spa_photos", query=query[:80], found=len(out))
-    return list(dict.fromkeys(out))[:limit]
+        try:
+            stamp = parsedate_to_datetime(when.group(1)).timestamp()
+        except (TypeError, ValueError):
+            continue
+        url = bing_article_url(unescape(link.group(1)))
+        title_words = set(re.findall(r"\w+", _spaced_names(unescape(title.group(1)))))
+        if (
+            stamp >= oldest
+            and httpx.URL(url).host.endswith("spa.gov.sa")
+            and sum(w in title_words for w in words) >= need
+        ):
+            stories.append((stamp, url))
+    out: list[str] = []
+    for _, url in sorted(stories, reverse=True):
+        if len(out) >= limit:
+            break
+        try:
+            page = http.get(url, headers=ag.BROWSER_HEADERS)
+        except httpx.HTTPError:
+            continue
+        if page.status_code != 200:
+            continue
+        for image in ag.page_images(page.text, str(page.url))[:1]:
+            if re.search(r"\.jpe?g$", image, re.I) and image not in out:
+                out.append(image)
+    log.info("snap.suggest.spa_photos", query=query[:80], stories=len(stories), found=len(out))
+    return out
 
 
 def _spaced_names(text: str) -> str:
