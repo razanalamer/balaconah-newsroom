@@ -70,11 +70,11 @@ agent:                           # the story agent behind the twice-daily sends 
     - {key: arabian_business,   url: "https://www.arabianbusiness.com/feed",           language: en}
   social:                        # X through Monid (paid per post returned); off unless MONID_API_KEY is set
     enabled: true
-    max_usd_per_run: 2.50       # 21 official-account searches + the watch list (Razan 21 Dec: will top up if needed)
+    max_usd_per_run: 0.50       # ~$0.0004 a post returned; Razan chose to trim the X lists (22 Dec, newsroom PR 53)
     max_usd_per_call: 0.10
     min_engagement: 20
     probes:
       - {key: snap_watch, platform: x, provider: apify, endpoint: /apidojo/tweet-scraper,
          input: {body: {searchTerms: ["from:Turki_alalshikh", "from:avstorm", "from:wasmenia", "from:Helyyil",
                                       "from:logohut", "from:adssplus", "from:SaudiDecisions"],
-                        sort: Latest, maxItems: 60}}, max_items: 30, language: ar}
+                        sort: Latest, maxItems: 40}}, max_items: 30, language: ar}

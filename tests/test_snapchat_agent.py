@@ -103,9 +103,11 @@ class FakeLLM:
         unnamed_person: bool = False,
         wrong_logo: bool = False,
         immodest: bool = False,
+        other_brand: bool = False,
     ) -> None:
         self.picks = picks
         self.immodest = immodest
+        self.other_brand = other_brand
         self.wrong_logo = wrong_logo
         self.logo_checks: list[str] = []
         self.user: Any = ""
@@ -125,7 +127,10 @@ class FakeLLM:
             self.checks += 1
             self.check_prompts.append(user[2]["text"])
             return ag.PhotoCheck(
-                has_text=self.text_on_top, unnamed_person=self.unnamed_person, immodest=self.immodest
+                has_text=self.text_on_top,
+                unnamed_person=self.unnamed_person,
+                immodest=self.immodest,
+                other_brand=self.other_brand,
             )
         assert agent == "snapchat_editor" and "UAE" in system[0]
         self.user = user
@@ -215,6 +220,7 @@ def test_full_run_never_drops_a_story_for_its_photo(monkeypatch: pytest.MonkeyPa
     assert llm.checks == 2  # every real photo was checked (top-band text, unnamed people, modesty)
     assert "«كنتاكي» تطلق قائمة جديدة" in llm.check_prompts[0]  # the check sees the post's own copy
     assert "conservative Saudi audience" in llm.check_prompts[0]
+    assert "another brand's logo, product or ad" in llm.check_prompts[0]
     assert llm.logo_checks == ["Is this image the logo of «NewCo»?"]  # KFC comes from the checked library
 
     # A logo found on the web that is another brand's is not used (SADAFCO showed Mövenpick, 21 Dec 2026).
@@ -229,6 +235,7 @@ def test_full_run_never_drops_a_story_for_its_photo(monkeypatch: pytest.MonkeyPa
         FakeLLM(picks, text_on_top=True),
         FakeLLM(picks, unnamed_person=True),
         FakeLLM(picks, immodest=True),
+        FakeLLM(picks, other_brand=True),  # an Apple ad on an AppLovin story (22 Dec)
     ):
         deps.llm = llm
         cards.clear()
