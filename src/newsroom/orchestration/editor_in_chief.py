@@ -381,9 +381,21 @@ class EditorInChief:
         tail = " لذلك موجز اليوم مبني على المواقع الإخبارية فقط، وقد تفوته أخبار نُشرت في إكس أولًا."
         if not scans:
             return lead + "متوقف لأن مفتاح «Monid» غير موجود في إعدادات «Render» (MONID_API_KEY)." + tail
-        if any(r.status == "ok" for c in scans for r in c.reports):
+        reports = [r for c in scans for r in c.reports]
+        errors = [r.error for r in reports if r.error]
+        wallet = next((e for e in errors if "wallet" in e.lower()), None)
+        if wallet is not None:  # Dec 2026: the free credit ran out and every X search was refused
+            return (
+                "⚠️ تنبيه: رصيد محفظة «Monid» خلص، فتوقفت بعض عمليات رصد إكس والسوشال أو كلها،"
+                " وقد تفوت الموجز أخبار نُشرت في إكس أولًا. الحل: شحن المحفظة من موقع «Monid»."
+            )
+        x_keys = {p.key for p in opts.probes if p.platform == "x"}
+        x_reports = [r for r in reports if r.key in x_keys]
+        if x_reports and not any(r.status == "ok" for r in x_reports):
+            reason = f" أول خطأ: {x_reports[0].error[:120]}" if x_reports[0].error else ""
+            return "⚠️ تنبيه: رصد إكس فشل اليوم بالكامل." + tail + reason
+        if any(r.status == "ok" for r in reports):
             return None
-        errors = [r.error for c in scans for r in c.reports if r.error]
         reason = f" أول خطأ: {errors[0][:120]}" if errors else ""
         return lead + "فشل اليوم بالكامل." + tail + reason
 
