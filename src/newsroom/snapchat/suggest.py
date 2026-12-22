@@ -132,9 +132,13 @@ def suggestion_prompt(src: Source) -> str:
     )
 
 
-def more_photo_urls(query: str, http: httpx.Client, skip: Sequence[str] = ()) -> list[str]:
+def more_photo_urls(
+    query: str, http: httpx.Client, skip: Sequence[str] = (), articles: int = 4, lead_only: bool = False
+) -> list[str]:
     """Photos from other articles about the same story (Bing News search), for when the suggested link
-    has none we can use (Razan, 20 Dec 2026: "why can't it read the story and search for a photo?")."""
+    has none we can use (Razan, 20 Dec 2026: "why can't it read the story and search for a photo?").
+    ``lead_only`` keeps each article's own lead picture (og/twitter image) and skips the pictures of other
+    stories in its sidebars, so more articles can be read for a named person."""
     from newsroom.collectors.rss import bing_article_url, bing_news_url
 
     if not query.strip():
@@ -148,11 +152,11 @@ def more_photo_urls(query: str, http: httpx.Client, skip: Sequence[str] = ()) ->
     found: list[str] = []
     found += re.findall(r"<News:Image>([^<]+)</News:Image>", feed.text)
     links = [bing_article_url(unescape(u)) for u in re.findall(r"<link>([^<]+)</link>", feed.text)]
-    for link in [u for u in links if "bing.com" not in httpx.URL(u).host][:4]:
+    for link in [u for u in links if "bing.com" not in httpx.URL(u).host][:articles]:
         try:
             page = http.get(link, headers=ag.BROWSER_HEADERS)
             if page.status_code == 200 and not ag.is_opinion(page.text, str(page.url)):
-                found += ag.page_images(page.text, str(page.url))
+                found += ag.page_images(page.text, str(page.url))[: 1 if lead_only else None]
         except httpx.HTTPError:
             continue
     out: list[str] = []
@@ -162,6 +166,37 @@ def more_photo_urls(query: str, http: httpx.Client, skip: Sequence[str] = ()) ->
             out.append(u)
     log.info("snap.suggest.more_photos", query=query[:80], found=len(out))
     return out
+
+
+def named_photo_urls(query: str, http: httpx.Client, skip: Sequence[str] = ()) -> list[str]:
+    """Photos of what the team named, e.g. «صورة الرئيس التنفيذي للهيئة» -> «عبداللطيف العبداللطيف»
+    (Razan, 22 Dec 2026: the bot answered «لم أجد» three times). Arabic names are written both joined and
+    spaced («عبداللطيف» / «عبد اللطيف»), and news sites use either, so both spellings are searched. Bing's
+    own small thumbnails are left out: they never reach 1080 px and only use up the tries."""
+    spaced = re.sub(
+        r"(?<![\u0600-\u06FF])(ال)?عبد(?=[\u0600-\u06FF]{2,})", lambda m: (m.group(1) or "") + "عبد ", query
+    )
+    joined = re.sub(
+        r"(?<![\u0600-\u06FF])(ال)?عبد\s+(?=[\u0600-\u06FF])", lambda m: (m.group(1) or "") + "عبد", query
+    )
+    lists = [
+        more_photo_urls(q, http, skip, articles=10, lead_only=True)
+        for q in dict.fromkeys([query, spaced, joined])
+        if q.strip()
+    ]
+    out: list[str] = []
+    for group in zip(*_padded(lists), strict=True):
+        for u in group:
+            if u and u not in out and not (httpx.URL(u).host.endswith("bing.com") and "/th" in u):
+                out.append(u)
+    log.info("snap.suggest.named_photos", query=query[:80], found=len(out))
+    return out
+
+
+def _padded(lists: list[list[str]]) -> list[list[str]]:
+    """The lists made the same length (with empty strings), so they can be taken in turn."""
+    n = max((len(x) for x in lists), default=0)
+    return [x + [""] * (n - len(x)) for x in lists]
 
 
 def find_photo(
