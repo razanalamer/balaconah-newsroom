@@ -85,6 +85,8 @@ def prepare_photo(data: bytes, max_upscale: float = 1.0) -> tuple[bytes, PhotoIn
     """
     if len(data) > MAX_BYTES:
         raise PhotoError("حجم الصورة كبير جدًا (أكثر من 20 ميغابايت).")
+    if is_framed(data):
+        return data, PhotoInfo(PHOTO_W, PHOTO_H, (0, 0, 0, 0))
     try:
         opened = Image.open(io.BytesIO(data))
         if opened.width * opened.height > MAX_PIXELS:
@@ -123,42 +125,35 @@ def prepare_photo(data: bytes, max_upscale: float = 1.0) -> tuple[bytes, PhotoIn
     return out.getvalue(), PhotoInfo(img.width, img.height, (left, top, right, bottom))
 
 
-def top_band(photo: bytes, height: int = SNAP_SAFE_TOP + 48) -> bytes:
-    """The strip of a prepared photo that lands under Snapchat's top buttons, as a small JPEG.
+# A photo already cropped to the photo area by the design agent carries this JPEG comment. What it reviewed is
+# what is published: no later step may trim, crop or resize it again (ADR A42).
+FRAMED = b"balaconah-framed"
 
-    Mirrors the template's ``background-size: cover; background-position: center`` crop to 1080×1150, then
-    keeps the top ``height`` px (the 192px safe zone plus a little room for letters that cross its edge).
-    """
+
+def frame_photo(photo: bytes, focus_x: float = 0.5, focus_y: float = 0.5) -> bytes:
+    """Crop a photo to exactly the photo area around a focus point (0-1 across and down), marked as final."""
     img = Image.open(io.BytesIO(photo)).convert("RGB")
     scale = max(PHOTO_W / img.width, PHOTO_H / img.height)
-    w, h = img.width * scale, img.height * scale
-    left, top = (w - PHOTO_W) / 2 / scale, (h - PHOTO_H) / 2 / scale
-    band = img.crop((round(left), round(top), round(left + PHOTO_W / scale), round(top + height / scale)))
-    band = band.resize((PHOTO_W, height), Image.Resampling.LANCZOS)
+    cw, ch = min(img.width, round(PHOTO_W / scale)), min(img.height, round(PHOTO_H / scale))
+    left = round(min(max(focus_x * img.width - cw / 2, 0), img.width - cw))
+    top = round(min(max(focus_y * img.height - ch / 2, 0), img.height - ch))
+    img = img.crop((left, top, left + cw, top + ch)).resize((PHOTO_W, PHOTO_H), Image.Resampling.LANCZOS)
     out = io.BytesIO()
-    band.save(out, format="JPEG", quality=85)
+    img.save(out, format="JPEG", quality=94, comment=FRAMED)
     return out.getvalue()
 
 
-def fit_photo(data: bytes) -> bytes:
-    """Show a whole picture (a graphic, a before/after of two logos) instead of cropping it to the photo
-    area: pad it with its own edge colour to the area's shape, with the top band under Snapchat's buttons
-    left plain (Razan, 19 Dec 2026: "the logos aren't clear"). Returns JPEG for ``prepare_photo``."""
-    img = Image.open(io.BytesIO(data)).convert("RGB")
-    w, h = img.size
-    colour = _edge_colour(img)
-    aspect = PHOTO_W / PHOTO_H
-    if w / h > aspect:  # wide: add room above and below
-        cw, ch = w, round(w / aspect)
-    else:
-        cw, ch = round(h * aspect), h
-    min_top = round((SNAP_SAFE_TOP + 40) / PHOTO_H * ch)
-    top = max((ch - h) // 2, min(min_top, ch - h))
-    canvas = Image.new("RGB", (cw, ch), colour)
-    canvas.paste(img, ((cw - w) // 2, top))
-    out = io.BytesIO()
-    canvas.save(out, format="JPEG", quality=95)
-    return out.getvalue()
+def mark_framed(photo: bytes) -> bytes:
+    """Mark a photo that is already exactly the photo area (e.g. after a tweet card was laid over it)."""
+    return photo if is_framed(photo) else frame_photo(photo)
+
+
+def is_framed(data: bytes) -> bool:
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            return img.info.get("comment") == FRAMED and img.size == (PHOTO_W, PHOTO_H)
+    except Exception:  # noqa: BLE001 - not a readable image
+        return False
 
 
 def plain_background(data: bytes, tolerance: int = 24, share: float = 0.9) -> bool:
@@ -174,14 +169,6 @@ def plain_background(data: bytes, tolerance: int = 24, share: float = 0.9) -> bo
     edge += [px[x, y] for y in range(0, h, max(1, h // 40)) for x in (0, w - 1)]  # type: ignore[misc]
     close = sum(1 for c in edge if max(abs(c[i] - colour[i]) for i in range(3)) <= tolerance)
     return close >= share * len(edge)
-
-
-def bands_needed(data: bytes) -> float:
-    """How much of the photo area ``fit_photo`` would fill with padding to show this picture whole."""
-    with Image.open(io.BytesIO(data)) as img:
-        w, h = img.size
-    aspect = PHOTO_W / PHOTO_H
-    return 1 - (w / h) / aspect if w / h < aspect else 1 - aspect / (w / h)
 
 
 def _edge_colour(img: Image.Image) -> tuple[int, int, int]:
@@ -254,20 +241,6 @@ def before_after(data: bytes) -> bytes:
     )
     out = io.BytesIO()
     canvas.save(out, format="JPEG", quality=95)
-    return out.getvalue()
-
-
-def visible_photo(photo: bytes, side: int = 768) -> bytes:
-    """What readers will actually see of a prepared photo: the template's ``background-size: cover`` crop
-    to 1080×1150, centred, as a small JPEG. Photo checks look at this, so words the crop cuts are caught."""
-    img = Image.open(io.BytesIO(photo)).convert("RGB")
-    scale = max(PHOTO_W / img.width, PHOTO_H / img.height)
-    cw, ch = PHOTO_W / scale, PHOTO_H / scale
-    left, top = (img.width - cw) / 2, (img.height - ch) / 2
-    img = img.crop((round(left), round(top), round(left + cw), round(top + ch)))
-    img.thumbnail((side, side), Image.Resampling.LANCZOS)
-    out = io.BytesIO()
-    img.save(out, format="JPEG", quality=85)
     return out.getvalue()
 
 

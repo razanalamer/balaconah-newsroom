@@ -1,0 +1,52 @@
+# The Snapchat design agent's rules (ADR A42). Razan reviewed and approved this list on 22 Dec 2026.
+# The agent's prompts are built from this file: change a rule here (with her OK), never in code.
+# Rule numbers match the Arabic list she approved: https://claude.ai/artifact/GQ5ChE6EHYgoEcdRWWqGq6
+
+limits:
+  max_attempts: 3          # rule 3: finished designs reviewed per post before falling back to the logo
+  max_candidates: 8        # pictures compared side by side in one look
+  max_searches: 3          # picture searches per post
+
+rules:
+  how_the_agent_works:
+    1: "Read the story and decide what kind of picture suits it BEFORE looking for one: a person, a logo, a poster, a place, a product, or the new-identity template."
+    2: "Gather several pictures, compare them side by side and pick the most beautiful, clearest one closest to the story. Never take the first one that passes."
+    3: "Look at the whole finished design and check it against every rule here. If something is wrong, fix it and try again, at most 3 times."
+    4: "If three attempts fail, the post goes out with the company's logo big on the template and a note that it needs a picture."
+    5: "The same steps apply to the daily sends, the team's links and edit requests in threads."
+  choosing_the_picture:
+    6: "The link's own pictures come first. Only when they do not work, look in other articles and sources about the same story."
+    7: "The picture must be about the story: the company, product, campaign, place or person. Failing that, any picture related to the topic is fine."
+    8: "When the team asks for a specific picture (e.g. the CEO), search for it by name."
+    9: "Never say no picture was found. The last resort is the company's logo, big, on the template."
+    10: "No other brand the copy does not name may stand out (e.g. an Apple ad on an AppLovin story)."
+    11: "No prominent person whom the copy does not name. Exception: the official picture that came with the story itself, such as a match poster."
+    12: "No opinion columns as a source, and no pictures of their writers."
+    13: "No picture carrying another media outlet's logo, watermark or design."
+    14: "Real pictures, never AI-generated ones, unless the AI picture is itself the story."
+  saudi_taste:
+    15: "Forbidden: revealing or tight clothing, alcohol, nightclubs, gambling, intimate scenes. This includes the link's own picture."
+    16: "Women may appear in modest, covering clothes, also without a hijab."
+  quality_and_cropping:
+    17: "Always make sure the picture is high quality, and when the topic allows, choose a visually attractive one. No blurry, dull or empty pictures."
+    18: "No writing, logo, sign or important detail in the picture may be cut off or partly covered."
+    19: "No black, white or plain-colour bands around the picture."
+    20: "When asked to show a picture whole, never fill the space with a plain colour; choose another picture that suits the frame."
+    21: "A blurred copy of the picture behind itself is used ONLY when the picture itself is the news and cannot be replaced, such as a poster or a tweet. Otherwise choose another picture that suits the frame."
+    22: "Between two pictures of equal quality, prefer the one without writing."
+  snapchat_space:
+    23: "No text at all in the top 192 pixels, including text inside the picture: Snapchat's buttons cover it."
+    24: "The headline and caption stay clear of the screen edges (340px from the bottom, 65px from the sides). Balaconah's logo sits 185px from the bottom and the company's logo box is flush with the picture's left edge; both places are approved."
+  logos:
+    25: "A story about one company carries its real logo in a white box at the picture's bottom left."
+    26: "The logo box always shows, even when the logo is already visible in the picture. Exceptions: the new-identity template, and when the big logo is itself the picture."
+    27: "A story about two to four companies shows a row of big logos, each in its own box."
+    28: "The logo must really belong to that company and be its current one."
+    29: "Never stretch, recolour or redraw a logo; only scale it evenly."
+  special_templates:
+    30: "Film, series, play, game or book: the official poster or cover alone and whole, over a blurred copy of itself. Never over another picture or over faces."
+    31: "A new identity uses one fixed template: off-white background, old logo on top, a beige line with a small arrow, new logo below."
+    32: "A screenshot of a tweet appears only when the tweet itself is the news, in the middle or lower part of the picture."
+  template_words_and_replies:
+    33: "The beige template, Balaconah's fonts and the words of the post are fixed. The design agent never changes the words."
+    34: "A post fixed after a remark about a mistake opens its reply with a natural apology, worded differently each time."

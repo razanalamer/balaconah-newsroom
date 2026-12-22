@@ -12,9 +12,11 @@ from PIL import Image
 
 from newsroom.config import load_config
 from newsroom.snapchat import agent as ag
+from newsroom.snapchat import designer as dz
 from newsroom.snapchat import embeds
 from newsroom.snapchat import suggest as sg
 from newsroom.snapchat.server import suggestion_links
+from tests.snap_design import answer, review
 
 TWEET = "https://x.com/Turki_alalshikh/status/2133538947791790569"
 
@@ -51,8 +53,8 @@ class FakeLLM:
     def parse(
         self, *, agent: str, system: list[str], user: Any, output_model: Any, session: Any, run_id: Any
     ) -> Any:
-        if output_model is ag.PhotoCheck:
-            return ag.PhotoCheck(has_text=False, unnamed_person=False)
+        if agent == "snapchat_designer":
+            return answer({"output_model": output_model, "user": user})
         assert agent == "snapchat_editor" and output_model is sg.SuggestionCopy
         self.user = user
         return sg.SuggestionCopy(
@@ -71,7 +73,7 @@ class FakeSession:
 def deps(llm: FakeLLM) -> ag.AgentDeps:
     photo = jpeg(1600, 1200)
 
-    def answer(req: httpx.Request) -> httpx.Response:
+    def respond(req: httpx.Request) -> httpx.Response:
         if req.url.host == "api.fxtwitter.com":
             tweet = {"text": "فيه معلومه مهمه", "author": {"name": "TURKI", "screen_name": "Turki_alalshikh"},
                      "media": {"photos": [{"url": "https://pbs.twimg.com/media/A.jpg"}]}}  # fmt: skip
@@ -83,7 +85,7 @@ def deps(llm: FakeLLM) -> ag.AgentDeps:
     return ag.AgentDeps(
         llm=llm,
         collectors=[],
-        http=httpx.Client(transport=httpx.MockTransport(answer), follow_redirects=True),
+        http=httpx.Client(transport=httpx.MockTransport(respond), follow_redirects=True),
         library=ag.LogoLibrary.load(),
     )
 
@@ -93,15 +95,17 @@ def test_a_tweet_becomes_a_post_and_gets_its_screenshot_only_when_it_is_the_news
     embed: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cards: list[str] = []
-    monkeypatch.setattr(embeds, "tweet_card", lambda url: cards.append(url) or b"card")
-    monkeypatch.setattr(embeds, "overlay_card", lambda photo, card: b"photo+" + card)
+    buf = io.BytesIO()
+    Image.new("RGB", (900, 400), (255, 0, 0)).save(buf, format="PNG")
+    monkeypatch.setattr(embeds, "tweet_card", lambda url: cards.append(url) or buf.getvalue())
     llm = FakeLLM(embed)
     out = sg.prepare_suggestion(
         FakeSession(), load_config(), ag.AgentOpts(), deps(llm), TWEET, date(2026, 12, 19)
     )  # type: ignore[arg-type]
     assert out.post.headline.startswith("«تركي آل الشيخ»") and out.post.source_urls == [TWEET]
     assert "TURKI" in out.post.source and "suggested this story (a TWEET)" in llm.user
-    assert (out.post.photo == b"photo+card") is embed and cards == ([TWEET] if embed else [])
+    r, g, _ = Image.open(io.BytesIO(out.post.photo)).convert("RGB").getpixel((540, 800))  # type: ignore[misc]
+    assert (r > 240 and g < 20) is embed and cards == ([TWEET] if embed else [])
 
 
 def test_a_link_already_sent_is_not_designed_again() -> None:
@@ -131,13 +135,13 @@ def test_tweet_card_sits_low_on_the_photo_and_never_in_the_top_zone() -> None:
         assert min(white) > 192 + 20 and max(white) < 1150 - 30
 
 
-def test_a_book_story_uses_the_cover_even_when_the_photo_check_fails() -> None:
+def test_a_book_story_uses_the_cover() -> None:
     """Razan, 20 Dec 2026: the «بنات الرياض» suggestion was refused; its tweet image is the book cover."""
 
     class LLM(FakeLLM):
         def parse(self, **kw: Any) -> Any:
-            if kw["output_model"] is ag.PhotoCheck:
-                return ag.PhotoCheck(has_text=True, unnamed_person=False)  # the title is in the top band
+            if kw["agent"] == "snapchat_designer":
+                return answer(kw)
             if kw["output_model"] is ag.PosterCheck:
                 return ag.PosterCheck(is_poster=True)
             return sg.SuggestionCopy(
@@ -162,7 +166,7 @@ def test_other_articles_are_searched_when_the_link_has_no_usable_photo() -> None
         "%2Fa</link><News:Image>https://img.example/b.jpg</News:Image></item></channel></rss>"
     )
 
-    def answer(req: httpx.Request) -> httpx.Response:
+    def respond(req: httpx.Request) -> httpx.Response:
         if req.url.host == "www.bing.com":
             return httpx.Response(200, text=feed)
         if req.url.host == "news.example":
@@ -171,36 +175,11 @@ def test_other_articles_are_searched_when_the_link_has_no_usable_photo() -> None
             return httpx.Response(200, content=photo, headers={"content-type": "image/jpeg"})
         return httpx.Response(404)
 
-    http = httpx.Client(transport=httpx.MockTransport(answer))
+    http = httpx.Client(transport=httpx.MockTransport(respond))
     assert sg.more_photo_urls("مسلسل بنات الرياض", http) == [
         "https://img.example/b.jpg",
         "https://img.example/c.jpg",
     ]
-
-
-def test_the_links_own_photo_is_moved_down_before_any_searched_picture() -> None:
-    """Razan, 20 Dec 2026: the Shawarmer tweet had its own billboard photo, but text in its top band made
-    the bot use an unrelated searched picture. Now the tweet's photo is shown whole, below the top band."""
-
-    class LLM(FakeLLM):
-        checks = 0
-
-        def parse(self, **kw: Any) -> Any:
-            if kw["output_model"] is ag.PhotoCheck:
-                LLM.checks += 1
-                return ag.PhotoCheck(has_text=LLM.checks == 1, unnamed_person=False)
-            return sg.SuggestionCopy(
-                headline="«شاورمر» تطلق حملة اختبارات لغوية",
-                caption="وصف قصير.",
-                single_company=True,
-                embed_tweet=False,
-            )
-
-    out = sg.prepare_suggestion(
-        FakeSession(), load_config(), ag.AgentOpts(), deps(LLM(False)), TWEET, date(2026, 12, 20)
-    )  # type: ignore[arg-type]
-    assert out.photo_url.startswith("https://pbs.twimg.com/media/A.jpg")
-    assert LLM.checks == 2  # the plain photo, then the lowered one; no search
 
 
 def test_people_in_the_tweets_own_picture_are_not_a_reason_to_refuse_it() -> None:
@@ -208,8 +187,10 @@ def test_people_in_the_tweets_own_picture_are_not_a_reason_to_refuse_it() -> Non
 
     class LLM(FakeLLM):
         def parse(self, **kw: Any) -> Any:
-            if kw["output_model"] is ag.PhotoCheck:
-                return ag.PhotoCheck(has_text=False, unnamed_person=True)
+            if kw["output_model"] is dz.DesignReview:
+                return review(unnamed_person=True)
+            if kw["agent"] == "snapchat_designer":
+                return answer(kw)
             return sg.SuggestionCopy(
                 headline="«النصر» و«الأهلي» في نهائي «السوبر السعودي»",
                 caption="وصف قصير.",

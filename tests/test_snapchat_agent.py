@@ -14,7 +14,9 @@ from PIL import Image
 from newsroom.config import load_config
 from newsroom.schemas import RawItemIn
 from newsroom.snapchat import agent as ag
+from newsroom.snapchat.designer import DesignReview
 from newsroom.snapchat.photos import prepare_photo
+from tests.snap_design import answer
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 
@@ -96,47 +98,22 @@ def test_white_logos_are_refused() -> None:
 
 
 class FakeLLM:
-    def __init__(
-        self,
-        picks: list[ag.SnapPick],
-        text_on_top: bool = False,
-        unnamed_person: bool = False,
-        wrong_logo: bool = False,
-        immodest: bool = False,
-        other_brand: bool = False,
-        poor_quality: bool = False,
-    ) -> None:
-        self.poor_quality = poor_quality
-        self.picks = picks
-        self.immodest = immodest
-        self.other_brand = other_brand
-        self.wrong_logo = wrong_logo
+    def __init__(self, picks: list[ag.SnapPick], wrong_logo: bool = False, **faults: bool) -> None:
+        self.picks, self.wrong_logo, self.faults = picks, wrong_logo, faults
         self.logo_checks: list[str] = []
         self.user: Any = ""
-        self.text_on_top = text_on_top
-        self.unnamed_person = unnamed_person
-        self.checks = 0
-        self.check_prompts: list[str] = []
+        self.reviews: list[str] = []
 
-    def parse(
-        self, *, agent: str, system: list[str], user: Any, output_model: Any, session: Any, run_id: Any
-    ) -> Any:
-        if agent == "snapchat_photo_check" and output_model is ag.LogoCheck:
-            self.logo_checks.append(user[1]["text"])
+    def parse(self, **kw: Any) -> Any:
+        if kw["output_model"] is ag.LogoCheck:
+            self.logo_checks.append(kw["user"][1]["text"])
             return ag.LogoCheck(is_the_logo=not self.wrong_logo)
-        if agent == "snapchat_photo_check":
-            assert [b["type"] for b in user] == ["image", "image", "text"] and output_model is ag.PhotoCheck
-            self.checks += 1
-            self.check_prompts.append(user[2]["text"])
-            return ag.PhotoCheck(
-                has_text=self.text_on_top,
-                unnamed_person=self.unnamed_person,
-                immodest=self.immodest,
-                other_brand=self.other_brand,
-                poor_quality=self.poor_quality,
-            )
-        assert agent == "snapchat_editor" and "UAE" in system[0]
-        self.user = user
+        if kw["agent"] == "snapchat_designer":
+            if kw["output_model"] is DesignReview:
+                self.reviews.append(kw["user"][2]["text"])
+            return answer(kw, **self.faults)
+        assert kw["agent"] == "snapchat_editor" and "UAE" in kw["system"][0]
+        self.user = kw["user"]
         return ag.SnapSelection(picks=self.picks)
 
 
@@ -182,7 +159,7 @@ def test_full_run_never_drops_a_story_for_its_photo(monkeypatch: pytest.MonkeyPa
         "https://newco.sa/logo.png": png_logo(),
     }
 
-    def answer(req: httpx.Request) -> httpx.Response:
+    def respond(req: httpx.Request) -> httpx.Response:
         url = str(req.url).rstrip("/")
         if url in pages:
             return httpx.Response(200, text=pages[url], headers={"content-type": "text/html"})
@@ -208,7 +185,7 @@ def test_full_run_never_drops_a_story_for_its_photo(monkeypatch: pytest.MonkeyPa
     deps = ag.AgentDeps(
         llm=llm,
         collectors=[FakeCollector(items)],
-        http=httpx.Client(transport=httpx.MockTransport(answer), follow_redirects=True),
+        http=httpx.Client(transport=httpx.MockTransport(respond), follow_redirects=True),
         library=ag.LogoLibrary.load(),
         now=lambda: NOW,
     )
@@ -220,12 +197,9 @@ def test_full_run_never_drops_a_story_for_its_photo(monkeypatch: pytest.MonkeyPa
     assert [p.logo_found for p in out] == [True, False, True]  # KFC from the library, NewCo from its site
     assert out[2].post.source_urls == ["https://pub.com/newco"]
     assert "[1]" in llm.user and "evening" in llm.user
-    assert llm.checks == 2  # every real photo was checked (top-band text, unnamed people, modesty)
-    assert "«كنتاكي» تطلق قائمة جديدة" in llm.check_prompts[0]  # the check sees the post's own copy
-    assert "conservative Saudi audience" in llm.check_prompts[0]
-    assert "another brand's logo, product or ad" in llm.check_prompts[0]
-    assert "logo, emblem or sign in image 2 cut off" in llm.check_prompts[0]
-    assert "attractive, high-quality pictures" in llm.check_prompts[0]
+    assert len(llm.reviews) == 2  # each finished design with a real photo was looked at
+    assert "«كنتاكي» تطلق قائمة جديدة" in llm.reviews[0]  # with the post's own copy
+    assert [bool(p.post.note) for p in out] == [False, True, False]  # the name card asks for a picture
     assert llm.logo_checks == ["Is this image the logo of «NewCo»?"]  # KFC comes from the checked library
 
     # A logo found on the web that is another brand's is not used (SADAFCO showed Mövenpick, 21 Dec 2026).
@@ -233,22 +207,15 @@ def test_full_run_never_drops_a_story_for_its_photo(monkeypatch: pytest.MonkeyPa
     out = ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19))  # type: ignore[arg-type]
     assert [p.logo_found for p in out] == [True, False, False]
 
-    # Photos that break a rule are never used: text under Snapchat's buttons (19 Dec), a person the copy
-    # doesn't name (19 Dec), a picture unfit for a Saudi audience (21 Dec). The story still goes out, with
-    # the company's logo on a plain card (no second logo in the corner), or its name.
-    for llm in (
-        FakeLLM(picks, text_on_top=True),
-        FakeLLM(picks, unnamed_person=True),
-        FakeLLM(picks, immodest=True),
-        FakeLLM(picks, other_brand=True),  # an Apple ad on an AppLovin story (22 Dec)
-        FakeLLM(picks, poor_quality=True),  # only attractive, high-quality pictures (22 Dec)
-    ):
-        deps.llm = llm
+    # A design that breaks a rule is never used. The story still goes out, with the company's logo big on the
+    # template (no second logo in the corner) or its name, and a note asking the team for a picture.
+    for fault in ("top_text", "unnamed_person", "immodest", "other_brand", "poor_quality", "cut_or_hidden"):
+        deps.llm = FakeLLM(picks, **{fault: True})
         cards.clear()
         out = ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19))  # type: ignore[arg-type]
         assert [p.post.headline for p in out] == heads
         assert [p.photo_url for p in out] == ["logo-card", "name-card", "logo-card"]
-        assert all(p.post.company_logo is None for p in out)
+        assert all(p.post.company_logo is None and "يحتاج صورة" in p.post.note for p in out)
         assert cards == ["صورة صغيرة"]
 
 
@@ -289,18 +256,6 @@ def test_team_decisions_teach_the_editor() -> None:
     assert "صورة سيئة" not in text  # a photo problem says nothing about the kind of story
     assert ag.team_decisions(FakeSession(), date(2026, 12, 19)) == ""  # type: ignore[arg-type]
     assert "TEAM DECISIONS" in ag.user_prompt([], 5, [], "06:00", text)
-
-
-def test_top_band_matches_the_templates_crop() -> None:
-    from newsroom.snapchat.photos import SNAP_SAFE_TOP, top_band
-
-    img = Image.new("RGB", (2000, 1150), (255, 255, 255))
-    img.paste((0, 0, 0), (0, 0, 2000, 100))  # dark strip at the very top
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG")
-    band = Image.open(io.BytesIO(top_band(buf.getvalue())))
-    assert band.size == (1080, SNAP_SAFE_TOP + 48)
-    assert band.getpixel((540, 20))[0] < 40 and band.getpixel((540, 200))[0] > 215
 
 
 def test_bing_links_and_big_photos_are_handled() -> None:
@@ -455,7 +410,7 @@ def test_logo_search_falls_back_to_a_wikipedia_search_and_commons() -> None:
     _Image.new("RGB", (600, 300), (20, 40, 120)).save(buf, format="PNG")
     png = buf.getvalue()
 
-    def answer(req: _httpx.Request) -> _httpx.Response:
+    def respond(req: _httpx.Request) -> _httpx.Response:
         if req.url.host == "commons.wikimedia.org" and req.url.path == "/w/api.php":
             return _httpx.Response(
                 200, json={"query": {"search": [{"title": "File:Sami Electronics logo.png"}]}}
@@ -466,7 +421,7 @@ def test_logo_search_falls_back_to_a_wikipedia_search_and_commons() -> None:
             return _httpx.Response(200, json={"query": {"search": []}})
         return _httpx.Response(404)
 
-    http = _httpx.Client(transport=_httpx.MockTransport(answer), follow_redirects=True)
+    http = _httpx.Client(transport=_httpx.MockTransport(respond), follow_redirects=True)
     assert ag.logo_for("Sami Electronics", None, ag.LogoLibrary(), http) is not None
 
 
@@ -487,29 +442,6 @@ def test_page_images_reads_next_js_pictures_and_skips_the_site_icon() -> None:
     ]
 
 
-def test_photo_with_cut_off_writing_is_refused_even_when_it_is_the_links_own() -> None:
-    """Razan, 21 Dec 2026: never a main picture whose text is not fully visible."""
-
-    class LLM:
-        def parse(self, **kw: object) -> ag.PhotoCheck:
-            return ag.PhotoCheck(has_text=False, unnamed_person=False, text_cut_off=True)
-
-    photo = jpeg(1600, 1200)
-    assert ag.photo_rejected(LLM(), None, photo, headline="h", caption="c", own_photo=True)  # type: ignore[arg-type]
-
-
-def test_photo_check_sees_the_photo_as_it_will_be_cropped() -> None:
-    from newsroom.snapchat.photos import visible_photo
-
-    img = Image.new("RGB", (2400, 1150), (0, 0, 255))
-    img.paste((255, 0, 0), (1000, 0, 1400, 1150))  # only the centre survives the crop to 1080×1150
-    out = io.BytesIO()
-    img.save(out, format="JPEG")
-    seen = Image.open(io.BytesIO(visible_photo(out.getvalue())))
-    assert abs(seen.width / seen.height - 1080 / 1150) < 0.01
-    assert seen.getpixel((seen.width // 2, seen.height // 2))[0] > 200
-
-
 def test_snapchat_reads_the_newsrooms_official_x_accounts_too() -> None:
     from newsroom.collectors.monid import MonidCollector
     from newsroom.config import load_config
@@ -525,7 +457,7 @@ def test_snapchat_reads_the_newsrooms_official_x_accounts_too() -> None:
 def test_a_story_whose_own_photo_fails_gets_one_from_other_articles() -> None:
     """21 Dec 2026: 5 posts at 18:00 because every story whose first photo failed was dropped."""
 
-    def answer(req: httpx.Request) -> httpx.Response:
+    def respond(req: httpx.Request) -> httpx.Response:
         url = str(req.url)
         if "bing.com" in url:
             rss = "<rss><channel><item><News:Image>https://img.other.com/big.jpg</News:Image></item></channel></rss>"
@@ -546,7 +478,7 @@ def test_a_story_whose_own_photo_fails_gets_one_from_other_articles() -> None:
     deps = ag.AgentDeps(
         llm=FakeLLM(picks),
         collectors=[FakeCollector([item(1, "https://pub.com/tiny", "Hotel occupancy rises")])],
-        http=httpx.Client(transport=httpx.MockTransport(answer), follow_redirects=True),
+        http=httpx.Client(transport=httpx.MockTransport(respond), follow_redirects=True),
         library=ag.LogoLibrary.load(),
         now=lambda: NOW,
     )

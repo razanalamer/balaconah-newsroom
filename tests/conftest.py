@@ -50,3 +50,12 @@ def session(migrated_db: str) -> Iterator[Session]:
         yield s
         s.rollback()
     engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def fast_design_render(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The design agent reviews a finished render; offline tests compose it with Pillow, not Chromium."""
+    from newsroom.snapchat import designer
+    from tests.snap_design import fake_render
+
+    monkeypatch.setattr(designer, "render_design", fake_render)

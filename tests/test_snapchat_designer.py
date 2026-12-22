@@ -1,0 +1,267 @@
+"""The Snapchat design agent (ADR A42): plan the picture, compare candidates, review the finished design."""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+import pytest
+from PIL import Image
+
+from newsroom.llm import LLMError
+from newsroom.snapchat import agent as ag
+from newsroom.snapchat import designer as dz
+from newsroom.snapchat import suggest as sg
+from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, frame_photo, is_framed, prepare_photo
+from tests.snap_design import answer, review, shown
+
+RED, GREEN, BLUE = (200, 30, 30), (30, 160, 60), (30, 60, 200)
+
+
+def photo(colour: tuple[int, int, int], w: int = 1600, h: int = 1200, stripes: int = 7) -> bytes:
+    """A distinct busy picture: each colour gets its own pattern, so no two count as the same picture."""
+    img = Image.new("RGB", (w, h), colour)
+    for i in range(0, w, w // stripes):
+        img.paste((240, 240, 240), (i, (i * 3) % (h // 2), i + w // (stripes * 3), h - (i % (h // 3))))
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=92)
+    return out.getvalue()
+
+
+PICTURES = {
+    "https://own/1.jpg": photo(RED, stripes=5),
+    "https://own/2.jpg": photo(GREEN, stripes=9),
+    "https://web/3.jpg": photo(BLUE, stripes=13),
+    "https://own/small.jpg": photo(RED, 420, 420, stripes=4),
+}
+
+
+def http() -> httpx.Client:
+    def respond(req: httpx.Request) -> httpx.Response:
+        body = PICTURES.get(str(req.url))
+        if body is None:
+            return httpx.Response(404)
+        return httpx.Response(200, content=body, headers={"content-type": "image/jpeg"})
+
+    return httpx.Client(transport=httpx.MockTransport(respond))
+
+
+class Director:
+    """An art director whose answers each test sets; anything not set gets a satisfied answer."""
+
+    def __init__(self, **on: Callable[[dict[str, Any]], Any]) -> None:
+        self.on = on
+        self.calls: list[dict[str, Any]] = []
+
+    def parse(self, **kw: Any) -> Any:
+        self.calls.append(kw)
+        name = kw["output_model"].__name__
+        return self.on[name](kw) if name in self.on else answer(kw)
+
+    def asked(self, model: type) -> list[dict[str, Any]]:
+        return [c for c in self.calls if c["output_model"] is model]
+
+
+def designer(llm: Any) -> dz.Designer:
+    return dz.Designer(llm, None, http())  # type: ignore[arg-type]
+
+
+def brief(**kw: Any) -> dz.Brief:
+    base: dict[str, Any] = {"headline": "«أكمي» تطلق منتجًا", "caption": "وصف."}
+    return dz.Brief(**(base | kw))
+
+
+def colour_at(data: bytes, x: int = 3, y: int = 3) -> tuple[int, ...]:
+    return Image.open(io.BytesIO(data)).convert("RGB").getpixel((x, y))  # type: ignore[return-value]
+
+
+@pytest.fixture(autouse=True)
+def searches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Web searches answered offline: every search finds the one blue picture."""
+    asked: list[str] = []
+
+    def find(query: str, _http: Any, _skip: Any = ()) -> list[str]:
+        asked.append(query)
+        return ["https://web/3.jpg"]
+
+    monkeypatch.setattr(sg, "more_photo_urls", find)
+    monkeypatch.setattr(sg, "named_photo_urls", find)
+    return asked
+
+
+@pytest.fixture(autouse=True)
+def plain_name_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ag, "name_card", lambda _name: photo((90, 90, 90), PHOTO_W, PHOTO_H))
+
+
+def test_the_approved_rules_are_all_in_the_prompt() -> None:
+    design = dz.load_design()
+    numbers = [n for rules in design.rules.values() for n in rules]
+    assert numbers == list(range(1, 35))  # Razan approved 34 numbered rules on 22 Dec 2026
+    prompt = dz.designer_prompt(design)
+    assert all(rule in prompt for rules in design.rules.values() for rule in rules.values())
+    assert design.limits.max_attempts == 3
+
+
+def test_pictures_are_compared_together_and_the_best_wins_not_the_first(searches: list[str]) -> None:
+    def second_is_best(kw: dict[str, Any]) -> dz.Comparison:
+        assert shown(kw["user"]) == 2  # side by side, in one look
+        return dz.Comparison(
+            looks=[dz.Look(n=1, usable=True), dz.Look(n=2, usable=True)],
+            ranking=[2, 1],
+            best_is_good_enough=True,
+        )
+
+    llm = Director(Comparison=second_is_best)
+    out = designer(llm).design(brief(own_urls=["https://own/1.jpg", "https://own/2.jpg"]))
+    assert out.photo_url == "https://own/2.jpg" and out.attempts == 1 and not out.note
+    assert searches == []  # the link's own picture was good, so nothing is searched (rule 6)
+
+
+def test_a_dull_own_picture_is_compared_with_searched_ones(searches: list[str]) -> None:
+    def compare(kw: dict[str, Any]) -> dz.Comparison:
+        n = shown(kw["user"])
+        ns = list(range(n, 0, -1))
+        return dz.Comparison(
+            looks=[dz.Look(n=i, usable=True) for i in ns], ranking=ns, best_is_good_enough=n > 1
+        )
+
+    out = designer(Director(Comparison=compare)).design(
+        brief(own_urls=["https://own/1.jpg"], company="Acme", search="Acme launch")
+    )
+    assert out.photo_url == "https://web/3.jpg"
+    assert searches == ["Acme launch", "Acme"]  # the story, then the topic itself (rule 7)
+
+
+def test_a_bad_crop_is_moved_and_reviewed_again() -> None:
+    reviews = [review("move_crop", 0.0, cut_or_hidden=True), review()]
+    llm = Director(DesignReview=lambda _kw: reviews.pop(0))
+    out = designer(llm).design(brief(own_urls=["https://own/1.jpg"]))
+    assert out.attempts == 2 and out.photo_url == "https://own/1.jpg"
+    assert out.photo == frame_photo(prepare_photo(PICTURES["https://own/1.jpg"], 2.0)[0], 0.0, 0.5)
+
+
+def test_three_failures_give_the_logo_big_and_a_note() -> None:
+    logo = io.BytesIO()
+    Image.new("RGBA", (400, 200), (0, 45, 161, 255)).save(logo, format="PNG")
+    llm = Director(DesignReview=lambda _kw: review("other_picture", immodest=True))
+    out = designer(llm).design(
+        brief(own_urls=["https://own/1.jpg", "https://own/2.jpg"], logo=logo.getvalue(), company="Acme")
+    )
+    assert len(llm.asked(dz.DesignReview)) == 3 == out.attempts
+    assert out.photo_url == "logo-card" and out.logo is None  # the big logo is the picture (rule 26)
+    assert "يحتاج صورة" in out.note and "لم أجد" not in out.note
+
+
+def test_an_unreviewed_design_is_never_published() -> None:
+    def down(_kw: dict[str, Any]) -> Any:
+        raise LLMError("overloaded")
+
+    out = designer(Director(DesignReview=down)).design(brief(own_urls=["https://own/1.jpg"], logo=None))
+    assert out.photo_url == "name-card" and out.note
+
+
+def test_only_the_wrong_logo_is_dropped_when_the_picture_is_right() -> None:
+    llm = Director(DesignReview=lambda _kw: review("other_picture", wrong_logo=True))
+    out = designer(llm).design(brief(own_urls=["https://own/1.jpg"], logo=b"x"))
+    assert out.photo_url == "https://own/1.jpg" and out.logo is None and "شعار" in out.note
+
+
+@pytest.mark.parametrize("news", [True, False])
+def test_the_blurred_copy_is_only_for_a_picture_that_is_the_news(news: bool) -> None:
+    """Rule 21, in Razan's words: when the picture itself is the news and can't be replaced."""
+    llm = Director(
+        PicturePlan=lambda _kw: dz.PicturePlan(
+            kind="campaign", must_show="", picture_is_news=news, searches=[]
+        ),
+        Comparison=lambda kw: dz.Comparison(
+            looks=[dz.Look(n=n, usable=True, frame="whole") for n in range(1, shown(kw["user"]) + 1)],
+            ranking=[1],
+            best_is_good_enough=True,
+        ),
+    )
+    out = designer(llm).design(brief(own_urls=["https://own/1.jpg"]))
+    assert (out.photo_url == "https://own/1.jpg") is news
+
+
+def test_people_in_the_storys_official_picture_are_fine_but_not_in_a_found_one() -> None:
+    faults = review(unnamed_person=True, unrelated=True)
+    official = brief(official=True)
+    assert dz.broken_rules(faults, official, own=True) == []
+    assert dz.broken_rules(faults, official, own=False) == ["unnamed_person", "unrelated"]
+
+
+def test_what_the_team_asked_for_is_checked_only_when_they_asked() -> None:
+    faults = review(misses_wish=True, added_text=True)
+    assert dz.broken_rules(faults, brief(), own=True) == []
+    asked = brief(wish="a portrait of the CEO", no_text=True)
+    assert dz.broken_rules(faults, asked, own=True) == ["misses_wish", "added_text"]
+
+
+def test_a_person_the_team_asked_for_is_searched_by_name(searches: list[str]) -> None:
+    llm = Director()
+    designer(llm).design(brief(wish="a portrait of the CEO", search="عبداللطيف العبداللطيف"))
+    assert searches[0] == "عبداللطيف العبداللطيف"
+    assert "TEAM ASKED FOR: a portrait of the CEO" in llm.asked(dz.DesignReview)[0]["user"][-1]["text"]
+
+
+def test_the_picture_being_replaced_never_comes_back() -> None:
+    current = prepare_photo(PICTURES["https://own/1.jpg"], 2.0)[0]
+    out = designer(Director()).design(brief(own_urls=["https://own/1.jpg"], avoid=current, keep_out=current))
+    assert out.photo_url == "https://web/3.jpg"
+
+
+def test_a_team_picture_is_always_used() -> None:
+    mine, whole = PICTURES["https://own/2.jpg"], frame_photo(PICTURES["https://own/1.jpg"])
+    good = designer(Director()).place(brief(), mine, whole=whole)
+    assert is_framed(good) and good != whole
+    cut = Director(DesignReview=lambda _kw: review("other_picture", cut_or_hidden=True))
+    assert designer(cut).place(brief(), mine, whole=whole) == whole  # no crop keeps it: shown whole
+    ugly = Director(DesignReview=lambda _kw: review("other_picture", poor_quality=True))
+    assert designer(ugly).place(brief(), mine, whole=whole) != whole  # the team's choice, not refused
+
+
+def test_what_was_reviewed_is_exactly_what_is_sent() -> None:
+    """A dark edge in an approved crop must not be trimmed again on the way out (it also failed the batch)."""
+    img = Image.open(io.BytesIO(photo(RED)))
+    img.paste((0, 0, 0), (0, 0, 420, 1200))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    framed = frame_photo(buf.getvalue(), 0.4)
+    assert Image.open(io.BytesIO(framed)).size == (PHOTO_W, PHOTO_H)
+    again, info = prepare_photo(framed)
+    assert again == framed and not any(info.trimmed)
+
+
+def test_crop_follows_the_focus_and_stays_inside() -> None:
+    img = Image.new("RGB", (3000, 1150), RED)
+    img.paste(BLUE, (2000, 0, 3000, 1150))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=95)
+    assert colour_at(frame_photo(buf.getvalue(), 0.0))[0] > 150
+    assert colour_at(frame_photo(buf.getvalue(), 1.5), 1000)[2] > 150  # out-of-range focus is clamped
+
+
+def test_a_poster_that_fails_the_review_falls_back_with_a_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ag, "find_poster", lambda urls, *_a, **_k: (PICTURES[urls[0]], urls[0]))
+    work = brief(title_work="العمدة", own_urls=["https://own/1.jpg"])
+    ok = designer(Director()).design_poster(work)
+    assert ok is not None and ok.photo_url == "https://own/1.jpg" and is_framed(ok.photo)
+    bad = designer(Director(DesignReview=lambda _kw: review(immodest=True))).design_poster(work)
+    assert bad is not None and bad.photo_url == "name-card" and bad.note
+    monkeypatch.setattr(ag, "find_poster", lambda *_a, **_k: None)
+    assert designer(Director()).design_poster(work) is None  # no poster at all: the caller decides
+
+
+def test_logo_card_does_not_fade_a_logo_that_fills_its_file() -> None:
+    buf = io.BytesIO()
+    logo = Image.new("RGB", (300, 120), (255, 255, 255))
+    logo.paste((200, 0, 0), (1, 1, 300, 120))
+    logo.save(buf, format="PNG")
+    card = Image.open(io.BytesIO(ag.logo_card(buf.getvalue()))).convert("RGB")
+    red = card.convert("L").point(lambda v: 255 if v < 90 else 0).getbbox()
+    assert red is not None
+    # Solid red right up to both ends, at the logo's own proportions.
+    assert abs((red[2] - red[0]) / (red[3] - red[1]) - 299 / 119) < 0.1

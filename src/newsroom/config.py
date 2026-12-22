@@ -28,6 +28,7 @@ AgentKey = Literal[
     "content_strategist",
     "snapchat_editor",
     "snapchat_photo_check",
+    "snapchat_designer",
 ]
 
 
