@@ -331,3 +331,91 @@ def test_no_first_version_is_said_plainly() -> None:
     r.first_headline = "قديم"  # saved before, but without a photo
     with pytest.raises(rv.RevisionError):
         rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, "رجع أول نسخة")  # type: ignore[arg-type]
+
+
+def logos_on_white() -> bytes:
+    img = Image.new("RGB", (1064, 496), (255, 255, 255))
+    img.paste((30, 140, 60), (250, 120, 450, 380))  # e.g. KAU's logo
+    img.paste((30, 140, 60), (600, 110, 840, 380))  # e.g. the Shura Council's logo
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=95)
+    return out.getvalue()
+
+
+def wide_photo() -> bytes:
+    img = Image.new("RGB", (1066, 618), (60, 120, 200))
+    for x in range(0, 1066, 40):
+        img.paste((200 - x % 160, 40, x % 255), (x, 200, x + 20, 600))  # a busy scene, not a plain colour
+    img.paste((200, 30, 40), (180, 210, 890, 310))  # a wide club sign across the middle
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=95)
+    return out.getvalue()
+
+
+def test_logos_on_a_plain_background_are_enlarged_not_padded() -> None:
+    """Muath, 22 Dec 2026: «فيه فراغ ابيض كبير» on the Shura/KAU logos."""
+    from newsroom.snapchat.photos import plain_background
+
+    data = logos_on_white()
+    assert plain_background(data)
+    out = Image.open(io.BytesIO(rv.team_picture(data))).convert("RGB")
+    assert out.size == (PHOTO_W, PHOTO_H)
+    green = [x for x in range(PHOTO_W) if out.getpixel((x, 640))[1] > 120 and out.getpixel((x, 640))[0] < 90]
+    assert max(green) - min(green) > 800  # the two logos now span most of the width (they spanned 590 px)
+    top = out.crop((0, 0, PHOTO_W, SNAP_SAFE_TOP)).convert("L").getextrema()
+    assert top[0] > 240  # nothing under Snapchat's buttons
+
+
+def test_a_wide_team_photo_is_shown_whole_not_cropped_or_padded() -> None:
+    """Razan, 22 Dec 2026: the Riyadh Club sign was cut, then padded with solid blue bands."""
+    from newsroom.snapchat.photos import bands_needed, plain_background
+
+    data = wide_photo()
+    assert bands_needed(data) > rv.MAX_BANDS and not plain_background(data)
+    out = Image.open(io.BytesIO(rv.team_picture(data))).convert("RGB")
+    assert out.size == (PHOTO_W, PHOTO_H)
+    row_y = [
+        y
+        for y in range(PHOTO_H)
+        if out.getpixel((PHOTO_W // 2, y))[0] > 170 and out.getpixel((PHOTO_W // 2, y))[2] < 90
+    ]
+    assert row_y  # the sign is there
+    reds = [
+        x
+        for x in range(PHOTO_W)
+        if out.getpixel((x, row_y[len(row_y) // 2]))[0] > 170
+        and out.getpixel((x, row_y[len(row_y) // 2]))[2] < 90
+    ]
+    assert max(reds) - min(reds) > 600  # the whole sign, not a crop of its middle
+
+
+def test_showing_a_wide_photo_whole_finds_another_picture(monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = rv.RevisionPlan(is_edit_request=True, headline="قديم", caption="نص", photo="whole", reply="تم")
+    r = row()
+    r.photo = wide_photo()
+    other = jpeg(1200, 1300, (10, 200, 10))
+    seen: list[str] = []
+
+    def fake_other(session: Any, deps: Any, row: Any, plan: rv.RevisionPlan) -> bytes:
+        seen.append(plan.photo_wish)
+        return other
+
+    monkeypatch.setattr(rv, "other_photo", fake_other)
+    rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, "ابيها كاملة")  # type: ignore[arg-type]
+    assert r.photo == other and seen and "whole" in seen[0]
+
+
+def test_a_logo_row_keeps_its_size_when_sent() -> None:
+    """AppLovin and Criteo, 22 Dec 2026: re-saving the row lost its logo count and squeezed it."""
+    from newsroom.snapchat.photos import logo_row, logo_row_count, prepare_logo
+
+    logo = io.BytesIO()
+    Image.new("RGBA", (400, 160), (200, 30, 30, 255)).save(logo, format="PNG")
+    row_png = logo_row([logo.getvalue(), logo.getvalue()])
+    assert logo_row_count(prepare_logo(row_png)) == 2
+
+
+def test_hand_fixes_open_with_an_apology() -> None:
+    from newsroom.snapchat import slack as sl
+
+    assert sl.APOLOGY.startswith("نعتذر عن الخطأ")
