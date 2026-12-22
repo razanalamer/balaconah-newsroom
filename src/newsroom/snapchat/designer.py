@@ -597,9 +597,9 @@ class Designer:
             card = frame_photo(ag.with_poster(brief.tweet_card))
             result = self.review(
                 brief, card, brief.logo, own=True,
-                context="The tweet itself is the picture, whole over a blurred copy of itself (rule 21). That is "
-                "right only for the tweet of the person or organisation in the news. A news outlet's report, or "
-                "a broadcaster's logo or watermark inside the tweet, breaks rule 13 (outlet_branding).",
+                context="The tweet itself is the picture, whole over a blurred copy of itself (rule 21). "
+                "That is right only for the tweet of the person or organisation in the news. A news outlet's "
+                "report, or a broadcaster's logo or watermark in it, breaks rule 13 (outlet_branding).",
             )  # fmt: skip
             if result is not None and not set(result[1]) & TWEET_CARD_HARD:
                 return Designed(card, "tweet-card", brief.logo, "", attempts)
