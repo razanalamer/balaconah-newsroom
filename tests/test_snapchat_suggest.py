@@ -237,3 +237,21 @@ def test_a_link_whose_news_cannot_be_read_is_explained_not_designed() -> None:
         sg.prepare_suggestion(
             FakeSession(), load_config(), ag.AgentOpts(), deps(Unclear(False)), TWEET, date(2026, 12, 21)
         )  # type: ignore[arg-type]
+
+
+def test_a_named_person_is_searched_in_both_spellings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Razan, 22 Dec 2026: asked for «صورة الرئيس التنفيذي للهيئة», the bot found nothing three times. News
+    sites write «عبد اللطيف العبد اللطيف» as often as «عبداللطيف العبداللطيف», so both are searched, and
+    Bing's small thumbnails are skipped."""
+    asked: list[str] = []
+
+    def fake_more(query: str, http: Any, skip: Any = (), **kw: Any) -> list[str]:
+        asked.append(query)
+        if "عبد اللطيف العبد اللطيف" in query:
+            return ["http://www.bing.com/th?id=ONUT.x&pid=News", "https://alsaudi.example/ceo.webp"]
+        return ["https://okaz.example/a.jpg"]
+
+    monkeypatch.setattr(sg, "more_photo_urls", fake_more)
+    got = sg.named_photo_urls("عبداللطيف العبداللطيف", httpx.Client())
+    assert "عبد اللطيف العبد اللطيف" in asked
+    assert got == ["https://okaz.example/a.jpg", "https://alsaudi.example/ceo.webp"]

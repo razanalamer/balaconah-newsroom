@@ -293,6 +293,11 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
     got = ag.best_photo(src.photo_urls, deps.http, UPLOAD_UPSCALE, reject=own)
     if got is None:  # the source's own photo, moved below the top band (Razan, 20 Dec 2026)
         got = ag.lowered_photo(src.photo_urls, deps.http, reject=own)
+    if got is None and plan.search_query.strip():  # the picture the team named, searched by name
+        from newsroom.snapchat.suggest import named_photo_urls
+
+        named = named_photo_urls(plan.search_query, deps.http, src.photo_urls)
+        got = ag.best_photo(named, deps.http, 2.0, reject=partial(reject, story_only=True))
     if got is None:  # search other articles about the story (Muath, 20 Dec 2026: «دور أنت»)
         from newsroom.snapchat.suggest import more_photo_urls
 
