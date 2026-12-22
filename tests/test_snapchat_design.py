@@ -145,3 +145,9 @@ def test_short_latin_names_never_break_across_lines() -> None:
     assert '<bdi dir="ltr" style="white-space:nowrap">GPT-Ada</bdi>' in out
     long_run = "A very long English campaign slogan here"
     assert f'<bdi dir="ltr">{long_run}</bdi>' in headline_html(f"حملة «{long_run}»")
+
+
+def test_a_name_with_an_ampersand_between_spaces_keeps_its_order() -> None:
+    """The 18:00 send of 22 Dec 2026 showed «Company & Bain»."""
+    out = caption_html("استطلاع «Bain & Company» يكشف")
+    assert '<bdi dir="ltr" style="white-space:nowrap">Bain &amp; Company</bdi>' in out

@@ -520,3 +520,16 @@ def test_the_logo_check_knows_which_story_the_name_comes_from() -> None:
     story = "«مجلس الشورى» يدعو الجامعات"
     assert ag.logo_is(LLM(), None, out.getvalue(), "Shura Council", story=story) is False  # type: ignore[arg-type]
     assert story in asked[0] and "another country" in asked[0]
+
+
+def test_a_busy_wikimedia_is_asked_again_after_the_wait() -> None:
+    calls: list[str] = []
+
+    def answer_(r: httpx.Request) -> httpx.Response:
+        calls.append(str(r.url))
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"retry-after": "1"})
+        return httpx.Response(200, json={"query": {"search": [{"title": "Jahez"}]}})
+
+    http = httpx.Client(transport=httpx.MockTransport(answer_))
+    assert ag.wikipedia_titles("Jahez", http) == ["Jahez"] and len(calls) == 2

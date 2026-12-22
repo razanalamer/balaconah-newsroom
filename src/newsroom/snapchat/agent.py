@@ -21,7 +21,8 @@ import io
 import json
 import os
 import re
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
@@ -123,7 +124,10 @@ class SnapPick(BaseModel):
     kind: Literal["business", "fun"] = Field(
         description="business = brand/business/marketing news; fun = pop culture through brands."
     )
-    single_company: bool = Field(description="True when the story is about one company or brand.")
+    single_company: bool = Field(
+        description="True when the story is about one company or brand, also when the news is that company's "
+        "own survey, report or statement."
+    )
     company_name_en: str | None = Field(
         default=None, description="That company's usual Latin-script name (for its logo), or null."
     )
@@ -134,7 +138,8 @@ class SnapPick(BaseModel):
     companies: list[CompanyRef] = Field(
         default_factory=list,
         description="When the story is about 2-4 named companies, brands or clubs (e.g. the clubs in a "
-        "tournament, two brands in a collab): each of them, in the order the copy names them. Else empty.",
+        "tournament, two brands in a collab): each of them, in the order the copy names them. Else empty. "
+        "Leave out a venue, partner or investor that is only mentioned: then it is one company's story.",
     )
     title_work: str | None = Field(
         default=None,
@@ -606,6 +611,28 @@ _INFOBOX_IMAGE = re.compile(
 )
 _CREST_NAME = re.compile(r"logo|crest|badge|emblem|شعار", re.I)
 WIKI_HEADERS = {"User-Agent": "BalaconahNewsroom/1.0 (automated newsroom; logo lookup)"}
+WIKI_GAP_S = 0.5  # pause between two Wikimedia requests
+_wiki_last = 0.0
+
+
+def wiki_get(http: httpx.Client, url: str, params: Mapping[str, str | int]) -> httpx.Response:
+    """GET from Wikipedia or Commons at a polite pace. They answer 429 to quick bursts, and the 18:00 send
+    of 22 Dec 2026 lost the Jahez, Miniso and SPICE logos to it: requests are spaced out, and a 429 is
+    retried after the wait the server asks for."""
+    global _wiki_last
+    for attempt in range(3):
+        time.sleep(max(0.0, _wiki_last + WIKI_GAP_S - time.monotonic()))
+        resp = http.get(url, params=params, headers=WIKI_HEADERS, follow_redirects=True)
+        _wiki_last = time.monotonic()
+        if resp.status_code != 429:
+            break
+        asked = resp.headers.get("retry-after", "")
+        wait = int(asked) if asked.isdigit() else 5 * (attempt + 1)
+        log.info("snap.agent.wiki_busy", wait=wait, attempt=attempt + 1)
+        if attempt == 2 or wait > 30:
+            break
+        time.sleep(wait if WIKI_GAP_S else 0)
+    return resp
 
 
 def infobox_logo_file(wikitext: str) -> str | None:
@@ -625,9 +652,10 @@ def wikipedia_logo(name: str, http: httpx.Client) -> bytes | None:
     """
     for title in (name, f"{name} (company)", f"{name} (brand)"):
         try:
-            resp = http.get(
+            resp = wiki_get(
+                http,
                 "https://en.wikipedia.org/w/api.php",
-                params={
+                {
                     "action": "parse",
                     "page": title,
                     "prop": "wikitext",
@@ -635,7 +663,6 @@ def wikipedia_logo(name: str, http: httpx.Client) -> bytes | None:
                     "format": "json",
                     "redirects": 1,
                 },  # fmt: skip
-                headers=WIKI_HEADERS,
             )
             if resp.status_code != 200:
                 continue
@@ -643,11 +670,10 @@ def wikipedia_logo(name: str, http: httpx.Client) -> bytes | None:
             file = infobox_logo_file(text)
             if not file:
                 continue
-            img = http.get(
+            img = wiki_get(
+                http,
                 f"https://en.wikipedia.org/wiki/Special:FilePath/{quote(file.replace(' ', '_'))}",
-                params={"width": 800},
-                headers=WIKI_HEADERS,
-                follow_redirects=True,
+                {"width": 800},
             )
             if img.status_code == 200 and (
                 logo := usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))
@@ -701,10 +727,10 @@ def site_logo(domain: str, http: httpx.Client) -> bytes | None:
 def wikipedia_titles(name: str, http: httpx.Client) -> list[str]:
     """English Wikipedia page titles that a search for the company name finds."""
     try:
-        resp = http.get(
+        resp = wiki_get(
+            http,
             "https://en.wikipedia.org/w/api.php",
-            params={"action": "query", "list": "search", "srsearch": name, "srlimit": 3, "format": "json"},
-            headers=WIKI_HEADERS,
+            {"action": "query", "list": "search", "srsearch": name, "srlimit": 3, "format": "json"},
         )
         hits = resp.json().get("query", {}).get("search", []) if resp.status_code == 200 else []
     except (httpx.HTTPError, ValueError):
@@ -715,9 +741,10 @@ def wikipedia_titles(name: str, http: httpx.Client) -> list[str]:
 def commons_logo(name: str, http: httpx.Client) -> bytes | None:
     """A file named like "<company> logo" on Wikimedia Commons, rendered to PNG by Wikimedia."""
     try:
-        resp = http.get(
+        resp = wiki_get(
+            http,
             "https://commons.wikimedia.org/w/api.php",
-            params={
+            {
                 "action": "query",
                 "list": "search",
                 "srsearch": f"{name} logo",
@@ -725,7 +752,6 @@ def commons_logo(name: str, http: httpx.Client) -> bytes | None:
                 "srlimit": 5,
                 "format": "json",
             },
-            headers=WIKI_HEADERS,
         )
         hits = resp.json().get("query", {}).get("search", []) if resp.status_code == 200 else []
     except (httpx.HTTPError, ValueError):
@@ -737,11 +763,10 @@ def commons_logo(name: str, http: httpx.Client) -> bytes | None:
         if "logo" not in low or not all(w in low for w in words):
             continue
         try:
-            img = http.get(
+            img = wiki_get(
+                http,
                 f"https://commons.wikimedia.org/wiki/Special:FilePath/{quote(title.removeprefix('File:'))}",
-                params={"width": 800},
-                headers=WIKI_HEADERS,
-                follow_redirects=True,
+                {"width": 800},
             )
             if img.status_code == 200 and (
                 logo := usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))

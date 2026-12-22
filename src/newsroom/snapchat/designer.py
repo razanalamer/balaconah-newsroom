@@ -133,7 +133,9 @@ class PicturePlan(BaseModel):
     searches: list[str] = Field(
         description="Up to 3 web searches for that picture, best first, in the language it is best known in. "
         "Each is 2 to 4 words, because longer ones find nothing. For a person: only the full name as news "
-        "sites write it. The last one is always the plain name of the company, person or place."
+        "sites write it. The last one is always the plain name of the company, person or place; for a story "
+        "about no company, person or place, it is a simple English name of a thing that stands for the topic "
+        "and that photo libraries have, e.g. Arabic calligraphy."
     )
 
 
