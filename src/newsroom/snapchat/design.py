@@ -122,7 +122,10 @@ PERCENT_RE = re.compile(r"\d[\d.,]*\s?%")
 MAX_UNBROKEN_LATIN = 24
 _ENTITY = r"&[a-z]+;|&#\d+;"
 _LATIN_TOKEN = rf"(?:[A-Za-z0-9'’.:/\\-]|{_ENTITY})"
-LATIN_RUN_RE = re.compile(rf"(<[^>]*>|{_ENTITY})|([A-Za-z]{_LATIN_TOKEN}*(?: [A-Za-z0-9]{_LATIN_TOKEN}*)*)")
+LATIN_RUN_RE = re.compile(
+    rf"(<[^>]*>|{_ENTITY})"
+    rf"|((?:(?<=«)[0-9]+ )?[A-Za-z]{_LATIN_TOKEN}*(?: (?:&amp; )?[A-Za-z0-9]{_LATIN_TOKEN}*)*)"
+)
 
 
 def _ltr_latin(escaped: str) -> str:

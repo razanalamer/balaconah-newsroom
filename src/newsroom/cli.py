@@ -466,6 +466,7 @@ def snap_revise(
     from newsroom.snapchat.photos import PhotoError
     from newsroom.snapchat.revise import (
         RevisionError,
+        linked_images,
         post_in_thread,
         refused_suggestion,
         revise_post,
@@ -525,6 +526,7 @@ def snap_revise(
                 retry_suggestion(s, link, parent_user)
                 return
             attached = [fetch_slack_file(u, env.slack_bot_token, deps.http) for u in file or []]
+            attached += linked_images(text, deps.http)
             earlier, token = team_image_urls(messages, ts), str(env.slack_bot_token or "")
             plan = revise_post(
                 s,

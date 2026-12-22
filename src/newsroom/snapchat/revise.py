@@ -8,7 +8,9 @@ another photo from the source), re-designs the post in place like «تعديل»
 
 from __future__ import annotations
 
+import html
 import io
+import re
 from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
@@ -325,6 +327,43 @@ def team_image_urls(messages: Sequence[dict[str, Any]], before_ts: str) -> list[
                 if url:
                     urls.append(url)
     return urls[::-1]
+
+
+_LINK = re.compile(r"https?://[^\s<>|]+")
+_IMAGE_PATH = re.compile(r"\.(?:jpe?g|png|webp|svg)$", re.I)
+_WIKI_THUMB = re.compile(r"^/(wikipedia/[^/]+)/thumb/(.+)/[^/]+$")
+
+
+def linked_image_urls(text: str) -> list[str]:
+    """Direct links to a picture in a reply; a small Wikimedia thumbnail becomes the original file."""
+    urls: list[str] = []
+    for link in _LINK.findall(html.unescape(text)):
+        url = httpx.URL(link)
+        if not _IMAGE_PATH.search(url.path):
+            continue
+        thumb = _WIKI_THUMB.match(url.path)
+        if thumb and url.host.endswith(".wikimedia.org"):
+            url = httpx.URL(f"https://upload.wikimedia.org/{thumb[1]}/{thumb[2]}")
+        urls.append(str(url))
+    return list(dict.fromkeys(urls))
+
+
+def linked_images(text: str, http: httpx.Client) -> list[bytes]:
+    """The pictures a reply links to, used like attached ones (Muath, 22 Dec 2026: a pasted link to the UN
+    Arabic Language Day logo got «لم أجد صورة مرفقة»)."""
+    images: list[bytes] = []
+    for url in linked_image_urls(text)[:2]:
+        wiki = httpx.URL(url).host.endswith(".wikimedia.org")
+        try:
+            resp = ag.wiki_get(http, url, {}) if wiki else http.get(url, follow_redirects=True, timeout=30.0)
+            resp.raise_for_status()
+            svg = "svg" in resp.headers.get("content-type", "")
+            image = ag.svg_to_png(resp.content) if svg else resp.content
+            Image.open(io.BytesIO(image)).verify()
+        except Exception as exc:
+            raise RevisionError("تعذّر فتح رابط الصورة. نزّل الصورة وأرفقها في رد هنا.") from exc
+        images.append(image)
+    return images
 
 
 def thread_messages(client: Any, channel: str, thread_ts: str) -> list[dict[str, Any]]:

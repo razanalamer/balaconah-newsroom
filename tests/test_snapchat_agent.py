@@ -520,3 +520,50 @@ def test_the_logo_check_knows_which_story_the_name_comes_from() -> None:
     story = "«مجلس الشورى» يدعو الجامعات"
     assert ag.logo_is(LLM(), None, out.getvalue(), "Shura Council", story=story) is False  # type: ignore[arg-type]
     assert story in asked[0] and "another country" in asked[0]
+
+
+def test_a_busy_wikimedia_is_asked_again_after_the_wait() -> None:
+    calls: list[str] = []
+
+    def answer_(r: httpx.Request) -> httpx.Response:
+        calls.append(str(r.url))
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"retry-after": "1"})
+        return httpx.Response(200, json={"query": {"search": [{"title": "Jahez"}]}})
+
+    http = httpx.Client(transport=httpx.MockTransport(answer_))
+    assert ag.wikipedia_titles("Jahez", http) == ["Jahez"] and len(calls) == 2
+
+
+def test_wikipedia_titles_are_read_in_one_request_and_redirects_followed() -> None:
+    asked: list[httpx.Request] = []
+
+    def reply(r: httpx.Request) -> httpx.Response:
+        asked.append(r)
+        if "FilePath" in str(r.url):
+            assert "Miniso_logo.png" in str(r.url)
+            return httpx.Response(200, content=png_logo(), headers={"content-type": "image/png"})
+        page = {
+            "title": "MINISO",
+            "revisions": [{"slots": {"main": {"content": "| logo = Miniso logo.png"}}}],
+        }
+        query = {"redirects": [{"from": "Miniso", "to": "MINISO"}], "pages": [page]}
+        return httpx.Response(200, json={"query": query})
+
+    assert ag.wikipedia_logo("Miniso", httpx.Client(transport=httpx.MockTransport(reply))) is not None
+    assert len(asked) == 2 and asked[0].url.params["titles"].startswith("Miniso|Miniso (company)")
+
+
+def test_a_young_app_gets_its_icon_from_the_app_store() -> None:
+    apps = [
+        {"trackName": "Spicey Games", "artworkUrl512": "https://a/wrong.png"},
+        {"trackName": "SPICE: Dine & earn", "artworkUrl512": "https://a/right.png"},
+    ]
+
+    def reply(r: httpx.Request) -> httpx.Response:
+        if r.url.host == "itunes.apple.com":
+            return httpx.Response(200, json={"results": apps})
+        assert r.url.path == "/right.png"
+        return httpx.Response(200, content=png_logo(), headers={"content-type": "image/png"})
+
+    assert ag.app_store_logo("SPICE", httpx.Client(transport=httpx.MockTransport(reply))) is not None

@@ -197,7 +197,7 @@ def commons_photo_urls(query: str, http: httpx.Client) -> list[str]:
         "iiurlwidth": 1920,
     }  # fmt: skip
     try:
-        resp = http.get("https://commons.wikimedia.org/w/api.php", params=params, headers=ag.WIKI_HEADERS)
+        resp = ag.wiki_get(http, "https://commons.wikimedia.org/w/api.php", params)
         resp.raise_for_status()
         pages = (resp.json().get("query") or {}).get("pages") or {}
     except (httpx.HTTPError, ValueError) as exc:

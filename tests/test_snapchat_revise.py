@@ -376,3 +376,30 @@ def test_hand_fixes_open_with_an_apology() -> None:
     from newsroom.snapchat import slack as sl
 
     assert sl.APOLOGY.startswith("نعتذر عن الخطأ")
+
+
+UN_LOGO = "https://upload.wikimedia.org/wikipedia/commons/a/ad/UN_Arabic_Language_Day.svg"
+
+
+def test_a_picture_link_in_a_reply_counts_as_an_attached_picture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Muath, 22 Dec 2026: he pasted a link to the UN logo and got «لم أجد صورة مرفقة»."""
+    thumb = (
+        "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ad/UN_Arabic_Language_Day.svg/"
+        "250px-UN_Arabic_Language_Day.svg.png?utm_source=ar.wikipedia.org&amp;utm_campaign=parser"
+    )
+    assert rv.linked_image_urls(f"<{thumb}|{thumb}>") == [UN_LOGO]
+    assert rv.linked_image_urls("<https://x.com/a/status/1> و https://a.sa/p.jpg?w=9") == [
+        "https://a.sa/p.jpg?w=9"
+    ]
+    png = jpeg(300, 300, (10, 90, 200))
+    monkeypatch.setattr(ag, "svg_to_png", lambda svg: png)
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        if str(req.url) == UN_LOGO:
+            return httpx.Response(200, headers={"content-type": "image/svg+xml"}, content=b"<svg/>")
+        return httpx.Response(404)
+
+    http = httpx.Client(transport=httpx.MockTransport(answer))
+    assert rv.linked_images(thumb, http) == [png]
+    with pytest.raises(rv.RevisionError, match="رابط الصورة"):
+        rv.linked_images("https://a.sa/p.jpg", http)

@@ -19,6 +19,11 @@ FIXTURES = Path(__file__).parent / "fixtures"
 TEST_DB = os.environ.get("TEST_DATABASE_URL")
 
 
+@pytest.fixture(autouse=True)
+def no_wikimedia_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("newsroom.snapchat.agent.WIKI_GAP_S", 0.0)
+
+
 @pytest.fixture(scope="session")
 def config() -> Config:
     return load_config(ROOT / "config" / "settings.example.yaml")
