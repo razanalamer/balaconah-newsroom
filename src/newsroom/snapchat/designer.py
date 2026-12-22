@@ -426,10 +426,12 @@ class Designer:
         find = named_photo_urls if by_name else more_photo_urls
         lists = [find(q, self.http, brief.own_urls) for q in queries]
         lists.append(commons_photo_urls(queries[-1] if plan.searches else topic, self.http)[:4])
+        # The company's or authority's own site: official, large and free of other outlets' logos.
+        lists.append(ag.site_photo_urls(brief.domain, self.http)[:4])
         turns = [u for group in zip_longest(*lists) for u in group if u]
         if topic not in queries:  # any picture related to the topic beats none (rule 7)
             turns += more_photo_urls(topic, self.http, brief.own_urls)
-        return list(dict.fromkeys(turns + ag.site_photo_urls(brief.domain, self.http)))
+        return list(dict.fromkeys(turns))
 
     def compose(self, brief: Brief, plan: PicturePlan, cand: Candidate, look: Look) -> bytes | None:
         """The candidate as it fills the photo area, or None when the rules allow no way to show it."""
