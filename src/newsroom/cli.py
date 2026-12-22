@@ -532,9 +532,7 @@ def snap_revise(
                 text,
                 attached,
                 thread_history(messages, ts),
-                earlier_image=lambda: (
-                    fetch_slack_file(earlier[0], token, deps.http) if earlier else None
-                ),
+                earlier_image=lambda: fetch_slack_file(earlier[0], token, deps.http) if earlier else None,
             )
             if not plan.is_edit_request:
                 # never leave 👀 without an answer (Razan, 20 Dec 2026: "it stopped responding to us")
