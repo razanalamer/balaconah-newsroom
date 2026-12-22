@@ -151,3 +151,10 @@ def test_a_name_with_an_ampersand_between_spaces_keeps_its_order() -> None:
     """The 18:00 send of 22 Dec 2026 showed «Company & Bain»."""
     out = caption_html("استطلاع «Bain & Company» يكشف")
     assert '<bdi dir="ltr" style="white-space:nowrap">Bain &amp; Company</bdi>' in out
+
+
+def test_a_name_that_starts_with_a_number_keeps_its_order() -> None:
+    """«500 Global» was shown as «Global 500» (22 Dec 2026); a number outside the name stays out of it."""
+    out = caption_html("بمشاركة «500 Global» و«Palm Ventures»")
+    assert '«<bdi dir="ltr" style="white-space:nowrap">500 Global</bdi>»' in out
+    assert '10 <b>«<bdi dir="ltr" style="white-space:nowrap">SPICE</bdi>»' in caption_html("10 «SPICE»")

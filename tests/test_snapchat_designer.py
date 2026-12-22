@@ -309,3 +309,10 @@ def test_a_rejected_tweet_screenshot_is_not_the_last_resort() -> None:
         brief(own_urls=["https://own/1.jpg"], tweet_card=card)
     )
     assert out.photo_url == "https://own/1.jpg" and not out.note
+
+
+def test_a_telling_file_name_is_shown_to_the_designer() -> None:
+    url = "https://upload.wikimedia.org/a/1920px-Holy_Spirit_Calligraphy_in_the_church_of_Deir.jpg?x=1"
+    assert "Holy Spirit Calligraphy in the church" in dz._file_name(url)
+    assert dz._file_name("https://cdn.example.com/original/202607/M10460319.jpg") == ""
+    assert dz._file_name("") == ""

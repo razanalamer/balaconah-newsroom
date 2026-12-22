@@ -26,6 +26,7 @@ from functools import lru_cache
 from itertools import zip_longest
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import unquote
 
 import httpx
 import structlog
@@ -313,7 +314,7 @@ class Designer:
             origin = "from the story's own link" if c.own else "found by searching"
             whole = "" if c.photo else ", too small to crop: can only be shown whole"
             blocks += [
-                _text(f"Picture {n} ({origin}, {size}{whole}):"),
+                _text(f"Picture {n} ({origin}, {size}{whole}{_file_name(c.url)}):"),
                 _image(preview_jpeg(c.photo or c.raw)),
             ]
         card = "\nA screenshot of the tweet will cover the middle and lower part." if brief.tweet_card else ""
@@ -325,6 +326,9 @@ class Designer:
             "sides, so check that the subject and any writing or logo survive the crop, below the top strip. "
             "A news agency's small corner mark that the crop removes completely does not break rule 13: "
             "choose a focus point that leaves it out. If it would still show, the picture is not usable. "
+            "Read any writing inside a picture, in any language, and mind its file name: a picture of "
+            "a place of another religion, or with a sectarian, political or romantic slogan, is not usable "
+            "unless the story is about that (rules 7 and 15). For a Saudi story, no picture of a UAE event. "
             "Prefer the link's own pictures when they work (rule 6). Rank the usable ones, best first."
         )
         try:
@@ -621,6 +625,14 @@ class Designer:
         quoted = _QUOTED.findall(brief.headline)
         name = brief.company or brief.title_work or (quoted[0] if quoted else "") or brief.headline
         return Designed(frame_photo(ag.name_card(name)), "name-card", None, NOTE_NAME, attempts)
+
+
+def _file_name(url: str) -> str:
+    """The picture's file name when it says something, e.g. on Commons: «Holy Spirit Calligraphy in the
+    church of …» was offered for World Arabic Language Day (22 Dec 2026)."""
+    name = re.sub(r"[_\-+.%\s]+", " ", unquote(httpx.URL(url).path.rsplit("/", 1)[-1])) if url else ""
+    words = [w for w in name.split() if w.isalpha() and len(w) > 2]
+    return f", file name: {name[:120]}" if len(words) >= 3 else ""
 
 
 Queue = list[tuple[Candidate, Look]]
