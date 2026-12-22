@@ -200,7 +200,7 @@ def test_full_run_never_drops_a_story_for_its_photo(monkeypatch: pytest.MonkeyPa
     assert len(llm.reviews) == 2  # each finished design with a real photo was looked at
     assert "«كنتاكي» تطلق قائمة جديدة" in llm.reviews[0]  # with the post's own copy
     assert [bool(p.post.note) for p in out] == [False, True, False]  # the name card asks for a picture
-    assert llm.logo_checks == ["Is this image the logo of «NewCo»?"]  # KFC comes from the checked library
+    assert len(llm.logo_checks) == 1 and "«NewCo»" in llm.logo_checks[0]
 
     # A logo found on the web that is another brand's is not used (SADAFCO showed Mövenpick, 21 Dec 2026).
     deps.llm = FakeLLM(picks, wrong_logo=True)
@@ -504,3 +504,19 @@ def test_logo_card_keeps_the_logo_whole_and_readable() -> None:
             w, h = box[2] - box[0], box[3] - box[1]
             assert abs(w / h - 4.0) < 0.05  # uniform scale only: never stretched
             assert box[1] > 192  # nothing under Snapchat's top buttons
+
+
+def test_the_logo_check_knows_which_story_the_name_comes_from() -> None:
+    """«Shura Council», 22 Dec 2026: the emblem of a group in Iraq was found for the Saudi council."""
+    asked: list[str] = []
+
+    class LLM:
+        def parse(self, **kw: Any) -> Any:
+            asked.append(kw["user"][1]["text"])
+            return ag.LogoCheck(is_the_logo=False)
+
+    out = io.BytesIO()
+    Image.new("RGB", (40, 40), "red").save(out, "PNG")
+    story = "«مجلس الشورى» يدعو الجامعات"
+    assert ag.logo_is(LLM(), None, out.getvalue(), "Shura Council", story=story) is False  # type: ignore[arg-type]
+    assert story in asked[0] and "another country" in asked[0]
