@@ -321,6 +321,8 @@ class Designer:
             "TASK: compare these pictures side by side (rule 2). Each is shown whole; the post crops it to "
             "1080x1150 around the focus point you give. A wide picture keeps its full height and loses its "
             "sides, so check that the subject and any writing or logo survive the crop, below the top strip. "
+            "A news agency's small corner mark that the crop removes completely does not break rule 13: "
+            "choose a focus point that leaves it out. If it would still show, the picture is not usable. "
             "Prefer the link's own pictures when they work (rule 6). Rank the usable ones, best first."
         )
         try:
