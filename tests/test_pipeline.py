@@ -253,12 +253,19 @@ def test_social_note_only_when_scan_is_off_or_broken(config: Config, tmp_path: P
 
     scan = MonidCollector(api_key="k", opts=config.social)
     deps.collectors = [scan, *deps.collectors]
-    scan.reports = [ProbeReport("official_1", "failed", error="HTTP 402 wallet empty")]
+    scan.reports = [ProbeReport("official_1", "failed", error="HTTP 500 server error")]
     broken = eic.social_problem()
-    assert broken is not None and "فشل" in broken and "402" in broken
+    assert broken is not None and "فشل" in broken and "500" in broken
 
     scan.reports.append(ProbeReport("trending_sa", "ok", 3, 0.0002))
+    x_key = next(p.key for p in config.social.probes if p.platform == "x")
+    x_down = eic.social_problem()  # TikTok worked, but every X search failed: still worth a note
+    assert x_down is not None and "إكس" in x_down
+    scan.reports.append(ProbeReport(x_key, "ok", 5, 0.04))
     assert eic.social_problem() is None
+    scan.reports.append(ProbeReport("official_9", "failed", error="BLOCKED: Not enough wallet balance"))
+    empty = eic.social_problem()
+    assert empty is not None and "رصيد" in empty
 
     disabled = config.model_copy(update={"social": config.social.model_copy(update={"enabled": False})})
     assert EditorInChief(None, disabled, _deps(FakeLLM(), tmp_path)).social_problem() is None  # type: ignore[arg-type]

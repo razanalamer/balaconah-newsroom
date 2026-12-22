@@ -107,6 +107,15 @@ def test_reported_cost_units() -> None:
     assert reported_cost_usd(completed([], 150)) == 0.00015
     assert reported_cost_usd({"billing": {"reportedCost": {"value": 2, "unit": "CENT"}}}) == 0.02
     assert reported_cost_usd({}) == 0.0
+    # `cost` (dollars) is the charge; the deprecated reportedCost can be far lower (X searches, Dec 2026)
+    run = {"cost": 0.038, "billing": {"reportedCost": {"value": 400, "unit": "MICRO_DOLLAR"}}}
+    assert reported_cost_usd(run) == 0.038
+    assert reported_cost_usd({"cost": {"value": 0.04, "currency": "USD"}}) == 0.04
+    two = {
+        "reportedCost": {"value": 400, "unit": "MICRO_DOLLAR"},
+        "calculatedCost": {"value": 4, "unit": "CENT"},
+    }
+    assert reported_cost_usd({"billing": two}) == 0.04
 
 
 def test_collect_keeps_most_engaged_recent_posts_and_tracks_cost() -> None:
