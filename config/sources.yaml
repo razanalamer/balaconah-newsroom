@@ -88,7 +88,7 @@ social:                          # Social media scan through Monid (monid.ai), p
                                  # topic spreading on TikTok/Instagram/X counts on its first day.
                                  # Prices are Monid's listed prices (Dec 2026). Inputs follow `monid inspect`.
   enabled: true
-  max_usd_per_run: 2.50          # hard stop per run; 21 X searches at most (Razan 21 Dec: top up if needed)
+  max_usd_per_run: 0.50          # hard stop per run; ≈ $0.12 expected (7 X searches of ≤ 50 posts)
   max_usd_per_call: 0.10         # Monid refuses, unbilled, any call estimated above this
   min_engagement: 20             # likes + comments + shares; drops posts nobody reacted to
   probes:
@@ -112,11 +112,11 @@ social:                          # Social media scan through Monid (monid.ai), p
     - {key: watch_accounts, platform: x, provider: apify, endpoint: /apidojo/tweet-scraper,
        input: {body: {searchTerms: ["from:wasmenia", "from:Helyyil", "from:SaudiDecisions", "from:Raqmyon",
                                     "from:marketeirs", "from:logohut", "from:adssplus"],
-                      sort: Latest, maxItems: 60}}, max_items: 25, language: ar}
+                      sort: Latest, maxItems: 30}}, max_items: 25, language: ar}
     - {key: keywords_ar,    platform: x, provider: apify, endpoint: /apidojo/tweet-scraper,
        input: {body: {searchTerms: ["#تسويق lang:ar since:{since}", "حملة إعلانية lang:ar since:{since}",
                                     "#موسم_الرياض إعلان since:{since}"],
-                      sort: Top, maxItems: 60}}, max_items: 20}
+                      sort: Top, maxItems: 40}}, max_items: 20}
     # X: new identities and logos. Rebrands are often announced on X (and in the app) before any
     # news site writes about them, e.g. «البنك السعودي للاستثمار» → SIB, Dec 2026. Official bodies
     # also say it indirectly («ملامح جديدة», «حلّة جديدة»), e.g. SCFPA, Dec 2026.
@@ -127,175 +127,75 @@ social:                          # Social media scan through Monid (monid.ai), p
                                     "يدشن هويته lang:ar since:{since}", "هويتنا الجديدة lang:ar since:{since}",
                                     "شعارنا الجديد lang:ar since:{since}", "ملامح جديدة lang:ar since:{since}",
                                     "حلة جديدة lang:ar since:{since}", "حلتنا الجديدة lang:ar since:{since}"],
-                      sort: Latest, maxItems: 100}}, max_items: 30, min_engagement: 5}
-  # Official Saudi accounts, read in full every run (every post, any engagement). One X search per
-  # 15 handles: "(from:a OR from:b …) since:<date>". Starter list: the team should add the bodies
-  # and brands Balaconah follows. A wrong handle just returns nothing.
+                      sort: Latest, maxItems: 50}}, max_items: 30, min_engagement: 5}
+  # Official X accounts read in full every run (every post, any engagement), as searches of
+  # "(from:a OR from:b …) since:<date>". Monid bills per post (≈ $0.0004), so each search asks for at
+  # most 40 posts. Trimmed to 45 accounts on 22 Dec 2026 (Razan: "trim the list") after the full
+  # 131-account list (21 Dec) used up the free credit in two days. The busy Saudi media, business and
+  # world-news accounts were dropped: their stories reach us through the news feeds anyway.
+  # The Snapchat agent reads the same list twice a day, so every account here is paid ~82 times a month.
   official_accounts:
-    per_call: 15
-    max_posts: 100
-    max_items: 60
+    per_call: 12
+    max_posts: 40
+    max_items: 40
     handles:
-      # government bodies, centres and authorities
-      - scfpa_sa          # المركز السعودي للمراجعة المالية والرقابة على الأداء
-      - spagov            # وكالة الأنباء السعودية
-      - MOCSaudi          # وزارة الثقافة
-      - GEA_SA            # الهيئة العامة للترفيه
-      - Saudi_MOH         # وزارة الصحة
-      - SaudiMOMRAH       # وزارة البلديات والإسكان
-      - MCITgovSA         # وزارة الاتصالات وتقنية المعلومات
-      - MiskKSA           # مسك
-      - VisitSaudiAR      # روح السعودية
-      - RiyadhSeason      # موسم الرياض
-      # giga-projects
-      - NEOM
-      - RedSeaGlobal
-      - Qiddiya
-      - DiriyahCompany
-      - ROSHNksa
-      # banks
-      - alrajhibank
-      - riyadhbank
-      - SNBalahli
-      - SAIBLIVE          # البنك السعودي للاستثمار (SIB)
-      - anb_ksa
-      - BankAlbilad
-      - alinmabank
-      # telecom, airlines, retail and consumer brands
-      - stc_ksa
-      - mobily
-      - ZainKSA
-      - Saudi_Airlines
-      - flynas
-      - flyadeal
-      - Almarai
-      - aramco
-      - JahezApp
-      - stcpay_ksa
-      - PIF_ar
-    # Razan's list «حسابات الأخبار على إكس» (21 Dec 2026, handles checked on X that day) and similar
-    # accounts. Busy accounts share a search with only a few others so they don't hide the quiet ones;
-    # the groups run in this order, so the run budget cuts the general-news ones first.
+      # marketing, ad and identity news: Balaconah's core
+      - Helyyil           # هليّل
+      - adssplus          # أدزبلس
+      - wasmenia          # وصمة
+      - logohut
+      - CampaignME
+      - CommunicateME
+      - avstorm           # Andreas Storm: new identities
+      - brrranding
+      - Cannes_Lions
+      - adage
+      - Adweek
+      - MetaNewsroom
     groups:
-      - name: marketing_platforms       # ad, brand-identity and platform news: Balaconah's core
-        per_call: 8
+      - name: saudi_official          # government communication, media regulators, seasons
+        per_call: 11
+        max_posts: 40
         max_items: 40
         handles:
-          - Helyyil           # هليّل
-          - adssplus          # أدزبلس
-          - CampaignME
-          - CommunicateME
-          - ArabAd_mag        # quiet since 2025 (sheet note): costs nothing while silent
-          - Cannes_Lions
-          - avstorm           # Andreas Storm: new identities
-          - brrranding
-          - bpandopinion      # Richard Baird's identity reviews (opinion)
-          - abduzeedo
-          - CreativeBloq
-          - designtaxi
-          - adsoftheworld
-          - LBBOnline
-          - adage
-          - Adweek
-          - TheDrum
-          - MarketingWeekEd
-          - Campaignmag
-          - marketingdive
-          - Digiday
-          - prweekuknews
-          - FastCompany
-          - socialmedia2day
-          - MetaNewsroom
-          - mosseri           # Instagram's head
-          - XBusiness
-          - MattNavarra
-          - alex193a          # features still in testing: not confirmed news
-          - aitnews           # البوابة التقنية
-          - TechCrunch
-          - verge
-          # similar accounts already read by the Snapchat watch list
-          - wasmenia          # وصمة
-          - logohut
-      - name: saudi_official            # government news, market filings, media regulators
-        per_call: 7
-        max_items: 40
-        handles:
-          - SPAregions        # واس العام
-          - SPAeconomic       # واس الاقتصادي
-          - SPAqualitylife    # واس جودة الحياة
-          - SPA_Spor          # واس الرياضي
           - CGCSaudi          # مركز التواصل الحكومي
-          - SaudiYaqeen       # يقين
-          - Stats_Saudi       # الهيئة العامة للإحصاء
-          - SaudiCMA          # هيئة السوق المالية
-          - tadawul           # تداول السعودية
-          - TadawulFeed       # أخبار تداول
           - media_ksa         # وزارة الإعلام
-          - spokesman_media   # المتحدث الرسمي لوزارة الإعلام
           - Gmedia_SA         # الهيئة العامة لتنظيم الإعلام
-          - SBAgovSA          # هيئة الإذاعة والتلفزيون
           - SaudiDecisions    # القرارات السعودية
-      - name: saudi_media               # Saudi papers, channels and breaking-news accounts (busy)
-        per_call: 5
-        max_items: 30
+          - SaudiCMA          # هيئة السوق المالية
+          - spagov            # وكالة الأنباء السعودية
+          - scfpa_sa          # المركز السعودي للمراجعة المالية والرقابة على الأداء
+          - MOCSaudi          # وزارة الثقافة
+          - GEA_SA            # الهيئة العامة للترفيه
+          - RiyadhSeason      # موسم الرياض
+          - VisitSaudiAR      # روح السعودية
+      - name: saudi_brands            # giga-projects, banks, telecom, airlines, big consumer brands
+        per_call: 11
+        max_posts: 40
+        max_items: 40
         handles:
-          - SaudiNews50       # أخبار السعودية
-          - AZK_SA            # عبدالله الخميس (Razan confirmed 21 Dec)
-          - AJELNEWS24        # خبر عاجل
-          - sabqorg           # سبق
-          - sabq3             # سبق عاجل
-          - OKAZ_online       # عكاظ
-          - okaz_brk          # عكاظ عاجل
-          - AlRiyadh          # الرياض
-          - ajlnews           # عاجل
-          - Akhbaar24         # أخبار 24
-          - alekhbariyatv     # الإخبارية
-          - alekhbariyaNews   # الإخبارية: آخر الأخبار
-          - saudiatv          # قناة السعودية
-          - arabnews
-          - AlArabiya_KSA     # العربية السعودية
-          - AsharqNewsKSA     # الشرق للأخبار: السعودية
-      - name: business                  # Saudi and Gulf business news (busy)
-        per_call: 5
-        max_items: 30
-        handles:
-          - Argaam            # أرقام
-          - aleqtisadiah      # الاقتصادية
-          - AsharqbKSA        # الشرق بلومبرق: السعودية
-          - AlArabiyaBN_KSA   # العربية Business: السعودية
-          - ArabNewsBiz
-          - WamdaME           # ومضة
-          - ForbesME
-          - AB_Arabic         # أريبيان بزنس
-          - ArabianBusiness
-          - agbinews
-          - AsharqBusiness    # الشرق بلومبرق
-          - CNNBusinessAr
-          - AlArabiya_Bn      # العربية Business
-          - SNABusiness       # اقتصاد سكاي نيوز عربية
-      - name: general_news              # regional and world news, last: the budget cuts these first
-        per_call: 7
-        max_items: 25
-        handles:
-          - AlArabiya_Brk
-          - AsharqNewsBrk
-          - SkyNewsArabia_B
-          - bbcarabicalerts
-          - AlArabiya
-          - AsharqNews
-          - aawsat_News       # الشرق الأوسط
-          - skynewsarabia
-          - BBCArabic
-          - cnnarabic
-          - AFPar
-          - AFPfactMENA       # في ميزان فرانس برس
-          - Reuters
-          - AP
-          - AFP
-          - BBCBreaking
-          - cnnbrk
-          - business          # Bloomberg
-          - FT
+          - NEOM
+          - RedSeaGlobal
+          - Qiddiya
+          - DiriyahCompany
+          - ROSHNksa
+          - PIF_ar
+          - MiskKSA           # مسك
+          - alrajhibank
+          - riyadhbank
+          - SNBalahli
+          - SAIBLIVE          # البنك السعودي للاستثمار (SIB)
+          - alinmabank
+          - stc_ksa
+          - stcpay_ksa
+          - mobily
+          - ZainKSA
+          - Saudi_Airlines
+          - flynas
+          - flyadeal
+          - Almarai
+          - aramco
+          - JahezApp
 
 extend:                          # PENDING DECISION: sector monitor on extend's social-listening platform
   monitors: []                   # e.g. a "Saudi marketing & comms sector" keyword monitor
