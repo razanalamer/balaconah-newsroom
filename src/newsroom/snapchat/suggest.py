@@ -51,6 +51,11 @@ class SuggestionCopy(BaseModel):
     single_company: bool = Field(description="True when the story is about one company or brand.")
     company_name_en: str | None = Field(default=None, description="That company's usual Latin name, or null.")
     company_domain: str | None = Field(default=None, description="That company's website domain, or null.")
+    companies: list[ag.CompanyRef] = Field(
+        default_factory=list,
+        description="When the story is about 2-4 companies, authorities, brands or clubs: each of them, "
+        "in the order the copy names them, so all their logos show. Else empty.",
+    )
     rebrand: bool = Field(
         default=False,
         description="True when the story is a brand/organisation unveiling a new visual identity or logo.",
@@ -367,6 +372,7 @@ def design_story(
         region="saudi",
         kind="business",
         single_company=copy.single_company,
+        companies=copy.companies,
         company_name_en=copy.company_name_en,
         company_domain=copy.company_domain,
     )
