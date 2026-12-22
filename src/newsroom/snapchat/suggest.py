@@ -208,6 +208,46 @@ def commons_photo_urls(query: str, http: httpx.Client) -> list[str]:
     return out
 
 
+SPA_SEARCH = "https://portalapi.spa.gov.sa/api/v1/news/search"
+
+
+def spa_photo_urls(query: str, http: httpx.Client, limit: int = 4) -> list[str]:
+    """Official photos from «واس» (the Saudi Press Agency, free; Razan chose free sources, 22 Dec 2026):
+    good for officials, ministries and authorities. SPA's search matches any word of the title and returns
+    old stories first, so the stories whose titles hold the most words of the query win, newest first. Its
+    originals are 1600 px wide with a small SPA mark in the top-left corner; the photo checks still judge
+    each picture as framed."""
+    words = {w for w in re.split(r"\s+", _spaced_names(query)) if len(w) > 2}
+    if not words:
+        return []
+    try:
+        resp = http.get(
+            SPA_SEARCH, params={"title": query, "start": 1, "rows": 40, "l": "ar"}, headers=ag.BROWSER_HEADERS
+        )
+        resp.raise_for_status()
+        items = resp.json().get("data") or []
+    except (httpx.HTTPError, ValueError) as exc:
+        log.info("snap.suggest.spa_failed", query=query[:80], error=str(exc)[:120])
+        return []
+
+    def score(item: dict[str, Any]) -> tuple[int, int]:
+        title = _spaced_names(str(item.get("title") or ""))
+        return sum(w in title for w in words), int(item.get("published_at") or 0)
+
+    found = [i for i in items if isinstance(i, dict) and str(i.get("image") or "").startswith("https://")]
+    found = [i for i in found if score(i)[0] > 0]
+    out = [str(i["image"]) for i in sorted(found, key=score, reverse=True)]
+    log.info("snap.suggest.spa_photos", query=query[:80], found=len(out))
+    return list(dict.fromkeys(out))[:limit]
+
+
+def _spaced_names(text: str) -> str:
+    """«عبداللطيف العبداللطيف» and «عبد اللطيف العبد اللطيف» written the same way, for comparing titles."""
+    return re.sub(
+        r"(?<![\u0600-\u06FF])(ال)?عبد\s+(?=[\u0600-\u06FF])", lambda m: (m.group(1) or "") + "عبد", text
+    )
+
+
 def named_photo_urls(query: str, http: httpx.Client, skip: Sequence[str] = ()) -> list[str]:
     """Photos of what the team named, e.g. «صورة الرئيس التنفيذي للهيئة» -> «عبداللطيف العبداللطيف»
     (Razan, 22 Dec 2026: the bot answered «لم أجد» three times). Arabic names are written both joined and

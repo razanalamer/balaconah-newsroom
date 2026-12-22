@@ -414,7 +414,12 @@ class Designer:
 
     def search_urls(self, brief: Brief, plan: PicturePlan) -> list[str]:
         """Picture links from the web for the plan's searches, taken in turn so each search gets a say."""
-        from newsroom.snapchat.suggest import commons_photo_urls, more_photo_urls, named_photo_urls
+        from newsroom.snapchat.suggest import (
+            commons_photo_urls,
+            more_photo_urls,
+            named_photo_urls,
+            spa_photo_urls,
+        )
 
         quoted = _QUOTED.findall(brief.headline)
         topic = brief.company or brief.title_work or (quoted[0] if quoted else "") or brief.headline
@@ -426,6 +431,8 @@ class Designer:
         find = named_photo_urls if by_name else more_photo_urls
         lists = [find(q, self.http, brief.own_urls) for q in queries]
         lists.append(commons_photo_urls(queries[-1] if plan.searches else topic, self.http)[:4])
+        # «واس»: official photos of officials and authorities (free; Razan, 22 Dec 2026).
+        lists.append(spa_photo_urls(queries[0], self.http))
         # The company's or authority's own site: official, large and free of other outlets' logos.
         lists.append(ag.site_photo_urls(brief.domain, self.http)[:4])
         turns = [u for group in zip_longest(*lists) for u in group if u]

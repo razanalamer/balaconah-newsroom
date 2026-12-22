@@ -264,3 +264,30 @@ def test_a_named_person_is_searched_in_both_spellings(monkeypatch: pytest.Monkey
     got = sg.named_photo_urls("عبداللطيف العبداللطيف", httpx.Client())
     assert "عبد اللطيف العبد اللطيف" in asked
     assert got == ["https://okaz.example/a.jpg", "https://alsaudi.example/ceo.webp"]
+
+
+def test_spa_photos_put_the_best_matching_newest_story_first() -> None:
+    """Razan chose free sources (22 Dec 2026): «واس» has official photos of officials. Its search matches any
+    title word and lists old stories first, so the closest, newest story's photo comes first; stories without
+    a photo are skipped."""
+    data = {
+        "data": [
+            {"title": "عام / برامج عبد اللطيف جميل", "published_at": 1250000000, "image": None},
+            {"title": "عام / العبداللطيف أمينًا عامًا للمهندسين", "published_at": 1620000000,
+             "image": "https://portalcdn.spa.gov.sa/backend/original/202106/old.jpeg"},
+            {"title": "رئيس هيئة تنظيم الإعلام د. عبد اللطيف العبد اللطيف", "published_at": 1750000000,
+             "image": "https://portalcdn.spa.gov.sa/backend/original/202507/ceo.jpg"},
+        ]
+    }  # fmt: skip
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        assert req.url.host == "portalapi.spa.gov.sa"
+        return httpx.Response(200, json=data)
+
+    got = sg.spa_photo_urls(
+        "عبداللطيف العبداللطيف تنظيم الإعلام", httpx.Client(transport=httpx.MockTransport(answer))
+    )
+    assert got == [
+        "https://portalcdn.spa.gov.sa/backend/original/202507/ceo.jpg",
+        "https://portalcdn.spa.gov.sa/backend/original/202106/old.jpeg",
+    ]
