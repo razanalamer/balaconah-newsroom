@@ -406,7 +406,8 @@ def design_story(
         company_name_en=copy.company_name_en,
         company_domain=copy.company_domain,
     )
-    brief.logo = ag.find_logo(pick, deps.library, deps.http, partial(ag.logo_is, deps.llm, session))
+    check = partial(ag.logo_is, deps.llm, session, story=pick.headline)
+    brief.logo = ag.find_logo(pick, deps.library, deps.http, check)
     if copy.title_work:
         poster = designer.design_poster(brief)
         if poster is not None:

@@ -340,7 +340,7 @@ def test_a_link_about_two_companies_gets_both_logos(monkeypatch: pytest.MonkeyPa
             return super().parse(**kw)
 
     monkeypatch.setattr(ag, "logo_for", logo_for)
-    monkeypatch.setattr(ag, "logo_is", lambda *_a: True)
+    monkeypatch.setattr(ag, "logo_is", lambda *_a, **_k: True)
     llm = LLM(embed=False)
     got = sg.prepare_suggestion(
         FakeSession(), load_config(), ag.AgentOpts(), deps(llm), TWEET, date(2026, 12, 22)

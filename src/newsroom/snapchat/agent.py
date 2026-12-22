@@ -759,9 +759,17 @@ class LogoCheck(BaseModel):
     )
 
 
-def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str) -> bool:
+def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story: str = "") -> bool:
     """Ask Claude whether a found logo really is that company's (21 Dec 2026: the SADAFCO post showed
-    a Mövenpick logo and a screenshot thumbnail found on the companies' websites)."""
+    a Mövenpick logo and a screenshot thumbnail found on the companies' websites). ``story`` is the
+    headline: a bare name can belong to several bodies («Shura Council», 22 Dec 2026: a search found the
+    emblem of an armed group in Iraq instead of the Saudi council's)."""
+    about = (
+        f" The name comes from a news story, Saudi Arabia first: «{story}». Say yes only for the "
+        "logo of the exact body in that story, not of another one with a similar name or in another country."
+        if story
+        else ""
+    )
     try:
         png = io.BytesIO()
         Image.open(io.BytesIO(logo)).convert("RGBA").save(png, "PNG")
@@ -771,7 +779,7 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str) -> bool:
             system=["You check brand logos for a news publisher. Answer only about the image you are given."],
             user=[
                 {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
-                {"type": "text", "text": f"Is this image the logo of «{name}»?"},
+                {"type": "text", "text": f"Is this image the logo of «{name}»?{about}"},
             ],
             output_model=LogoCheck,
             session=session,
@@ -1113,7 +1121,8 @@ def prepare_posts(
         if pick.rebrand:  # Razan's rebrand template, with the source's own logos (19 Dec 2026)
             designed = design_rebrand(designer, brief, photo_urls, deps, session)
         else:
-            brief.logo = find_logo(pick, deps.library, deps.http, partial(logo_is, deps.llm, session))
+            check = partial(logo_is, deps.llm, session, story=pick.headline)
+            brief.logo = find_logo(pick, deps.library, deps.http, check)
             if pick.title_work:
                 designed = designer.design_poster(brief)
                 if designed is None:  # a film/show post must show its real poster (Razan, 19 Dec 2026)
