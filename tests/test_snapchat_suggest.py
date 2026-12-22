@@ -15,6 +15,7 @@ from newsroom.snapchat import agent as ag
 from newsroom.snapchat import designer as dz
 from newsroom.snapchat import embeds
 from newsroom.snapchat import suggest as sg
+from newsroom.snapchat.photos import logo_row_count
 from newsroom.snapchat.server import suggestion_links
 from tests.snap_design import answer, review
 
@@ -264,3 +265,33 @@ def test_a_named_person_is_searched_in_both_spellings(monkeypatch: pytest.Monkey
     got = sg.named_photo_urls("عبداللطيف العبداللطيف", httpx.Client())
     assert "عبد اللطيف العبد اللطيف" in asked
     assert got == ["https://okaz.example/a.jpg", "https://alsaudi.example/ceo.webp"]
+
+
+def test_a_link_about_two_companies_gets_both_logos(monkeypatch: pytest.MonkeyPatch) -> None:
+    """«مطارات الرياض» and «العربية», 22 Dec 2026: the suggested post showed no logo at all (rule 27)."""
+    asked: list[str | None] = []
+
+    def logo_for(name: str | None, *_a: Any) -> bytes:
+        asked.append(name)
+        return jpeg(400, 200)
+
+    class LLM(FakeLLM):
+        def parse(self, **kw: Any) -> Any:
+            if kw["agent"] == "snapchat_editor":
+                return sg.SuggestionCopy(
+                    headline="«مطارات الرياض» توقف الحد الأدنى لأجرة لوحات «العربية»",
+                    caption="وصف قصير.",
+                    single_company=False,
+                    companies=[ag.CompanyRef(name_en="Riyadh Airports"), ag.CompanyRef(name_en="Al Arabia")],
+                    embed_tweet=False,
+                )
+            return super().parse(**kw)
+
+    monkeypatch.setattr(ag, "logo_for", logo_for)
+    monkeypatch.setattr(ag, "logo_is", lambda *_a: True)
+    llm = LLM(embed=False)
+    got = sg.prepare_suggestion(
+        FakeSession(), load_config(), ag.AgentOpts(), deps(llm), TWEET, date(2026, 12, 22)
+    )  # type: ignore[arg-type]
+    assert asked == ["Riyadh Airports", "Al Arabia"]
+    assert got.post.company_logo is not None and logo_row_count(got.post.company_logo) == 2
