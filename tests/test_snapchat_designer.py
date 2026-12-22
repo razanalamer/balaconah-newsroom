@@ -89,7 +89,7 @@ def searches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(sg, "more_photo_urls", find)
     monkeypatch.setattr(sg, "named_photo_urls", find)
     monkeypatch.setattr(sg, "commons_photo_urls", lambda _q, _h: [])
-    monkeypatch.setattr(sg, "spa_photo_urls", lambda _q, _h: [])
+    monkeypatch.setattr(sg, "spa_photo_urls", lambda _q, _h, **_kw: [])
     return asked
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 from datetime import date
 from typing import Any
 
@@ -267,31 +268,45 @@ def test_a_named_person_is_searched_in_both_spellings(monkeypatch: pytest.Monkey
     assert got == ["https://okaz.example/a.jpg", "https://alsaudi.example/ceo.webp"]
 
 
-def test_spa_photos_put_the_best_matching_newest_story_first() -> None:
-    """Razan chose free sources (22 Dec 2026): «واس» has official photos of officials. Its search matches any
-    title word and lists old stories first, so the closest, newest story's photo comes first; stories without
-    a photo are skipped."""
-    data = {
-        "data": [
-            {"title": "عام / برامج عبد اللطيف جميل", "published_at": 1250000000, "image": None},
-            {"title": "عام / العبداللطيف أمينًا عامًا للمهندسين", "published_at": 1620000000,
-             "image": "https://portalcdn.spa.gov.sa/backend/original/202106/old.jpeg"},
-            {"title": "رئيس هيئة تنظيم الإعلام د. عبد اللطيف العبد اللطيف", "published_at": 1750000000,
-             "image": "https://portalcdn.spa.gov.sa/backend/original/202507/ceo.jpg"},
-        ]
-    }  # fmt: skip
-
+def _spa(items: list[dict[str, Any]]) -> httpx.Client:
     def answer(req: httpx.Request) -> httpx.Response:
         assert req.url.host == "portalapi.spa.gov.sa"
-        return httpx.Response(200, json=data)
+        return httpx.Response(200, json={"data": items})
 
-    got = sg.spa_photo_urls(
-        "عبداللطيف العبداللطيف تنظيم الإعلام", httpx.Client(transport=httpx.MockTransport(answer))
-    )
-    assert got == [
-        "https://portalcdn.spa.gov.sa/backend/original/202507/ceo.jpg",
-        "https://portalcdn.spa.gov.sa/backend/original/202106/old.jpeg",
-    ]
+    return httpx.Client(transport=httpx.MockTransport(answer))
+
+
+def test_spa_photos_need_the_whole_name_and_a_recent_story() -> None:
+    """Razan chose free sources (22 Dec 2026). SPA's search matches any title word, so the design agent got
+    a different «العبداللطيف», unnamed groups and old visits: a person's whole name must be in the title,
+    stories older than about two years and SPA's logo graphics (PNG) are left out, newest first."""
+    now = int(time.time())
+    cdn = "https://portalcdn.spa.gov.sa/backend/original/"
+    items = [
+        {"title": "عام / برامج عبد اللطيف جميل", "published_at": now - 9 * 86400, "image": None},
+        {"title": "عبدالناصر العبداللطيف أمينًا عامًا للمهندسين", "published_at": now, "image": cdn + "a.jpeg"},
+        {"title": "د. عبد اللطيف العبد اللطيف يزور جدة", "published_at": now - 900 * 86400,
+         "image": cdn + "b.jpg"},
+        {"title": "رئيس هيئة تنظيم الإعلام د. عبد اللطيف العبد اللطيف", "published_at": now - 30 * 86400,
+         "image": cdn + "c.jpg"},
+        {"title": "العبداللطيف يلتقي عبداللطيف", "published_at": now - 86400, "image": cdn + "logo.png"},
+        {"title": "عبداللطيف العبداللطيف يفتتح المؤتمر", "published_at": now - 2 * 86400,
+         "image": cdn + "d.jpg"},
+    ]  # fmt: skip
+    got = sg.spa_photo_urls("عبداللطيف العبداللطيف", _spa(items), person=True)
+    assert got == [cdn + "d.jpg", cdn + "c.jpg"]
+
+
+def test_spa_photos_of_a_place_need_all_its_words() -> None:
+    """«جامعة الملك عبدالعزيز» gave a taekwondo ceremony and a horse show (22 Dec 2026)."""
+    now = int(time.time())
+    cdn = "https://portalcdn.spa.gov.sa/backend/original/"
+    items = [
+        {"title": "بطولة الملك عبدالعزيز للتايكوندو", "published_at": now, "image": cdn + "a.jpg"},
+        {"title": "جامعة الملك عبدالعزيز توقع اتفاقية مع مجلس الشورى", "published_at": now - 5,
+         "image": cdn + "b.jpg"},
+    ]  # fmt: skip
+    assert sg.spa_photo_urls("جامعة الملك عبدالعزيز", _spa(items)) == [cdn + "b.jpg"]
 
 
 def test_a_link_about_two_companies_gets_both_logos(monkeypatch: pytest.MonkeyPatch) -> None:
