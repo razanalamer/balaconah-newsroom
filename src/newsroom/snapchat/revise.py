@@ -8,6 +8,7 @@ another photo from the source), re-designs the post in place like «تعديل»
 
 from __future__ import annotations
 
+import contextlib
 import html
 import io
 import re
@@ -16,8 +17,8 @@ from typing import Any, Literal
 
 import httpx
 import structlog
-from PIL import Image, ImageOps
-from pydantic import BaseModel, Field
+from PIL import Image, ImageFilter, ImageOps
+from pydantic import BaseModel, Field, PrivateAttr
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -28,8 +29,10 @@ from newsroom.snapchat.designer import CARD_MAX_H, CARD_MAX_W, NOTE_REBRAND, Bri
 from newsroom.snapchat.photos import (
     PHOTO_H,
     PHOTO_W,
+    SNAP_SAFE_TOP,
     UPLOAD_UPSCALE,
     PhotoError,
+    looks_same,
     mark_framed,
     plain_background,
     prepare_photo,
@@ -61,6 +64,16 @@ class RevisionPlan(BaseModel):
         "the post's FIRST version (e.g. «رجع أول نسخة», 'undo all'). other = use a different photo of the "
         "story (e.g. 'change the photo', 'wrong person', «ابحث»)."
     )
+    picture: int = Field(
+        default=0,
+        description="For photo 'attached': the number of the team's picture to use, as labelled above "
+        "(«الصورة الثانية» after a reply with two pictures = the second picture of THAT reply). 0 = none.",
+    )
+    enlarge: bool = Field(
+        default=False,
+        description="True when the team wants the picture shown BIGGER («كبر الصورة», 'zoom in'). When the "
+        "post's current photo is one of the team's pictures, also set photo 'attached' and its number.",
+    )
     no_text: bool = Field(
         default=False,
         description="True when the team wants the photo WITHOUT any writing on it (e.g. «بدون نصوص», "
@@ -80,7 +93,9 @@ class RevisionPlan(BaseModel):
     logo_company: str = Field(
         default="",
         description="When the team asks to add the company's logo and the post has NO company logo box: the "
-        "company's best-known English name (e.g. 'ACWA Power'). Empty otherwise.",
+        "company's best-known English name (e.g. 'ACWA Power'). Fill it too when the photo becomes "
+        "'attached' or 'other' and a post about ONE company has no logo box, unless the team asked to "
+        "remove the logo or it is a rebrand post. Empty otherwise.",
     )
     logo_domain: str = Field(default="", description="That company's website domain, e.g. 'acwapower.com'.")
     drop_logo: bool = Field(
@@ -93,6 +108,15 @@ class RevisionPlan(BaseModel):
         "an answer to the team (e.g. what you cannot do and that they can upload a picture from «تعديل»), "
         "or an empty string when nothing needs an answer (e.g. a plain 'ok')."
     )
+    _done: bool = PrivateAttr(default=True)
+
+    @property
+    def done(self) -> bool:
+        """False when the picture could not be changed as asked, so the answer gets no ✅."""
+        return self._done
+
+    def not_done(self, reply: str) -> None:
+        self._done, self.reply = False, reply
 
 
 REVISE_RULES = """You are revising ONE Snapchat post that Balaconah's team already has in Slack, following a
@@ -116,6 +140,14 @@ A reply that only asks to remove the small company-logo box («شيل الشعا
 drop_logo true; «خليها بالنص» / "leave it centred" keeps the current picture as it is (photo "keep").
 «رجع لي أول نسخة» / "go back to the first version": photo "first", and headline and caption as the bot's
 FIRST post in the thread.
+PICTURES THE TEAM SENT are shown numbered, in the order they were sent, including those behind links they
+pasted (an X post, an article). «استعمل الصورة الموجودة هنا» with a link, «هنا فيه صور», or a reply that
+is only pictures: photo "attached" with the number of the picture that suits the story best.
+«الصورة الثانية»: the second picture of the reply they mean. If they say the picture did not change,
+compare the post's current photo with the numbered pictures and pick the one they asked for.
+«ارفع جودتها»: the best copy is used by
+itself, so it is still photo "attached". A complaint about quality alone («جودة الصورة ضعيفة») is "other".
+«كبر الصورة»: enlarge true.
 A request you cannot do with these options (e.g. make the logo box bigger): set is_edit_request false and
 say in reply, in Arabic, what you cannot change and that they can upload the picture or logo from «تعديل»."""
 
@@ -129,24 +161,27 @@ def revision_prompt(
     request: str,
     attached: Sequence[bytes] = (),
     history: Sequence[tuple[str, str]] = (),
+    earlier: Sequence[bytes] = (),
 ) -> str | list[dict[str, Any]]:
-    """The post, the thread so far, the reply, and (as images, so Claude can see an example layout) what
-    the reply attached."""
-    earlier = "".join(f"- {who}: {said}\n" for who, said in history[-12:])
+    """The post, the thread so far, the reply, and the team's pictures, numbered so a reply like «الصورة
+    الثانية» can name one: those sent earlier first, then those that came with this reply."""
+    said_before = "".join(f"- {who}: {said}\n" for who, said in history[-12:])
     text = (
-        (f"EARLIER IN THE THREAD (oldest first):\n{earlier}\n" if earlier else "")
+        (f"EARLIER IN THE THREAD (oldest first):\n{said_before}\n" if said_before else "")
         + f"CURRENT POST\nheadline: {row.headline}\ncaption: {row.caption}\n"
         f"company logo box: {'yes' if row.company_logo else 'no'}\n"
         f"source: {', '.join(row.source_urls or [])}\n\n"
-        f"THE TEAM'S REPLY IN THE POST'S THREAD:\n{request}"
-        + (f"\n\nThe reply attached {len(attached)} image(s), shown above." if attached else "")
+        f"THE TEAM'S REPLY IN THE POST'S THREAD:\n{request.strip() or '(no words, only pictures)'}"
+        + (f"\n\nThe reply came with {len(attached)} picture(s), shown above." if attached else "")
     )
-    if not attached:
+    if not attached and not earlier:
         return text
     blocks: list[dict[str, Any]] = []
     if row.photo:
         blocks += [{"type": "text", "text": "The post's current photo:"}, _image(row.photo)]
-    blocks += [_image(a) for a in attached[:2]]
+    for n, picture in enumerate([*earlier, *attached], start=1):
+        when = "sent earlier in the thread" if n <= len(earlier) else "came with this reply"
+        blocks += [{"type": "text", "text": f"Picture {n} ({when}):"}, _image(picture)]
     return [*blocks, {"type": "text", "text": text}]
 
 
@@ -182,14 +217,14 @@ def revise_post(
     request: str,
     attached: Sequence[bytes] = (),
     history: Sequence[tuple[str, str]] = (),
-    earlier_image: Callable[[], bytes | None] = lambda: None,
+    earlier: Sequence[bytes] = (),
 ) -> RevisionPlan:
     """Work out and apply the change to the row's words and photo (rendering and Slack come after)."""
     snap_editorial = ag._snapchat_yaml().get("editorial") or {}
     plan = deps.llm.parse(
         agent="snapchat_editor",
         system=[ag.system_prompt(config.editorial_profile, snap_editorial, opts.examples), REVISE_RULES],
-        user=revision_prompt(row, request, attached, history),
+        user=revision_prompt(row, request, attached, history, earlier),
         output_model=RevisionPlan,
         session=session,
         run_id=None,
@@ -197,13 +232,14 @@ def revise_post(
     if not plan.is_edit_request:
         return plan
     remember_first_version(row)
+    before = row.photo
     if plan.drop_logo:
         row.company_logo = None
     elif (
         plan.logo_company and row.company_logo is None and plan.photo != "first"
     ):  # before the design, so the review sees it
         row.company_logo = ag.logo_for(plan.logo_company, plan.logo_domain or None, deps.library, deps.http)
-        if row.company_logo is None:
+        if row.company_logo is None and plan.photo == "keep":  # the logo is what they asked for
             raise RevisionError(f"لم أجد شعار «{plan.logo_company}». ارفع الشعار من «تعديل».")
     if plan.photo == "whole":
         if row.photo is None:
@@ -219,14 +255,18 @@ def revise_post(
         row.photo = rebrand_from_source(session, deps, row)
         row.company_logo = None
     elif plan.photo == "attached":
-        # a picture attached earlier in the thread counts too (Muath, 22 Dec 2026: «خليها بالنص» after an
+        # a picture sent earlier in the thread counts too (Muath, 22 Dec 2026: «خليها بالنص» after an
         # attached picture got «لم أجد صورة مرفقة»)
-        image = attached[0] if attached else earlier_image()
+        image = chosen_picture(plan.picture, earlier, attached)
         if image is None:
             raise RevisionError("لم أجد صورة مرفقة في الثريد. أرفق الصورة مع ردّك.")
         brief = Brief(headline=plan.headline, caption=plan.caption, logo=row.company_logo, official=True)
+        boxed = row.company_logo is not None
         row.photo = Designer(deps.llm, session, deps.http).place(
-            brief, image, whole=mark_framed(team_picture(image))
+            brief,
+            image,
+            whole=mark_framed(team_picture(image, boxed)),
+            closer=mark_framed(wide_picture(image, boxed, CLOSER)) if plan.enlarge else None,
         )
     elif plan.photo == "first":
         if row.first_photo is None:
@@ -235,6 +275,14 @@ def revise_post(
         plan.headline, plan.caption = row.first_headline or plan.headline, row.first_caption or plan.caption
     elif plan.photo == "other":
         row.photo = other_photo(session, deps, row, plan)
+    elif plan.photo == "keep" and plan.enlarge and row.photo is not None:
+        brief = Brief(headline=plan.headline, caption=plan.caption, logo=row.company_logo, official=True)
+        closer = Designer(deps.llm, session, deps.http).closer(brief, row.photo, CLOSER)
+        if closer is None:
+            plan.not_done(NOTE_CANNOT_ENLARGE)
+        row.photo = closer or row.photo
+    if plan.done and plan.photo in ("attached", "other", "whole") and row.photo == before:
+        plan.not_done(NOTE_SAME_PICTURE)  # never «✅ غيّرت الصورة» over the same picture (Razan, 22 Dec 2026)
     row.headline, row.caption = plan.headline.strip(), plan.caption.strip()
     return plan
 
@@ -288,19 +336,74 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
         keep_out=row.photo,
     )
     designed = Designer(deps.llm, session, deps.http).design(brief)
+    if designed.is_card and row.photo is not None:
+        # A real picture is never traded for a name or logo card (Razan, 22 Dec 2026: asking for a better
+        # picture of the Barq story got the company's name on a plain card, three times)
+        plan.not_done(NOTE_KEPT_PICTURE)
+        return row.photo
     row.company_logo = designed.logo
     if designed.note:  # say plainly what is still missing, never that the picture was changed as asked
         plan.reply = designed.note
     return designed.photo
 
 
-def team_picture(image: bytes) -> bytes:
+CLOSER = 1.25  # how much bigger «كبر الصورة» shows a picture
+LOGO_BOX_H = 150
+
+NOTE_KEPT_PICTURE = (
+    "خليت الصورة الحالية، لأن الصور الثانية اللي طلعت لي أقل منها. أرسلوا صورة أو رابط فيه الصورة وأركّبها."
+)
+NOTE_SAME_PICTURE = (
+    "هذي نفس الصورة الموجودة في المنشور، فما تغيّر شيء. حددوا لي الصورة المطلوبة أو أرسلوها في رد."
+)
+NOTE_CANNOT_ENLARGE = "ما كبّرت الصورة، لأن تكبيرها يقص جزءًا مهمًا منها. أرسلوا نسخة ثانية وأركّبها."
+
+
+def chosen_picture(number: int, earlier: Sequence[bytes], attached: Sequence[bytes]) -> bytes | None:
+    """The team's picture with that number, else the reply's first, else the last one sent. When the team
+    sent the same picture twice (a phone copy and the X post it came from), the biggest copy is used."""
+    pictures = [*earlier, *attached]
+    if not pictures:
+        return None
+    if 1 <= number <= len(pictures):
+        picked = pictures[number - 1]
+    else:
+        picked = attached[0] if attached else earlier[-1]
+    return max((p for p in pictures if p is picked or looks_same(p, picked, max_bits=4)), key=_pixels)
+
+
+def _pixels(image: bytes) -> int:
+    width, height = Image.open(io.BytesIO(image)).size
+    return width * height
+
+
+def wide_picture(image: bytes, logo_box: bool, zoom: float = 1.0) -> bytes:
+    """A wide picture from edge to edge over a blur of itself, between Snapchat's top band and the logo box.
+    ``zoom`` trims the sides to show it bigger."""
+    img = Image.open(io.BytesIO(image)).convert("RGB")
+    room = PHOTO_H - SNAP_SAFE_TOP - (LOGO_BOX_H if logo_box else 0)
+    back = ImageOps.fit(img, (PHOTO_W // 4, PHOTO_H // 4)).filter(ImageFilter.GaussianBlur(10))
+    page = back.resize((PHOTO_W, PHOTO_H), Image.Resampling.BICUBIC)
+    height = min(round(PHOTO_W * img.height / img.width * zoom), room)
+    page.paste(
+        ImageOps.fit(img, (PHOTO_W, height), Image.Resampling.LANCZOS),
+        (0, SNAP_SAFE_TOP + (room - height) // 2),
+    )
+    out = io.BytesIO()
+    page.save(out, format="JPEG", quality=94)
+    return out.getvalue()
+
+
+def team_picture(image: bytes, logo_box: bool = False) -> bytes:
     """A picture the team attached, fitted without losing any of it (Razan, 22 Dec 2026: the Riyadh Club
-    sign was cut when the wide photo filled the frame). A picture that nearly fits fills the frame; logos or
-    a graphic on a plain colour are enlarged on that colour; a wide photo is shown whole over a blur of
-    itself, never padded with solid bands."""
+    sign was cut when the wide photo filled the frame). Logos or a graphic on a plain colour are enlarged on
+    that colour; a wide photo is shown whole from edge to edge over a blur of itself, never padded with
+    solid bands; a tall one is shown whole, lower."""
     if plain_background(image):
         return ag.logo_card(image, max_w=CARD_MAX_W, max_h=CARD_MAX_H)
+    width, height = Image.open(io.BytesIO(image)).size
+    if PHOTO_W * height / width <= PHOTO_H - SNAP_SAFE_TOP - (LOGO_BOX_H if logo_box else 0):
+        return wide_picture(image, logo_box)
     shown = Image.open(io.BytesIO(ag.with_poster(image))).convert("RGB")
     shown = ImageOps.fit(shown, (PHOTO_W, PHOTO_H), Image.Resampling.LANCZOS)  # the frame, as readers see it
     out = io.BytesIO()
@@ -315,18 +418,32 @@ def remember_first_version(row: SnapPostRow) -> None:
         row.first_photo, row.first_logo = row.photo, row.company_logo
 
 
-def team_image_urls(messages: Sequence[dict[str, Any]], before_ts: str) -> list[str]:
-    """Images the team attached in the thread before the reply being handled, newest first."""
-    urls: list[str] = []
+MAX_THREAD_PICTURES = 6
+
+
+def thread_pictures(
+    messages: Sequence[dict[str, Any]],
+    thread_ts: str,
+    before_ts: str,
+    fetch: Callable[[str], bytes],
+    http: httpx.Client,
+) -> list[bytes]:
+    """The pictures the team sent in the thread before the reply being handled, oldest first: attached
+    files and those behind links. The link that started the thread is the story's own source, not one."""
+    found: list[bytes] = []
     for m in messages:
-        if m.get("bot_id") or float(m.get("ts", 0)) >= float(before_ts):
+        ts = str(m.get("ts", 0))
+        if m.get("bot_id") or float(ts) >= float(before_ts):
             continue
         for f in m.get("files") or []:
-            if str(f.get("mimetype", "")).startswith("image/"):
-                url = str(f.get("url_private_download") or f.get("url_private") or "")
-                if url:
-                    urls.append(url)
-    return urls[::-1]
+            url = str(f.get("url_private_download") or f.get("url_private") or "")
+            if url and str(f.get("mimetype", "")).startswith("image/"):
+                with contextlib.suppress(PhotoError):  # one that no longer opens is left out
+                    found.append(fetch(url))
+        if ts != thread_ts:
+            with contextlib.suppress(RevisionError):
+                found += linked_images(str(m.get("text") or ""), http)
+    return found[-MAX_THREAD_PICTURES:]
 
 
 _LINK = re.compile(r"https?://[^\s<>|]+")
@@ -350,9 +467,11 @@ def linked_image_urls(text: str) -> list[str]:
 
 def linked_images(text: str, http: httpx.Client) -> list[bytes]:
     """The pictures a reply links to, used like attached ones (Muath, 22 Dec 2026: a pasted link to the UN
-    Arabic Language Day logo got «لم أجد صورة مرفقة»)."""
+    Arabic Language Day logo got «لم أجد صورة مرفقة»), directly or inside an X post or article (Razan, the
+    same day: «استعمل الصورة الموجودة هنا»)."""
     images: list[bytes] = []
-    for url in linked_image_urls(text)[:2]:
+    direct = linked_image_urls(text)
+    for url in direct[:2]:
         wiki = httpx.URL(url).host.endswith(".wikimedia.org")
         try:
             resp = ag.wiki_get(http, url, {}) if wiki else http.get(url, follow_redirects=True, timeout=30.0)
@@ -363,6 +482,36 @@ def linked_images(text: str, http: httpx.Client) -> list[bytes]:
         except Exception as exc:
             raise RevisionError("تعذّر فتح رابط الصورة. نزّل الصورة وأرفقها في رد هنا.") from exc
         images.append(image)
+    pages = [u for u in dict.fromkeys(_LINK.findall(html.unescape(text))) if not _is_picture(u)]
+    for page in pages[:2]:
+        images += page_pictures(page, http)
+    return images
+
+
+def _is_picture(link: str) -> bool:
+    return bool(_IMAGE_PATH.search(httpx.URL(link).path))
+
+
+def page_pictures(url: str, http: httpx.Client) -> list[bytes]:
+    """The pictures of an X post (all) or an article (its first two), each in its biggest copy."""
+    from newsroom.snapchat.suggest import read_source
+
+    try:
+        source = read_source(url, http)
+    except Exception as exc:  # noqa: BLE001 - the reply is still handled without them
+        log.info("snap.revise.link_unreadable", url=url[:200], error=str(exc)[:200])
+        return []
+    images: list[bytes] = []
+    for photo in source.photo_urls[: 4 if source.is_tweet else 2]:
+        for variant in ag.bigger_variants(photo):
+            try:
+                resp = http.get(variant, headers=ag.BROWSER_HEADERS)
+                resp.raise_for_status()
+                Image.open(io.BytesIO(resp.content)).verify()
+            except Exception:  # noqa: BLE001, S112 - try the next copy
+                continue
+            images.append(resp.content)
+            break
     return images
 
 

@@ -13,11 +13,12 @@ from PIL import Image
 from newsroom.config import load_config
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
+from newsroom.snapchat import designer as dz
 from newsroom.snapchat import revise as rv
 from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP, before_after
 from newsroom.snapchat.rebrand import BG, RebrandLayout
 from newsroom.snapchat.server import edit_reply, is_praise
-from tests.snap_design import answer
+from tests.snap_design import answer, fake_render
 
 
 def jpeg(w: int, h: int, colour: tuple[int, int, int] = (5, 10, 60)) -> bytes:
@@ -241,22 +242,141 @@ def test_a_picture_attached_earlier_in_the_thread_is_used() -> None:
     plan = rv.RevisionPlan(is_edit_request=True, headline="قديم", caption="نص", photo="attached", reply="تم")
     r = row()
     earlier = jpeg(1600, 1700, (120, 30, 30))
-    rv.revise_post(
-        None, load_config(), ag.AgentOpts(), deps(plan), r, "خليها بالنص", earlier_image=lambda: earlier
-    )  # type: ignore[arg-type]
+    rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, "خليها بالنص", earlier=[earlier])  # type: ignore[arg-type]
     img = Image.open(io.BytesIO(r.photo or b"")).convert("RGB")
     assert img.getpixel((5, img.height // 2))[0] > 90
 
 
-def test_team_images_are_found_newest_first_and_bots_skipped() -> None:
-    def msg(ts: str, url: str, bot: bool = False) -> dict[str, Any]:
-        m: dict[str, Any] = {"ts": ts, "files": [{"mimetype": "image/jpeg", "url_private_download": url}]}
-        if bot:
-            m["bot_id"] = "B1"
-        return m
+def png(w: int, h: int, colour: tuple[int, int, int], seed: int = 1) -> bytes:
+    """A picture with something in it, so two of them look different."""
+    img = Image.new("RGB", (w, h), colour)
+    for i in range(6):
+        x = (i * 37 * seed) % 80
+        img.paste((255 - 40 * i, 30 * i, 20 * seed), (w * x // 100, h * i // 7, w * (x + 20) // 100, h))
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
 
-    messages = [msg("1.0", "a"), msg("2.0", "bot", bot=True), msg("3.0", "b"), msg("5.0", "later")]
-    assert rv.team_image_urls(messages, "4.0") == ["b", "a"]
+
+BARQ = "https://x.com/barq/status/2135427533780787483"
+
+
+def x_http(photos: dict[str, bytes]) -> httpx.Client:
+    """X answering through fxtwitter with these pictures."""
+
+    def answer_x(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "api.fxtwitter.com":
+            media = {"photos": [{"url": u} for u in photos]}
+            return httpx.Response(200, json={"tweet": {"text": "خبر", "media": media}})
+        body = photos.get(str(req.url).split("?")[0])
+        return httpx.Response(200, content=body) if body else httpx.Response(404)
+
+    return httpx.Client(transport=httpx.MockTransport(answer_x))
+
+
+def test_the_pictures_of_an_x_post_linked_in_a_reply_are_used() -> None:
+    """Razan, 22 Dec 2026: «استعمل الصورة الموجودة هنا» with a link got the company's name on a card."""
+    one, two = png(1920, 1080, (9, 9, 90)), png(1920, 1080, (90, 9, 9), 2)
+    http = x_http({"https://pbs.twimg.com/media/A.jpg": one, "https://pbs.twimg.com/media/B.jpg": two})
+    assert rv.linked_images(f"<{BARQ}?s=46|{BARQ}?s=46>\nاستعمل الصورة الموجودة هنا", http) == [one, two]
+    assert rv.linked_images("https://x.com/a/status/1", deps(PLAN).http) == []  # unreadable: no crash
+
+
+PLAN = rv.RevisionPlan(is_edit_request=True, headline="قديم", caption="نص", photo="attached", reply="تم")
+
+
+def test_the_teams_pictures_in_a_thread_are_found_in_order() -> None:
+    def msg(ts: str, url: str, **more: Any) -> dict[str, Any]:
+        return {"ts": ts, "files": [{"mimetype": "image/jpeg", "url_private_download": url}]} | more
+
+    linked = png(800, 600, (1, 2, 3))
+    http = x_http({"https://pbs.twimg.com/media/A.jpg": linked})
+    messages = [
+        {"ts": "1.0", "text": "https://x.com/story/status/9"},  # the story itself, not a picture sent
+        msg("2.0", "a"),
+        msg("3.0", "bot", bot_id="B1"),
+        {"ts": "3.5", "text": f"<{BARQ}>"},
+        msg("4.0", "b"),
+        msg("6.0", "later"),
+    ]
+    got = rv.thread_pictures(messages, "1.0", "5.0", lambda u: u.encode(), http)
+    assert got == [b"a", linked, b"b"]
+
+
+def test_the_second_picture_means_the_second_picture() -> None:
+    """Razan, 22 Dec 2026: «استخدم الصورة الثانية» got the first one again, three times."""
+    first, second = png(900, 506, (9, 9, 90)), png(900, 506, (90, 9, 9), 2)
+    assert rv.chosen_picture(2, [first, second], []) == second
+    assert rv.chosen_picture(0, [first], [second]) == second
+    assert rv.chosen_picture(0, [first, second], []) == second
+    assert rv.chosen_picture(1, [], []) is None
+    prompt = rv.revision_prompt(row(), "استخدم الثانية", earlier=[first], attached=[second])
+    labels = [b["text"] for b in prompt if isinstance(b, dict) and b["type"] == "text"]
+    assert "Picture 1 (sent earlier in the thread):" in labels
+    assert "Picture 2 (came with this reply):" in labels
+
+
+def test_the_biggest_copy_of_the_same_picture_is_used() -> None:
+    """A phone copy of 900 pixels was used although the X post had the same picture at 1920."""
+    big = png(1920, 1080, (9, 9, 90))
+    out = io.BytesIO()
+    Image.open(io.BytesIO(big)).resize((900, 506)).save(out, format="JPEG", quality=80)
+    assert rv.chosen_picture(3, [big, png(900, 506, (90, 9, 9), 2)], [out.getvalue()]) == big
+
+
+def revise(plan: rv.RevisionPlan, r: SnapPostRow, text: str, **more: Any) -> rv.RevisionPlan:
+    return rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, text, **more)  # type: ignore[arg-type]
+
+
+def test_a_wide_team_picture_fills_the_width_and_can_be_enlarged(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Razan, 22 Dec 2026: «كبر الصورة شوي» got «ما أقدر أكبّر الصورة»."""
+    wide = png(1920, 1080, (9, 90, 9))
+    sizes: list[int] = []
+    real = Image.Image.paste
+
+    def spy(self: Image.Image, im: Any, *a: Any, **k: Any) -> None:
+        if isinstance(im, Image.Image) and self.size == (PHOTO_W, PHOTO_H) and im.width == PHOTO_W:
+            sizes.append(im.height)
+        real(self, im, *a, **k)
+
+    monkeypatch.setattr(Image.Image, "paste", spy)
+    rv.team_picture(wide)
+    rv.wide_picture(wide, True, rv.CLOSER)
+    assert sizes == [608, 759]
+    monkeypatch.undo()
+    monkeypatch.setattr(dz, "render_design", fake_render)
+    r = row()
+    r.photo = jpeg(PHOTO_W, PHOTO_H)
+    before = r.photo
+    plan = revise(PLAN.model_copy(update={"photo": "keep", "enlarge": True}), r, "كبر الصورة شوي")
+    assert plan.done and r.photo != before
+
+
+def test_a_picture_is_never_traded_for_a_name_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Razan, 22 Dec 2026: asking for a better picture replaced the picture with the company's name, and the
+    answer still said ✅."""
+    card = dz.Designed(b"card", "name-card", None, dz.NOTE_NAME)
+    monkeypatch.setattr(rv.Designer, "design", lambda self, brief: card)
+    r = row()
+    before = r.photo
+    r.company_logo = b"logo"
+    plan = revise(PLAN.model_copy(update={"photo": "other"}), r, "جودة الصورة ضعيفة")
+    assert r.photo == before and r.company_logo == b"logo"
+    assert not plan.done and plan.reply == rv.NOTE_KEPT_PICTURE
+
+
+def test_the_same_picture_again_is_never_called_a_change() -> None:
+    r = row()
+    mine = png(1920, 1080, (9, 90, 9))
+    assert revise(PLAN.model_copy(), r, "استخدم هذي", attached=[mine]).done
+    again = revise(PLAN.model_copy(), r, "استخدم هذي", attached=[mine])
+    assert not again.done and again.reply == rv.NOTE_SAME_PICTURE
+
+
+def test_pictures_sent_with_no_words_are_a_request() -> None:
+    reply = {"channel": "C1", "ts": "2.0", "thread_ts": "1.0", "text": "", "subtype": "file_share"}
+    assert edit_reply(reply | {"files": [{"mimetype": "image/jpeg"}]}, "C1")
+    assert not edit_reply(reply | {"files": [{"mimetype": "application/pdf"}]}, "C1")
 
 
 def test_going_back_to_the_first_version_restores_it() -> None:
