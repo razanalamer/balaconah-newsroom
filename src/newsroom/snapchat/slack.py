@@ -663,6 +663,9 @@ def apply_edit(
     row = session.get(SnapPostRow, req.row_id)
     if row is None or not row.slack_ts:
         raise PhotoError("لم أجد هذا المنشور. ربما حُذف من قاعدة البيانات.")
+    if row.first_headline is None:  # keep the first version («رجع لي أول نسخة», 0007)
+        row.first_headline, row.first_caption = row.headline, row.caption
+        row.first_photo, row.first_logo = row.photo, row.company_logo
     own_http = http is None
     http = http or CappedClient(headers={"User-Agent": "BalaconahNewsroom/1.0"})
     try:

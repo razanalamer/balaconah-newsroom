@@ -8,7 +8,7 @@ another photo from the source), re-designs the post in place like «تعديل»
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Any, Literal
 
@@ -39,13 +39,15 @@ class RevisionPlan(BaseModel):
         description="The headline after the change; the current one if not asked to change."
     )
     caption: str = Field(description="The caption after the change; the current one if not asked to change.")
-    photo: Literal["keep", "whole", "before_after", "attached", "other"] = Field(
+    photo: Literal["keep", "whole", "before_after", "attached", "first", "other"] = Field(
         description="keep = same picture. whole = show the WHOLE current picture uncropped (e.g. logos or "
         "text cut off, 'not clear', 'show all of it'). before_after = a REBRAND (new identity) post: redraw "
         "it in the rebrand template from the source's own logo images, old logo on top, new below, divider "
         "with a chevron. Use it for ANY request about a rebrand post's logos (cut, unclear, wrong, layout). "
-        "attached = use the image the team attached AS the post's "
-        "photo. other = use a different photo of the story (e.g. 'change the photo', 'wrong person')."
+        "attached = use an image the team attached (in this reply, or earlier in the thread when they "
+        "say so) AS the post's photo; never just because an image was attached earlier. first = go back to "
+        "the post's FIRST version (e.g. «رجع أول نسخة», 'undo all'). other = use a different photo of the "
+        "story (e.g. 'change the photo', 'wrong person', «ابحث»)."
     )
     no_text: bool = Field(
         default=False,
@@ -95,7 +97,12 @@ not work (e.g. «ما تغير شي», «نفس الصورة», «أرسل ال�
 asked for earlier in the thread, more strongly (a "whole" that changed nothing becomes "other"; a
 photo that still had text becomes "other" with no_text). Requests made earlier in the thread still apply
 (e.g. «بدون نصوص» keeps no_text true).
-«دور أنت» / "find one yourself" means photo "other": you search the source and other articles.
+«دور أنت» / «ابحث» / "find one yourself" means photo "other": you search the source, other articles and
+the web; put what they describe in photo_wish (e.g. «صورة الرئيس التنفيذي» -> a portrait of the named CEO).
+A reply that only asks to remove the small company-logo box («شيل الشعار الصغير») is photo "keep" with
+drop_logo true; «خليها بالنص» / "leave it centred" keeps the current picture as it is (photo "keep").
+«رجع لي أول نسخة» / "go back to the first version": photo "first", and headline and caption as the bot's
+FIRST post in the thread.
 A request you cannot do with these options (e.g. make the logo box bigger): set is_edit_request false and
 say in reply, in Arabic, what you cannot change and that they can upload the picture or logo from «تعديل»."""
 
@@ -162,6 +169,7 @@ def revise_post(
     request: str,
     attached: Sequence[bytes] = (),
     history: Sequence[tuple[str, str]] = (),
+    earlier_image: Callable[[], bytes | None] = lambda: None,
 ) -> RevisionPlan:
     """Work out and apply the change to the row's words and photo (rendering and Slack come after)."""
     snap_editorial = ag._snapchat_yaml().get("editorial") or {}
@@ -175,6 +183,7 @@ def revise_post(
     )
     if not plan.is_edit_request:
         return plan
+    remember_first_version(row)
     if plan.photo == "whole":
         if row.photo is None:
             raise RevisionError("انتهت مدة حفظ الصورة الأصلية لهذا المنشور. ارفع الصورة من «تعديل».")
@@ -183,9 +192,18 @@ def revise_post(
         row.photo = rebrand_from_source(session, deps, row)
         plan.drop_logo = True
     elif plan.photo == "attached":
-        if not attached:
-            raise RevisionError("لم أجد صورة مرفقة في ردّك. أرفق الصورة مع الرد نفسه.")
-        row.photo, _ = prepare_photo(attached[0], max_upscale=UPLOAD_UPSCALE)
+        # a picture attached earlier in the thread counts too (Muath, 22 Dec 2026: «خليها بالنص» after an
+        # attached picture got «لم أجد صورة مرفقة»)
+        image = attached[0] if attached else earlier_image()
+        if image is None:
+            raise RevisionError("لم أجد صورة مرفقة في الثريد. أرفق الصورة مع ردّك.")
+        row.photo, _ = prepare_photo(image, max_upscale=UPLOAD_UPSCALE)
+    elif plan.photo == "first":
+        if row.first_photo is None:
+            raise RevisionError("لم تُحفظ النسخة الأولى من هذا المنشور. ارفع الصورة التي تريدها من «تعديل».")
+        row.photo, row.company_logo = row.first_photo, row.first_logo
+        plan.headline, plan.caption = row.first_headline or plan.headline, row.first_caption or plan.caption
+        plan.drop_logo, plan.logo_company = False, ""
     elif plan.photo == "other":
         row.photo = other_photo(session, deps, row, plan)
     if plan.drop_logo:
@@ -266,6 +284,27 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
             row.company_logo = None  # the logo is the picture now; no second copy in the corner
         return photo
     return got[0]
+
+
+def remember_first_version(row: SnapPostRow) -> None:
+    """Save the post as first sent, once, before anything changes it."""
+    if row.first_headline is None:
+        row.first_headline, row.first_caption = row.headline, row.caption
+        row.first_photo, row.first_logo = row.photo, row.company_logo
+
+
+def team_image_urls(messages: Sequence[dict[str, Any]], before_ts: str) -> list[str]:
+    """Images the team attached in the thread before the reply being handled, newest first."""
+    urls: list[str] = []
+    for m in messages:
+        if m.get("bot_id") or float(m.get("ts", 0)) >= float(before_ts):
+            continue
+        for f in m.get("files") or []:
+            if str(f.get("mimetype", "")).startswith("image/"):
+                url = str(f.get("url_private_download") or f.get("url_private") or "")
+                if url:
+                    urls.append(url)
+    return urls[::-1]
 
 
 def thread_messages(client: Any, channel: str, thread_ts: str) -> list[dict[str, Any]]:
