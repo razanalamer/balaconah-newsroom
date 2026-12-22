@@ -31,6 +31,8 @@ log = structlog.get_logger()
 
 SLACK_LINK = re.compile(r"<(https?://[^>|\s]+)(?:\|[^>]*)?>")
 MAX_LINKS = 3
+MAX_ARTICLES = 10  # opened per photo search
+MAX_PER_ARTICLE = 4  # an article's first pictures; later ones belong to other stories
 
 
 class SuggestionError(Exception):
@@ -149,22 +151,60 @@ def more_photo_urls(
         feed.raise_for_status()
     except httpx.HTTPError:
         return []
+    thumbs = [unescape(u) for u in re.findall(r"<News:Image>([^<]+)</News:Image>", feed.text)]
     found: list[str] = []
-    found += re.findall(r"<News:Image>([^<]+)</News:Image>", feed.text)
     links = [bing_article_url(unescape(u)) for u in re.findall(r"<link>([^<]+)</link>", feed.text)]
-    for link in [u for u in links if "bing.com" not in httpx.URL(u).host][:articles]:
+    # Many news sites refuse the server or show no picture (Yahoo, MSN, USA Today), so articles are opened
+    # until ``articles`` of them gave a picture, not just the first few (Jay-Z, 22 Dec 2026).
+    gave = 0
+    for link in [u for u in links if "bing.com" not in httpx.URL(u).host][:MAX_ARTICLES]:
+        if gave >= articles:
+            break
         try:
             page = http.get(link, headers=ag.BROWSER_HEADERS)
             if page.status_code == 200 and not ag.is_opinion(page.text, str(page.url)):
-                found += ag.page_images(page.text, str(page.url))[: 1 if lead_only else None]
+                images = ag.page_images(page.text, str(page.url))[: 1 if lead_only else MAX_PER_ARTICLE]
+                gave += bool(images)
+                found += images
         except httpx.HTTPError:
             continue
     out: list[str] = []
-    for u in found:
-        u = unescape(u)
+    for u in [unescape(f) for f in found] + [t for t in thumbs if not _bing_thumb(t)]:
         if u.startswith("http") and u not in out and u not in skip:
             out.append(u)
     log.info("snap.suggest.more_photos", query=query[:80], found=len(out))
+    return out
+
+
+def _bing_thumb(url: str) -> bool:
+    """Bing's own copies are at most 700 px wide: never sharp enough, they only use up the tries."""
+    return httpx.URL(url).host.endswith("bing.com") and "/th" in url
+
+
+def commons_photo_urls(query: str, http: httpx.Client) -> list[str]:
+    """Photos from Wikimedia Commons (free): places, buildings, well-known people and brands, usually large
+    and without another outlet's logo."""
+    if not query.strip():
+        return []
+    params: dict[str, str | int] = {
+        "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 8,
+        "gsrsearch": f"{query} filetype:bitmap", "prop": "imageinfo", "iiprop": "url|size|mime",
+        "iiurlwidth": 1920,
+    }  # fmt: skip
+    try:
+        resp = http.get("https://commons.wikimedia.org/w/api.php", params=params, headers=ag.WIKI_HEADERS)
+        resp.raise_for_status()
+        pages = (resp.json().get("query") or {}).get("pages") or {}
+    except (httpx.HTTPError, ValueError) as exc:
+        log.info("snap.suggest.commons_failed", query=query[:80], error=str(exc)[:120])
+        return []
+    out: list[str] = []
+    for page in sorted(pages.values(), key=lambda p: p.get("index", 0)):
+        info = (page.get("imageinfo") or [{}])[0]
+        big = info.get("width", 0) >= 1000 and info.get("height", 0) >= 700
+        if big and info.get("mime") == "image/jpeg":
+            out.append(info.get("thumburl") or info["url"])
+    log.info("snap.suggest.commons_photos", query=query[:80], found=len(out))
     return out
 
 
@@ -187,7 +227,7 @@ def named_photo_urls(query: str, http: httpx.Client, skip: Sequence[str] = ()) -
     out: list[str] = []
     for group in zip(*_padded(lists), strict=True):
         for u in group:
-            if u and u not in out and not (httpx.URL(u).host.endswith("bing.com") and "/th" in u):
+            if u and u not in out and not _bing_thumb(u):
                 out.append(u)
     log.info("snap.suggest.named_photos", query=query[:80], found=len(out))
     return out

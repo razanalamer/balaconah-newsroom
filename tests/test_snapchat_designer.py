@@ -14,7 +14,7 @@ from newsroom.llm import LLMError
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat import designer as dz
 from newsroom.snapchat import suggest as sg
-from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, frame_photo, is_framed, prepare_photo
+from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, frame_photo, is_framed, lower_photo, prepare_photo
 from tests.snap_design import answer, review, shown
 
 RED, GREEN, BLUE = (200, 30, 30), (30, 160, 60), (30, 60, 200)
@@ -88,6 +88,7 @@ def searches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(sg, "more_photo_urls", find)
     monkeypatch.setattr(sg, "named_photo_urls", find)
+    monkeypatch.setattr(sg, "commons_photo_urls", lambda _q, _h: [])
     return asked
 
 
@@ -265,3 +266,46 @@ def test_logo_card_does_not_fade_a_logo_that_fills_its_file() -> None:
     assert red is not None
     # Solid red right up to both ends, at the logo's own proportions.
     assert abs((red[2] - red[0]) / (red[3] - red[1]) - 299 / 119) < 0.1
+
+
+def test_a_subject_too_high_is_lowered_by_continuing_a_plain_background() -> None:
+    """Jay-Z's cap letters sat under Snapchat's buttons with only dark wall above (22 Dec 2026)."""
+    img = Image.new("RGB", (PHOTO_W, PHOTO_H), (24, 24, 26))
+    img.paste((230, 230, 230), (300, 60, 800, 900))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=95)
+    lower = lower_photo(buf.getvalue(), 200)
+    assert lower is not None and is_framed(lower)
+    assert colour_at(lower, 550, 150)[0] < 60 and colour_at(lower, 550, 300)[0] > 200
+    assert colour_at(lower, 550, 199)[0] < 60  # no visible join
+    busy = Image.new("RGB", (PHOTO_W, PHOTO_H), (20, 20, 20))
+    for x in range(0, PHOTO_W, 240):
+        busy.paste((240, 240, 240), (x, 0, x + 120, 700))
+    buf = io.BytesIO()
+    busy.save(buf, format="JPEG", quality=95)
+    assert lower_photo(buf.getvalue(), 200) is None
+
+
+def test_the_lowered_picture_is_reviewed_again_before_it_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    done = frame_photo(photo((90, 90, 20)))
+    monkeypatch.setattr(dz, "lower_photo", lambda _photo, by: done if by == 180 else None)
+    answers = [review(top_text=True, fix="lower_subject", lower_by=180), review()]
+    out = designer(Director(DesignReview=lambda _kw: answers.pop(0))).design(
+        brief(own_urls=["https://own/1.jpg"])
+    )
+    assert out.photo == done and out.attempts == 2
+
+
+def test_a_rejected_tweet_screenshot_is_not_the_last_resort() -> None:
+    """GMedia, 22 Dec 2026: another outlet's tweet was rejected, then used anyway as the fallback."""
+
+    def no_outlets(kw: dict[str, Any]) -> Any:
+        return review(
+            outlet_branding="screenshot of the tweet" in str(kw["user"]) or "rule 21)" in str(kw["user"])
+        )
+
+    card = photo(GREEN, 900, 500)
+    out = designer(Director(DesignReview=no_outlets)).design(
+        brief(own_urls=["https://own/1.jpg"], tweet_card=card)
+    )
+    assert out.photo_url == "https://own/1.jpg" and not out.note

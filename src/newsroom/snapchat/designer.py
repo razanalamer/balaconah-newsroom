@@ -44,6 +44,7 @@ from newsroom.snapchat.photos import (
     frame_photo,
     logo_row_count,
     looks_same,
+    lower_photo,
     mark_framed,
     plain_background,
     prepare_logo,
@@ -130,8 +131,9 @@ class PicturePlan(BaseModel):
         "a tweet, an official campaign artwork or design being announced (rule 21). False for ordinary news."
     )
     searches: list[str] = Field(
-        description="Up to 3 short web searches for that picture, best first, in the language it is best "
-        "known in. For a person: the full name as news sites write it. Never a whole headline."
+        description="Up to 3 web searches for that picture, best first, in the language it is best known in. "
+        "Each is 2 to 4 words, because longer ones find nothing. For a person: only the full name as news "
+        "sites write it. The last one is always the plain name of the company, person or place."
     )
 
 
@@ -202,9 +204,14 @@ class DesignReview(BaseModel):
         description="Text laid over the picture: a caption, banner, name tag or watermark. False for text "
         "that belongs to the scene, and for the tweet card.",
     )
-    fix: Literal["none", "move_crop", "other_picture"] = Field(
+    fix: Literal["none", "move_crop", "lower_subject", "other_picture"] = Field(
         description="none = approve as it is. move_crop = the same picture works with another crop centre "
-        "(give focus_x, focus_y). other_picture = this picture cannot work."
+        "(give focus_x, focus_y). lower_subject = the subject sits too high (writing or a head under the "
+        "buttons) and the background above it is plain: that background is continued upwards and the "
+        "subject moves down (give lower_by). other_picture = this picture cannot work."
+    )
+    lower_by: int = Field(
+        default=0, description="For lower_subject: pixels to move down, 0 to 400, on the 1080x1920 design."
     )
     focus_x: float = Field(default=0.5, description="For move_crop: the new centre, 0 left to 1 right.")
     focus_y: float = Field(default=0.5, description="For move_crop: the new centre, 0 top to 1 bottom.")
@@ -407,15 +414,18 @@ class Designer:
 
     def search_urls(self, brief: Brief, plan: PicturePlan) -> list[str]:
         """Picture links from the web for the plan's searches, taken in turn so each search gets a say."""
-        from newsroom.snapchat.suggest import more_photo_urls, named_photo_urls
+        from newsroom.snapchat.suggest import commons_photo_urls, more_photo_urls, named_photo_urls
 
         quoted = _QUOTED.findall(brief.headline)
         topic = brief.company or brief.title_work or (quoted[0] if quoted else "") or brief.headline
-        queries = [q.strip() for q in (brief.search, *plan.searches) if q.strip()]
+        # What the team asked for is searched first; otherwise the plan's short searches are.
+        wanted = [brief.search, *plan.searches] if brief.wish else [*plan.searches, brief.search]
+        queries = [q.strip() for q in wanted if q.strip()]
         queries = list(dict.fromkeys(queries))[: self.limits.max_searches] or [topic]
         by_name = plan.kind == "person" or bool(brief.wish)
         find = named_photo_urls if by_name else more_photo_urls
         lists = [find(q, self.http, brief.own_urls) for q in queries]
+        lists.append(commons_photo_urls(queries[-1] if plan.searches else topic, self.http)[:4])
         turns = [u for group in zip_longest(*lists) for u in group if u]
         if topic not in queries:  # any picture related to the topic beats none (rule 7)
             turns += more_photo_urls(topic, self.http, brief.own_urls)
@@ -468,11 +478,12 @@ class Designer:
         if not good:
             queue = search(queue)
         attempts, moved = 0, set[str]()
+        lowered: dict[str, bytes] = {}
         while attempts < self.limits.max_attempts:
             if not queue and (searched or not (queue := search([]))):
                 break
             cand, look = queue.pop(0)
-            photo = self.compose(brief, plan, cand, look)
+            photo = lowered.pop(cand.url, None) or self.compose(brief, plan, cand, look)
             if photo is None:
                 continue
             attempts += 1
@@ -492,6 +503,12 @@ class Designer:
                 moved.add(cand.url)
                 again = look.model_copy(update={"focus_x": review.focus_x, "focus_y": review.focus_y})
                 queue.insert(0, (cand, again))
+            elif review.fix == "lower_subject" and cand.url not in moved and not brief.tweet_card:
+                moved.add(cand.url)
+                lower = lower_photo(photo, review.lower_by)
+                if lower is not None:
+                    lowered[cand.url] = lower
+                    queue.insert(0, (cand, look))
         return self.fallback(replace(brief, logo=logo), plan, attempts)
 
     def design_poster(self, brief: Brief) -> Designed | None:
@@ -575,9 +592,15 @@ class Designer:
             "snap.design.fallback", headline=brief.headline[:80], attempts=attempts, logo=bool(brief.logo)
         )
         if brief.tweet_card is not None:  # the tweet is the news: shown whole over its own blur (rule 21)
-            return Designed(
-                frame_photo(ag.with_poster(brief.tweet_card)), "tweet-card", brief.logo, "", attempts
-            )
+            card = frame_photo(ag.with_poster(brief.tweet_card))
+            result = self.review(
+                brief, card, brief.logo, own=True,
+                context="The tweet itself is the picture, whole over a blurred copy of itself (rule 21).",
+            )  # fmt: skip
+            if result is not None and not set(result[1]) & TWEET_CARD_HARD:
+                return Designed(card, "tweet-card", brief.logo, "", attempts)
+            # Another outlet's report is not the news itself: design the story as if it had no tweet card.
+            return self.design(replace(brief, tweet_card=None))
         if brief.logo is not None:
             row = logo_row_count(brief.logo) > 1
             try:
@@ -593,6 +616,9 @@ class Designer:
 
 
 Queue = list[tuple[Candidate, Look]]
+
+# What rules a tweet's screenshot out even as the last resort (GMedia post, 22 Dec 2026).
+TWEET_CARD_HARD = {"outlet_branding", "immodest", "cut_or_hidden", "top_text"}
 
 
 def broken_rules(review: DesignReview, brief: Brief, *, own: bool) -> list[str]:

@@ -177,9 +177,37 @@ def test_other_articles_are_searched_when_the_link_has_no_usable_photo() -> None
 
     http = httpx.Client(transport=httpx.MockTransport(respond))
     assert sg.more_photo_urls("مسلسل بنات الرياض", http) == [
-        "https://img.example/b.jpg",
         "https://img.example/c.jpg",
+        "https://img.example/b.jpg",
     ]
+
+
+def test_blocked_articles_do_not_use_up_the_photo_search() -> None:
+    """22 Dec 2026, Jay-Z: the first articles (Yahoo, MSN) gave nothing, the photos were in later ones."""
+    items = "".join(f"<item><link>https://news{n}.example/a</link></item>" for n in range(7))
+    thumb = "<News:Image>http://www.bing.com/th?id=ONUT.x&amp;pid=News</News:Image>"
+
+    def respond(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "www.bing.com":
+            return httpx.Response(200, text=f"<rss>{items}{thumb}</rss>")
+        if req.url.host == "news5.example":
+            return httpx.Response(200, text='<meta property="og:image" content="https://img.example/5.jpg">')
+        return httpx.Response(429)
+
+    http = httpx.Client(transport=httpx.MockTransport(respond))
+    assert sg.more_photo_urls("Jay-Z", http) == ["https://img.example/5.jpg"]
+
+
+def test_commons_gives_only_large_photos() -> None:
+    def page(n: int, w: int, mime: str = "image/jpeg") -> dict[str, Any]:
+        info = {"width": w, "height": w, "mime": mime, "url": f"https://c/{n}", "thumburl": f"https://c/t{n}"}
+        return {"index": n, "imageinfo": [info]}
+
+    pages = {"a": page(2, 3000), "b": page(1, 2000), "c": page(3, 400), "d": page(4, 3000, "image/gif")}
+    ok = httpx.MockTransport(lambda _r: httpx.Response(200, json={"query": {"pages": pages}}))
+    assert sg.commons_photo_urls("جامعة", httpx.Client(transport=ok)) == ["https://c/t1", "https://c/t2"]
+    busy = httpx.MockTransport(lambda _r: httpx.Response(429))
+    assert sg.commons_photo_urls("جامعة", httpx.Client(transport=busy)) == []
 
 
 def test_people_in_the_tweets_own_picture_are_not_a_reason_to_refuse_it() -> None:

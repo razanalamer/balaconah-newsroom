@@ -10,7 +10,7 @@ import io
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PIL import Image, ImageFilter, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 # The photo area of the template (design.py / base.css): the image is scaled to cover it.
 PHOTO_W, PHOTO_H = 1080, 1150
@@ -141,6 +141,28 @@ def frame_photo(photo: bytes, focus_x: float = 0.5, focus_y: float = 0.5) -> byt
     out = io.BytesIO()
     img.save(out, format="JPEG", quality=94, comment=FRAMED)
     return out.getvalue()
+
+
+def lower_photo(photo: bytes, by: int, max_change: int = 26) -> bytes | None:
+    """A framed photo with its subject moved down: the plain background at its top edge (sky, wall, studio) is
+    continued upwards, so writing on the subject clears Snapchat's buttons. None when that edge is not plain,
+    because the join would show."""
+    by = min(max(by, 0), 400)
+    img = Image.open(io.BytesIO(photo)).convert("RGB")
+    if by == 0 or img.size != (PHOTO_W, PHOTO_H):
+        return None
+    edge = img.crop((0, 0, PHOTO_W, 8))
+    row = edge.resize((36, 1), Image.Resampling.BOX)
+    steps = ImageChops.difference(row.crop((1, 0, 36, 1)), row.crop((0, 0, 35, 1)))
+    grain = max(ImageStat.Stat(edge.convert("L").resize((270, 2), Image.Resampling.BOX)).stddev)
+    if max(hi for _, hi in steps.getextrema()) > max_change or grain > 40:  # type: ignore[misc]
+        return None
+    out = Image.new("RGB", img.size)
+    out.paste(row.resize((PHOTO_W, by), Image.Resampling.BICUBIC), (0, 0))
+    out.paste(img.crop((0, 0, PHOTO_W, PHOTO_H - by)), (0, by))
+    buf = io.BytesIO()
+    out.save(buf, format="JPEG", quality=94, comment=FRAMED)
+    return buf.getvalue()
 
 
 def mark_framed(photo: bytes) -> bytes:
