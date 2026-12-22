@@ -188,10 +188,30 @@ def source_name(key: str) -> str | None:
 
 
 # ── Calling Monid ────────────────────────────────────────────────────────────
+_UNITS = {"MICRO_DOLLAR": 1e-6, "CENT": 0.01, "DOLLAR": 1.0}
+
+
+def _money(cost: Any) -> float:
+    if not isinstance(cost, Mapping):
+        return 0.0
+    return float(cost.get("value") or 0) * _UNITS.get(str(cost.get("unit", "")), 0.0)
+
+
 def reported_cost_usd(run: Mapping[str, Any]) -> float:
-    cost = (run.get("billing") or {}).get("reportedCost") or {}
-    value = float(cost.get("value") or 0)
-    return {"MICRO_DOLLAR": value / 1e6, "CENT": value / 100, "DOLLAR": value}.get(cost.get("unit", ""), 0.0)
+    """What Monid charges for a run, in dollars.
+
+    Monid's ``cost`` (US dollars) is the charge. ``billing.reportedCost`` is deprecated and can be lower
+    than the charge: for X searches it said $0.0004 while the wallet paid about $0.04 each, so the free
+    credit ran out unnoticed (Dec 2026). Without ``cost``, take the largest billing figure.
+    """
+    cost = run.get("cost")
+    if isinstance(cost, int | float) and not isinstance(cost, bool):
+        return float(cost)
+    if isinstance(cost, Mapping) and "unit" not in cost and cost.get("value") is not None:
+        return float(cost["value"])
+    billing = run.get("billing") or {}
+    figures = [_money(billing.get(k)) for k in ("reportedCost", "calculatedCost", "actualCost")]
+    return max(figures, default=0.0)
 
 
 @dataclass
