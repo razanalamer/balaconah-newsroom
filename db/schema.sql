@@ -182,6 +182,10 @@ CREATE TABLE snap_posts (
   decided_by      text,                                -- Slack user ID
   decided_at      timestamptz,
   suggested_by    text,                                -- Slack user who pasted the link (slot 'suggest', 0006)
+  first_headline  text,                                -- the post as first sent, saved before its first edit (0007)
+  first_caption   text,
+  first_photo     bytea,
+  first_logo      bytea,
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE (send_date, slot, position)

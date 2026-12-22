@@ -466,6 +466,7 @@ def snap_revise(
         post_in_thread,
         refused_suggestion,
         revise_post,
+        team_image_urls,
         thread_history,
         thread_messages,
         thread_ts_list,
@@ -521,7 +522,18 @@ def snap_revise(
                 retry_suggestion(s, link, parent_user)
                 return
             attached = [fetch_slack_file(u, env.slack_bot_token, deps.http) for u in file or []]
-            plan = revise_post(s, config, opts, deps, row, text, attached, thread_history(messages, ts))
+            earlier, token = team_image_urls(messages, ts), str(env.slack_bot_token or "")
+            plan = revise_post(
+                s,
+                config,
+                opts,
+                deps,
+                row,
+                text,
+                attached,
+                thread_history(messages, ts),
+                earlier_image=lambda: fetch_slack_file(earlier[0], token, deps.http) if earlier else None,
+            )
             if not plan.is_edit_request:
                 # never leave 👀 without an answer (Razan, 20 Dec 2026: "it stopped responding to us")
                 calls: list[tuple[Callable[..., Any], str]] = [(client.reactions_remove, "eyes")]

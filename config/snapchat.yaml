@@ -39,7 +39,7 @@ strip: أخبار                    # category strip; the design system allows 
 
 agent:                           # the story agent behind the twice-daily sends (decision A24; `newsroom snap run`)
   posts_per_slot: {"06:00": 9, "18:00": 9}   # 18 a day (minimum 15, decision A18)
-  picks_factor: 3.0              # Claude ranks 3x as many; stories without a good photo or link are skipped
+  picks_factor: 3.0              # Claude ranks 3x as many; stories without a working link are skipped (never for the photo, A39)
   lookback_hours: 30             # anything already sent in the last `dedupe_days` is never repeated
   dedupe_days: 4
   max_candidates: 350

@@ -240,5 +240,10 @@ class SnapPostRow(Base):
     decided_at: Mapped[datetime | None] = mapped_column(TZ)
     # Slack user ID of a team member who suggested the story by pasting its link (slot 'suggest').
     suggested_by: Mapped[str | None] = mapped_column(Text)
+    # the post as first sent, saved before its first edit («رجع لي أول نسخة», 0007)
+    first_headline: Mapped[str | None] = mapped_column(Text)
+    first_caption: Mapped[str | None] = mapped_column(Text)
+    first_photo: Mapped[bytes | None] = mapped_column(LargeBinary)
+    first_logo: Mapped[bytes | None] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now(), onupdate=func.now())

@@ -277,3 +277,57 @@ def test_a_reply_under_a_refused_suggestion_retries_its_link() -> None:
     # gives up after three refusals
     many = messages + [{"ts": f"{i}.5", "bot_id": "B1", "text": "لم أصمّم هذا الاقتراح"} for i in (4, 5)]
     assert refused_suggestion(many, "1.0") is None
+
+
+def test_a_picture_attached_earlier_in_the_thread_is_used() -> None:
+    """Muath, 22 Dec 2026: «خليها بالنص» after attaching a picture got «لم أجد صورة مرفقة»."""
+    plan = rv.RevisionPlan(is_edit_request=True, headline="قديم", caption="نص", photo="attached", reply="تم")
+    r = row()
+    earlier = jpeg(1600, 1700, (120, 30, 30))
+    rv.revise_post(
+        None, load_config(), ag.AgentOpts(), deps(plan), r, "خليها بالنص", earlier_image=lambda: earlier
+    )  # type: ignore[arg-type]
+    img = Image.open(io.BytesIO(r.photo or b"")).convert("RGB")
+    assert img.getpixel((5, img.height // 2))[0] > 90
+
+
+def test_team_images_are_found_newest_first_and_bots_skipped() -> None:
+    def msg(ts: str, url: str, bot: bool = False) -> dict[str, Any]:
+        m: dict[str, Any] = {"ts": ts, "files": [{"mimetype": "image/jpeg", "url_private_download": url}]}
+        if bot:
+            m["bot_id"] = "B1"
+        return m
+
+    messages = [msg("1.0", "a"), msg("2.0", "bot", bot=True), msg("3.0", "b"), msg("5.0", "later")]
+    assert rv.team_image_urls(messages, "4.0") == ["b", "a"]
+
+
+def test_going_back_to_the_first_version_restores_it() -> None:
+    """Muath, 22 Dec 2026: «صارت غريبة رجع لي اول نسخة»."""
+    r = row()
+    r.company_logo = b"logo"
+    first_photo, first_logo, first_headline = r.photo, r.company_logo, r.headline
+    change = rv.RevisionPlan(
+        is_edit_request=True, headline="جديد", caption="نص", photo="attached", drop_logo=True, reply="تم"
+    )
+    rv.revise_post(
+        None,
+        load_config(),
+        ag.AgentOpts(),
+        deps(change),
+        r,
+        "هذي",
+        attached=[jpeg(1600, 1700, (120, 30, 30))],
+    )  # type: ignore[arg-type]
+    assert r.photo != first_photo and r.company_logo is None and r.headline == "جديد"
+    back = rv.RevisionPlan(is_edit_request=True, headline="جديد", caption="نص", photo="first", reply="تم")
+    rv.revise_post(None, load_config(), ag.AgentOpts(), deps(back), r, "رجع لي اول نسخة")  # type: ignore[arg-type]
+    assert (r.photo, r.company_logo, r.headline) == (first_photo, first_logo, first_headline)
+
+
+def test_no_first_version_is_said_plainly() -> None:
+    plan = rv.RevisionPlan(is_edit_request=True, headline="قديم", caption="نص", photo="first", reply="تم")
+    r = row()
+    r.first_headline = "قديم"  # saved before, but without a photo
+    with pytest.raises(rv.RevisionError):
+        rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, "رجع أول نسخة")  # type: ignore[arg-type]

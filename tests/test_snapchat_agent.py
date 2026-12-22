@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 from PIL import Image
 
 from newsroom.config import load_config
@@ -101,8 +102,10 @@ class FakeLLM:
         text_on_top: bool = False,
         unnamed_person: bool = False,
         wrong_logo: bool = False,
+        immodest: bool = False,
     ) -> None:
         self.picks = picks
+        self.immodest = immodest
         self.wrong_logo = wrong_logo
         self.logo_checks: list[str] = []
         self.user: Any = ""
@@ -121,7 +124,9 @@ class FakeLLM:
             assert [b["type"] for b in user] == ["image", "image", "text"] and output_model is ag.PhotoCheck
             self.checks += 1
             self.check_prompts.append(user[2]["text"])
-            return ag.PhotoCheck(has_text=self.text_on_top, unnamed_person=self.unnamed_person)
+            return ag.PhotoCheck(
+                has_text=self.text_on_top, unnamed_person=self.unnamed_person, immodest=self.immodest
+            )
         assert agent == "snapchat_editor" and "UAE" in system[0]
         self.user = user
         return ag.SnapSelection(picks=self.picks)
@@ -147,7 +152,15 @@ class FakeSession:
         return FakeScalars()
 
 
-def test_full_run_skips_stories_without_a_good_photo() -> None:
+def test_full_run_never_drops_a_story_for_its_photo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Razan, 21 Dec 2026: «لم أجد» is wrong; any related picture, else the logo on a card, else the name."""
+    cards: list[str] = []
+
+    def fake_name_card(name: str) -> bytes:
+        cards.append(name)
+        return jpeg(1080, 1150)
+
+    monkeypatch.setattr(ag, "name_card", fake_name_card)
     pages = {
         "https://pub.com/kfc": '<meta property="og:image" content="https://img.pub.com/kfc.jpg">',
         "https://pub.com/tiny": '<meta property="og:image" content="https://img.pub.com/tiny.jpg">',
@@ -193,27 +206,37 @@ def test_full_run_skips_stories_without_a_good_photo() -> None:
     )
     opts = ag.AgentOpts(posts_per_slot={"18:00": 5})
     out = ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19))  # type: ignore[arg-type]
-    assert [p.post.headline for p in out] == ["«كنتاكي» تطلق قائمة جديدة", "شركة «نيوكو» تجمع تمويلًا"]
-    assert all(p.logo_found for p in out)  # KFC from the library, NewCo from its website
-    assert out[1].post.source_urls == ["https://pub.com/newco"]
+    heads = ["«كنتاكي» تطلق قائمة جديدة", "صورة صغيرة", "شركة «نيوكو» تجمع تمويلًا"]
+    assert [p.post.headline for p in out] == heads  # the tiny-photo story is kept, on a name card
+    assert cards == ["صورة صغيرة"]
+    assert [p.logo_found for p in out] == [True, False, True]  # KFC from the library, NewCo from its site
+    assert out[2].post.source_urls == ["https://pub.com/newco"]
     assert "[1]" in llm.user and "evening" in llm.user
-    assert llm.checks == 2  # every published photo was checked (top-band text, unnamed people)
+    assert llm.checks == 2  # every real photo was checked (top-band text, unnamed people, modesty)
     assert "«كنتاكي» تطلق قائمة جديدة" in llm.check_prompts[0]  # the check sees the post's own copy
+    assert "conservative Saudi audience" in llm.check_prompts[0]
     assert llm.logo_checks == ["Is this image the logo of «NewCo»?"]  # KFC comes from the checked library
 
     # A logo found on the web that is another brand's is not used (SADAFCO showed Mövenpick, 21 Dec 2026).
     deps.llm = FakeLLM(picks, wrong_logo=True)
     out = ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19))  # type: ignore[arg-type]
-    assert [p.logo_found for p in out] == [True, False]
+    assert [p.logo_found for p in out] == [True, False, False]
 
-    # A photo with text under Snapchat's top buttons is never used (Razan, 19 Dec 2026).
-    texty = FakeLLM(picks, text_on_top=True)
-    deps.llm = texty
-    assert ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19)) == []  # type: ignore[arg-type]
-
-    # Nor a photo of a person the copy doesn't name (Razan: "who's this guy?", 19 Dec 2026).
-    deps.llm = FakeLLM(picks, unnamed_person=True)
-    assert ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19)) == []  # type: ignore[arg-type]
+    # Photos that break a rule are never used: text under Snapchat's buttons (19 Dec), a person the copy
+    # doesn't name (19 Dec), a picture unfit for a Saudi audience (21 Dec). The story still goes out, with
+    # the company's logo on a plain card (no second logo in the corner), or its name.
+    for llm in (
+        FakeLLM(picks, text_on_top=True),
+        FakeLLM(picks, unnamed_person=True),
+        FakeLLM(picks, immodest=True),
+    ):
+        deps.llm = llm
+        cards.clear()
+        out = ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19))  # type: ignore[arg-type]
+        assert [p.post.headline for p in out] == heads
+        assert [p.photo_url for p in out] == ["logo-card", "name-card", "logo-card"]
+        assert all(p.post.company_logo is None for p in out)
+        assert cards == ["صورة صغيرة"]
 
 
 def test_opinion_columns_are_not_news() -> None:
@@ -517,3 +540,22 @@ def test_a_story_whose_own_photo_fails_gets_one_from_other_articles() -> None:
     opts = ag.AgentOpts(posts_per_slot={"18:00": 5})
     out = ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 21))  # type: ignore[arg-type]
     assert [p.photo_url for p in out] == ["https://img.other.com/big.jpg"]
+
+
+def test_logo_card_keeps_the_logo_whole_and_readable() -> None:
+    """The last-resort picture: the company's own logo, only scaled, below Snapchat's top band."""
+    dark = Image.new("RGBA", (500, 200), (0, 0, 0, 0))  # a transparent PNG with a 4:1 wordmark
+    dark.paste((20, 20, 20, 255), (50, 50, 450, 150))
+    white = Image.new("RGBA", (500, 200), (0, 0, 0, 0))
+    white.paste((255, 255, 255, 255), (50, 50, 450, 150))
+    for logo, bg in ((dark, ag.CARD_LIGHT), (white, ag.CARD_DARK)):
+        buf = io.BytesIO()
+        logo.save(buf, "PNG")
+        card = Image.open(io.BytesIO(ag.logo_card(buf.getvalue()))).convert("RGB")
+        assert card.size == (1080, 1150)
+        assert all(abs(a - b) < 6 for a, b in zip(card.getpixel((5, 5)), bg, strict=True))  # type: ignore[arg-type]
+        box = Image.eval(card, lambda v: 255 if v < 128 else 0).getbbox() if bg == ag.CARD_LIGHT else None
+        if box is not None:
+            w, h = box[2] - box[0], box[3] - box[1]
+            assert abs(w / h - 4.0) < 0.05  # uniform scale only: never stretched
+            assert box[1] > 192  # nothing under Snapchat's top buttons
