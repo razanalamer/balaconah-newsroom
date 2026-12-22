@@ -434,7 +434,8 @@ class Designer:
         lists = [find(q, self.http, brief.own_urls) for q in queries]
         lists.append(commons_photo_urls(queries[-1] if plan.searches else topic, self.http)[:4])
         # «واس»: official photos of officials and authorities (free; Razan, 22 Dec 2026).
-        for q in queries:  # the first search that finds an official photo
+        # The plain name comes last: «مجلس الشورى» found the chamber photo that «مجلس الشورى جلسة» missed.
+        for q in dict.fromkeys([*queries, topic]):  # the first search that finds an official photo
             spa = spa_photo_urls(q, self.http, person=plan.kind == "person")
             if spa:
                 lists.append(spa)
