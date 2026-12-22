@@ -90,7 +90,7 @@ services:
     dockerContext: .
     dockerCommand: newsroom snap run --slot 06:00
     schedule: "0 3 * * *"       # 06:00 Riyadh, every day
-    plan: 0.5c-512mb
+    plan: 1c-2g                 # 2 GB: the 22 Dec 6 AM run ran out of memory at 512 MB (Razan approved, 22 Dec 2026)
     region: frankfurt
     branch: main
     envVars: &snap_agent_env
@@ -124,7 +124,7 @@ services:
     dockerContext: .
     dockerCommand: newsroom snap run --slot 18:00
     schedule: "0 15 * * *"      # 18:00 Riyadh, every day
-    plan: 0.5c-512mb
+    plan: 1c-2g                 # 2 GB, like the morning run (Razan approved, 22 Dec 2026)
     region: frankfurt
     branch: main
     envVars: *snap_agent_env
