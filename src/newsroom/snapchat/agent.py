@@ -27,7 +27,7 @@ from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from html import unescape
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 
 import httpx
@@ -55,10 +55,11 @@ from newsroom.snapchat.photos import (
     logo_row,
     prepare_logo,
     prepare_photo,
-    top_band,
-    visible_photo,
 )
 from newsroom.snapchat.slack import OutgoingPost
+
+if TYPE_CHECKING:  # the design agent imports this module; it is loaded only when a post is designed
+    from newsroom.snapchat.designer import Brief, Designed, Designer
 
 log = structlog.get_logger()
 
@@ -167,55 +168,6 @@ class PosterCheck(BaseModel):
         "title (designed artwork with its title), not a still, a photo of people, or a news graphic."
     )
     immodest: bool = Field(default=False, description=IMMODEST_HELP)
-
-
-class PhotoCheck(BaseModel):
-    has_text: bool = Field(
-        description="True if ANY text is visible in the top strip (image 1): words, letters, numbers, a "
-        "logo wordmark, a caption, a sign, a screenshot or a watermark, in any language and of any size."
-    )
-    unnamed_person: bool = Field(
-        description="True if the full photo (image 2) is mainly a portrait or close-up of one or a few "
-        "people and the headline/caption does not name every one of those people. False for crowds, "
-        "people in the background, products, places, logos, or when the copy names who is shown."
-    )
-    text_overlay: bool = Field(
-        default=False,
-        description="True if the full photo (image 2) has text ADDED on top of it anywhere: a headline, "
-        "caption, banner, name tag, watermark, cut-off words from a video thumbnail or another outlet's "
-        "branding. False for text that is naturally part of the scene (a logo on a product or a shirt).",
-    )
-    matches_wish: bool = Field(
-        default=True,
-        description="When the team asked for a particular photo (WISH below): True only if image 2 clearly "
-        "shows it (e.g. the named person's face, not a logo or a crowd). True when there is no WISH.",
-    )
-    text_cut_off: bool = Field(
-        default=False,
-        description="True if any writing, logo, emblem, crest or sign in image 2 (a headline, slogan, "
-        "shop or club sign, poster title, logo wordmark, caption, screenshot) is cut off by the picture's "
-        "edge or partly hidden, so readers cannot see it whole. False when every piece of writing and "
-        "every logo is fully visible, or there is none.",
-    )
-    about_story: bool = Field(
-        default=True,
-        description="True if image 2 is RELATED to the story: its company, brand, product, campaign, event, "
-        "place or person, or the story's topic in general (Razan, 21 Dec 2026: any picture related to the "
-        "subject is fine). False only for an unrelated picture or another brand's own ad or logo.",
-    )
-    immodest: bool = Field(default=False, description=IMMODEST_HELP)
-    poor_quality: bool = Field(
-        default=False,
-        description="True if image 2 is not a picture Balaconah would be proud of: blurry, pixelated, "
-        "visibly upscaled, heavily compressed, dull or amateurish, a screenshot of a web page, or mostly "
-        "empty. False for a sharp, well-composed, attractive picture.",
-    )
-    other_brand: bool = Field(
-        default=False,
-        description="True if image 2 is dominated by the logo, product or ad of a brand the headline/caption "
-        "does NOT name (e.g. a big Apple logo on a story about AppLovin and Criteo; a rival's phone beside "
-        "the phone the story is about). False when every brand that stands out is named in the copy.",
-    )
 
 
 # ── Candidates ──────────────────────────────────────────────────────────────────────────────────────
@@ -548,146 +500,6 @@ def bigger_variants(url: str) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-PHOTO_CHECK_PROMPT = (
-    f"Image 1 is the top {SNAP_SAFE_TOP}px (plus a small margin) of a Snapchat news story's photo. "
-    "Snapchat's own buttons cover it, so no text may appear there. Image 2 is the photo exactly as readers "
-    "will see it (already cropped to the post's frame).\n"
-    "The post's headline: {headline}\nThe post's caption: {caption}\n"
-    "Answer: is any text visible in image 1? And is image 2 mainly a photo of a person (or a few people) "
-    "whom the headline/caption does not name? Readers must always know who is in the photo; a "
-    "columnist's or author's byline picture on a story that is not about them counts as unnamed. "
-    "Also: is any text added on top of image 2 (banners, captions, watermarks, cut-off thumbnail words)? "
-    "And is any writing, logo, emblem or sign in image 2 cut off by its edges or partly hidden? Balaconah "
-    "never publishes a picture whose words or logos are not whole (Razan, 21 and 22 Dec 2026).\n"
-    "And is image 2 poor (blurry, pixelated, upscaled, dull, amateurish, mostly empty)? Balaconah wants "
-    "attractive, high-quality pictures (Razan, 22 Dec 2026).\n"
-    "And is image 2 unsuitable for a conservative Saudi audience (revealing clothing, intimacy, alcohol, "
-    "nightclubs, gambling)? Balaconah's readers are Saudi; such a picture is never published.\n"
-    "And is image 2 dominated by another brand's logo, product or ad, one the copy does not name? Readers "
-    "would take that brand for the story's subject (22 Dec 2026: an Apple ad on an AppLovin story, a "
-    "Xiaomi phone on a HONOR story)."
-)
-
-
-def photo_rejected(
-    llm: LLMProtocol,
-    session: Session,
-    photo: bytes,
-    *,
-    headline: str,
-    caption: str,
-    no_text_anywhere: bool = False,
-    wish: str = "",
-    story_only: bool = False,
-    own_photo: bool = False,
-) -> bool:
-    """Ask Claude whether a photo breaks a post rule: text under Snapchat's top buttons (Razan, 19 Dec
-    2026), or a person whom the copy does not name (always name people). With ``no_text_anywhere`` (the
-    team asked for a picture without writing on it, 20 Dec 2026) any text added over the photo fails too.
-    With ``story_only`` (photos found by searching) a picture unrelated to the story or its topic fails;
-    any related picture passes (Razan, 21 Dec 2026: «عادي يحط أي صورة مرتبطة بالموضوع»). A picture unfit
-    for a conservative Saudi audience always fails (Razan, 21 Dec 2026; ADR A39).
-    With ``own_photo`` (the suggested tweet's own picture) people in it are not a reason to refuse: it is
-    the story's official image (Razan, 21 Dec 2026, on the refused Super Cup poster)."""
-
-    def b64(data: bytes) -> str:
-        return base64.standard_b64encode(data).decode()
-
-    try:
-        check = llm.parse(
-            agent="snapchat_photo_check",
-            system=[
-                "You check news photos for a Snapchat publisher. Answer only about the images you are given."
-            ],
-            user=[
-                {
-                    "type": "image",
-                    "source": {"type": "base64", "media_type": "image/jpeg", "data": b64(top_band(photo))},
-                },
-                {
-                    "type": "image",
-                    "source": {
-                        "type": "base64",
-                        "media_type": "image/jpeg",
-                        "data": b64(visible_photo(photo)),
-                    },
-                },
-                {
-                    "type": "text",
-                    "text": PHOTO_CHECK_PROMPT.format(headline=headline, caption=caption)
-                    + (f"\nWISH (what the team asked this photo to show): {wish}" if wish else "")
-                    + (
-                        "\nThis photo comes from a web search: is it related to this story or its topic?"
-                        if story_only
-                        else ""
-                    ),
-                },
-            ],
-            output_model=PhotoCheck,
-            session=session,
-            run_id=None,
-        )
-    except LLMError as exc:  # unchecked photos are not published: treat as failing the check
-        log.warning("snap.agent.photo_check_failed", error=str(exc)[:200])
-        return True
-    if check.has_text:
-        log.info("snap.agent.text_on_top")
-    if check.unnamed_person:
-        log.info("snap.agent.unnamed_person", headline=headline[:80])
-    if no_text_anywhere and check.text_overlay:
-        log.info("snap.agent.text_overlay")
-    if wish and not check.matches_wish:
-        log.info("snap.agent.not_the_wished_photo", wish=wish[:80])
-    if story_only and not check.about_story:
-        log.info("snap.agent.unrelated_photo", headline=headline[:80])
-    if check.text_cut_off:
-        log.info("snap.agent.text_cut_off", headline=headline[:80])
-    if check.immodest:
-        log.info("snap.agent.immodest_photo", headline=headline[:80])
-    if check.other_brand:
-        log.info("snap.agent.other_brand_photo", headline=headline[:80])
-    if check.poor_quality:
-        log.info("snap.agent.poor_quality_photo", headline=headline[:80])
-    return (
-        check.has_text
-        or check.immodest
-        or check.other_brand
-        or check.poor_quality
-        or check.text_cut_off
-        or (check.unnamed_person and not own_photo)
-        or (no_text_anywhere and check.text_overlay)
-        or (story_only and not check.about_story)
-        or bool(wish and not check.matches_wish)
-    )
-
-
-def best_photo(
-    urls: Sequence[str],
-    http: httpx.Client,
-    max_upscale: float,
-    reject: Callable[[bytes], bool] | None = None,
-) -> tuple[bytes, str] | None:
-    """The first candidate (in order, bigger variants first) that passes the photo checks.
-
-    ``reject`` (see ``photo_rejected``) turns down a photo with text under Snapchat's top buttons or an
-    unnamed person; the next candidate photo is tried instead (Razan, 19 Dec 2026).
-    """
-    for u in urls[:12]:
-        for v in bigger_variants(u):
-            try:
-                resp = http.get(v, headers=BROWSER_HEADERS)
-                if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image"):
-                    continue
-                photo, _ = prepare_photo(resp.content, max_upscale=max_upscale)
-            except (httpx.HTTPError, PhotoError):
-                continue
-            if reject is not None and reject(photo):
-                log.info("snap.agent.photo_rejected", url=v[:200])
-                break  # same picture in another size would fail too; try the next one
-            return photo, v
-    return None
-
-
 @dataclass
 class LogoLibrary:
     """Known brand logos shipped with the code (assets/logos/index.yaml), matched by domain or name."""
@@ -947,9 +759,17 @@ class LogoCheck(BaseModel):
     )
 
 
-def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str) -> bool:
+def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story: str = "") -> bool:
     """Ask Claude whether a found logo really is that company's (21 Dec 2026: the SADAFCO post showed
-    a Mövenpick logo and a screenshot thumbnail found on the companies' websites)."""
+    a Mövenpick logo and a screenshot thumbnail found on the companies' websites). ``story`` is the
+    headline: a bare name can belong to several bodies («Shura Council», 22 Dec 2026: a search found the
+    emblem of an armed group in Iraq instead of the Saudi council's)."""
+    about = (
+        f" The name comes from a news story, Saudi Arabia first: «{story}». Say yes only for the "
+        "logo of the exact body in that story, not of another one with a similar name or in another country."
+        if story
+        else ""
+    )
     try:
         png = io.BytesIO()
         Image.open(io.BytesIO(logo)).convert("RGBA").save(png, "PNG")
@@ -959,7 +779,7 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str) -> bool:
             system=["You check brand logos for a news publisher. Answer only about the image you are given."],
             user=[
                 {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
-                {"type": "text", "text": f"Is this image the logo of «{name}»?"},
+                {"type": "text", "text": f"Is this image the logo of «{name}»?{about}"},
             ],
             output_model=LogoCheck,
             session=session,
@@ -1099,15 +919,12 @@ def logo_card(logo: bytes, max_w: int = 700, max_h: int = 380) -> bytes:
         box = diff.point(lambda v: 255 if v > 60 else 0).getbbox()
         if box:
             pad = 24
-            img = img.crop(
-                (
-                    max(0, box[0] - pad),
-                    max(0, box[1] - pad),
-                    min(img.width, box[2] + pad),
-                    min(img.height, box[3] + pad),
-                )
-            )
-            img.putalpha(_feathered(img.size, pad))
+            # A logo that touches its file's edge gets room first, so only background fades, never the
+            # logo itself (KFC, 22 Dec 2026).
+            roomy = Image.new("RGBA", (img.width + 2 * pad, img.height + 2 * pad), (*bg, 255))
+            roomy.paste(img, (pad, pad))
+            img = roomy.crop((box[0], box[1], box[2] + 2 * pad, box[3] + 2 * pad))
+            img.putalpha(_feathered(img.size, pad // 2))
     scale = min(max_w / img.width, max_h / img.height, 4.0)
     img = img.resize(
         (max(1, round(img.width * scale)), max(1, round(img.height * scale))), Image.Resampling.LANCZOS
@@ -1170,38 +987,6 @@ def site_photo_urls(domain: str | None, http: httpx.Client) -> list[str]:
     return page_images(page.text, str(page.url)) if page.status_code == 200 else []
 
 
-def last_resort_photo(
-    *,
-    name: str | None,
-    domain: str | None,
-    headline: str,
-    http: httpx.Client,
-    reject: Callable[..., bool],
-    logo: bytes | None,
-    max_upscale: float,
-    skip: Sequence[str] = (),
-) -> tuple[bytes, str, bool]:
-    """A picture for a story whose own photos all failed. Returns (photo, source, logo_is_the_photo).
-    Never fails: topic photos and the company's site first, then its logo on a card, then its name."""
-    from newsroom.snapchat.suggest import more_photo_urls
-
-    quoted = _QUOTED.findall(headline)
-    topic = name or (quoted[0] if quoted else "") or headline
-    urls = [u for u in more_photo_urls(topic, http, skip) + site_photo_urls(domain, http) if u not in skip]
-    got = best_photo(urls, http, max_upscale, reject=partial(reject, story_only=True))
-    if got is not None:
-        log.info("snap.agent.topic_photo", topic=topic[:80], url=got[1][:200])
-        return got[0], got[1], False
-    if logo is not None:
-        try:
-            log.info("snap.agent.logo_card", topic=topic[:80])
-            return logo_card(logo), "logo-card", True
-        except OSError as exc:
-            log.info("snap.agent.logo_card_failed", error=str(exc)[:200])
-    log.info("snap.agent.name_card", topic=topic[:80])
-    return name_card(topic), "name-card", False
-
-
 def with_poster(poster: bytes) -> bytes:
     """The official poster alone as the post's photo (Razan, 19 Dec 2026: never on top of another photo,
     where it hid a face). It is shown whole, low in the photo area, over a blurred copy of itself, so
@@ -1215,30 +1000,6 @@ def with_poster(poster: bytes) -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=90)
     return overlay_card(buf.getvalue(), poster)
-
-
-def lowered_photo(
-    urls: Sequence[str], http: httpx.Client, reject: Callable[[bytes], bool] | None = None
-) -> tuple[bytes, str] | None:
-    """The link's own picture shown whole, low, over a blur of itself, for when it was turned down only
-    because of text in the top band. The story's own photos beat any searched picture (Razan, 20 Dec
-    2026: «صار يحط صور مالها علاقة مع اننا حاطين له الخبر بصور»)."""
-    for u in urls[:8]:
-        for v in bigger_variants(u):
-            try:
-                resp = http.get(v, headers=BROWSER_HEADERS)
-                if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image"):
-                    continue
-                img = Image.open(io.BytesIO(resp.content))
-                if min(img.size) < 400:
-                    continue
-                photo = with_poster(resp.content)
-            except (httpx.HTTPError, OSError):
-                continue
-            if reject is not None and reject(photo):
-                break
-            return photo, v
-    return None
 
 
 # ── The run ─────────────────────────────────────────────────────────────────────────────────────────
@@ -1267,9 +1028,32 @@ def publisher(item: RawItemIn) -> str:
     return item.source_key
 
 
+def design_rebrand(
+    designer: Designer, brief: Brief, photo_urls: Sequence[str], deps: AgentDeps, session: Session
+) -> Designed:
+    """The new-identity template. When the two logos can't be shown whole and clean, the story still goes out
+    (missing a big rebrand is worse), with the name on a card and a note asking the team for both logos: never
+    a distorted logo (rule 31), and never the company's logo alone, which may be the old one."""
+    from newsroom.snapchat.designer import NOTE_REBRAND, Designed
+    from newsroom.snapchat.rebrand import RebrandError, rebrand_photo
+
+    try:
+        photo, _ = prepare_photo(rebrand_photo(photo_urls, deps.http, deps.llm, session))
+        approved = designer.approve_rebrand(brief, photo)
+    except (RebrandError, PhotoError) as exc:
+        log.info("snap.agent.no_rebrand_logos", headline=brief.headline[:80], error=str(exc)[:200])
+        approved = None
+    if approved is not None:
+        return Designed(approved, photo_urls[0] if photo_urls else "", None, "", 1)
+    card = designer.fallback(brief, None, 1)
+    return Designed(card.photo, card.photo_url, None, NOTE_REBRAND, 1)
+
+
 def prepare_posts(
     session: Session, config: Config, opts: AgentOpts, deps: AgentDeps, slot: str, today: date
 ) -> list[Prepared]:
+    from newsroom.snapchat.designer import Brief, Designer
+
     count = opts.posts_per_slot.get(slot, 9)
     since = deps.now() - timedelta(hours=opts.lookback_hours)
     collected = collect_all(deps.collectors, since)
@@ -1296,6 +1080,7 @@ def prepare_posts(
         run_id=None,
     )
     by_ref = {c.ref: c.item for c in cands}
+    designer = Designer(deps.llm, session, deps.http, max_upscale=opts.max_photo_upscale)
     out: list[Prepared] = []
     for pick in selection.picks:
         if len(out) >= count:
@@ -1322,108 +1107,44 @@ def prepare_posts(
         except Exception as exc:  # noqa: BLE001
             log.info("snap.agent.page_failed", ref=pick.ref, error=str(exc)[:200])
             continue
-        searched: list[str] | None = None
-
-        def more_photos(
-            pick: SnapPick = pick, item: RawItemIn = item, skip: list[str] = photo_urls
-        ) -> list[str]:
-            """Photos from other articles about the same story (Bing News), searched once and only when
-            the link's own photos fail: a story is not dropped for its first photo (Razan, 21 Dec 2026:
-            5 posts at 18:00 against a 15-a-day minimum)."""
-            nonlocal searched
-            if searched is None:
-                from newsroom.snapchat.suggest import more_photo_urls
-
-                searched = more_photo_urls(pick.title_work or item.title or pick.headline, deps.http, skip)
-            return searched
-
-        poster: tuple[bytes, str] | None = None
-        if pick.title_work:
-            poster = find_poster(photo_urls, pick.title_work, deps.http, deps.llm, session)
-            if poster is None:
-                poster = find_poster(more_photos(), pick.title_work, deps.http, deps.llm, session)
-            if poster is None:  # a film/show post must show its real poster (Razan, 19 Dec 2026)
-                log.info("snap.agent.no_poster", ref=pick.ref, title=pick.title_work)
-                continue
-        if pick.rebrand:  # Razan's rebrand template, with the source's own logos (19 Dec 2026)
-            from newsroom.snapchat.rebrand import RebrandError, rebrand_photo
-
-            try:
-                rebrand = rebrand_photo(photo_urls, deps.http, deps.llm, session)
-                photo, _ = prepare_photo(rebrand)
-            except (RebrandError, PhotoError) as exc:
-                log.info("snap.agent.no_rebrand_logos", ref=pick.ref, error=str(exc)[:200])
-                continue
-            out.append(
-                Prepared(
-                    post=OutgoingPost(
-                        headline=pick.headline.strip(),
-                        caption=pick.caption.strip(),
-                        photo=photo,
-                        company_logo=None,  # the logos are the photo
-                        source=publisher(item),
-                        source_urls=[article],
-                    ),
-                    pick=pick,
-                    photo_url=photo_urls[0] if photo_urls else "",
-                    logo_found=True,
-                )
-            )
-            continue
-        got = (
-            None
-            if poster
-            else best_photo(
-                photo_urls,
-                deps.http,
-                opts.max_photo_upscale,
-                reject=partial(
-                    photo_rejected, deps.llm, session, headline=pick.headline, caption=pick.caption
-                ),
-            )
+        brief = Brief(
+            headline=pick.headline.strip(),
+            caption=pick.caption.strip(),
+            own_urls=photo_urls,
+            story=f"{item.title or ''}\n{item.body or ''}",
+            company=pick.company_name_en,
+            domain=pick.company_domain,
+            title_work=pick.title_work,
+            own_upscale=opts.max_photo_upscale,
         )
-        if poster is None and got is None:  # the link's own photo, moved below the top band
-            reject = partial(photo_rejected, deps.llm, session, headline=pick.headline, caption=pick.caption)
-            got = lowered_photo(photo_urls, deps.http, reject=reject)
-            if got is None:  # then photos of the same story from other articles
-                got = best_photo(
-                    more_photos(), deps.http, opts.max_photo_upscale, reject=partial(reject, story_only=True)
-                )
-            if got is not None:
-                log.info("snap.agent.fallback_photo", ref=pick.ref, url=got[1][:200])
-        logo = find_logo(pick, deps.library, deps.http, partial(logo_is, deps.llm, session))
-        if poster is not None:
-            photo, photo_url = with_poster(poster[0]), poster[1]
-        elif got is None:  # never drop a story for its photo (Razan, 21 Dec 2026; ADR A39)
-            photo, photo_url, logo_in_photo = last_resort_photo(
-                name=pick.company_name_en or pick.title_work,
-                domain=pick.company_domain,
-                headline=pick.headline,
-                http=deps.http,
-                reject=partial(
-                    photo_rejected, deps.llm, session, headline=pick.headline, caption=pick.caption
-                ),
-                logo=logo if pick.single_company else None,
-                max_upscale=opts.max_photo_upscale,
-                skip=photo_urls,
-            )
-            if logo_in_photo:
-                logo = None  # the logo is the picture; no second copy in the corner box
+        designed: Designed | None
+        if pick.rebrand:  # Razan's rebrand template, with the source's own logos (19 Dec 2026)
+            designed = design_rebrand(designer, brief, photo_urls, deps, session)
         else:
-            photo, photo_url = got
+            check = partial(logo_is, deps.llm, session, story=pick.headline)
+            brief.logo = find_logo(pick, deps.library, deps.http, check)
+            if pick.title_work:
+                designed = designer.design_poster(brief)
+                if designed is None:  # a film/show post must show its real poster (Razan, 19 Dec 2026)
+                    log.info("snap.agent.no_poster", ref=pick.ref, title=pick.title_work)
+                    continue
+            else:
+                designed = designer.design(brief)
+        logo = designed.logo
         out.append(
             Prepared(
                 post=OutgoingPost(
-                    headline=pick.headline.strip(),
-                    caption=pick.caption.strip(),
-                    photo=photo,
+                    headline=brief.headline,
+                    caption=brief.caption,
+                    photo=designed.photo,
                     company_logo=logo,
                     source=publisher(item),
                     source_urls=[article],
+                    note=designed.note,
                 ),
                 pick=pick,
-                photo_url=photo_url,
-                logo_found=logo is not None,
+                photo_url=designed.photo_url,
+                logo_found=logo is not None or pick.rebrand or designed.photo_url == "logo-card",
             )
         )
         log.info(
@@ -1431,6 +1152,8 @@ def prepare_posts(
             n=len(out),
             headline=pick.headline,
             logo=logo is not None,
+            attempts=designed.attempts,
+            needs_help=bool(designed.note),
             region=pick.region,
             kind=pick.kind,
         )

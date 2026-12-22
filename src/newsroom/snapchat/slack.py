@@ -519,10 +519,20 @@ class OutgoingPost:
     company_logo: bytes | None = None
     source: str = ""
     source_urls: list[str] = field(default_factory=list)
+    note: str = ""  # what the post still needs from the team, said in its thread (design agent, A42)
 
 
 def resolve_channel(override: str | None) -> str:
     return (override or load_settings().slack.channel).lstrip("#")
+
+
+def post_note(client: WebClient, channel: str, thread_ts: str, note: str) -> None:
+    """Tell the team, in the post's thread, what it still needs (e.g. a picture). The post is already out,
+    so a note that fails to send never stops the batch."""
+    try:
+        client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=note)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("snap.note_failed", ts=thread_ts, error=str(exc)[:200])
 
 
 def send_posts(
@@ -577,7 +587,7 @@ def send_posts(
         ]
         text, blocks = render_intro(send_date, slot, total)
         client.chat_postMessage(channel=channel, text=text, blocks=blocks, unfurl_links=False)
-        for row, png in zip(rows, pngs, strict=True):
+        for (p, _, _), row, png in zip(prepared, rows, pngs, strict=True):
             file_id, permalink = upload_png(client, png, row.headline)
             fallback, post_blocks = _post_blocks(row, file_id, permalink)
             resp = _with_file_retry(partial(_post_message, client, channel, fallback, post_blocks))
@@ -586,6 +596,8 @@ def send_posts(
             row.slack_file_id = file_id
             session.flush()
             log.info("snap.posted", position=row.position, ts=row.slack_ts)
+            if p.note:
+                post_note(client, row.slack_channel, row.slack_ts, p.note)
     return rows
 
 
@@ -648,6 +660,8 @@ def send_suggestion(
     row.slack_ts, row.slack_channel, row.slack_file_id = str(resp["ts"]), str(resp["channel"]), file_id
     session.flush()
     log.info("snap.suggestion_posted", row=row.id, user=user)
+    if post.note:
+        post_note(client, channel, thread_ts, post.note)
     return row
 
 

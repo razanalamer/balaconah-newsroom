@@ -24,13 +24,15 @@ from sqlalchemy.orm import Session
 
 from newsroom.config import Config
 from newsroom.snapchat import agent as ag
-from newsroom.snapchat.photos import UPLOAD_UPSCALE
+from newsroom.snapchat.designer import NOTE_REBRAND, UPLOAD_UPSCALE, Brief, Designed, Designer
 from newsroom.snapchat.slack import OutgoingPost
 
 log = structlog.get_logger()
 
 SLACK_LINK = re.compile(r"<(https?://[^>|\s]+)(?:\|[^>]*)?>")
 MAX_LINKS = 3
+MAX_ARTICLES = 10  # opened per photo search
+MAX_PER_ARTICLE = 4  # an article's first pictures; later ones belong to other stories
 
 
 class SuggestionError(Exception):
@@ -49,6 +51,11 @@ class SuggestionCopy(BaseModel):
     single_company: bool = Field(description="True when the story is about one company or brand.")
     company_name_en: str | None = Field(default=None, description="That company's usual Latin name, or null.")
     company_domain: str | None = Field(default=None, description="That company's website domain, or null.")
+    companies: list[ag.CompanyRef] = Field(
+        default_factory=list,
+        description="When the story is about 2-4 companies, authorities, brands or clubs: each of them, "
+        "in the order the copy names them, so all their logos show. Else empty.",
+    )
     rebrand: bool = Field(
         default=False,
         description="True when the story is a brand/organisation unveiling a new visual identity or logo.",
@@ -149,22 +156,60 @@ def more_photo_urls(
         feed.raise_for_status()
     except httpx.HTTPError:
         return []
+    thumbs = [unescape(u) for u in re.findall(r"<News:Image>([^<]+)</News:Image>", feed.text)]
     found: list[str] = []
-    found += re.findall(r"<News:Image>([^<]+)</News:Image>", feed.text)
     links = [bing_article_url(unescape(u)) for u in re.findall(r"<link>([^<]+)</link>", feed.text)]
-    for link in [u for u in links if "bing.com" not in httpx.URL(u).host][:articles]:
+    # Many news sites refuse the server or show no picture (Yahoo, MSN, USA Today), so articles are opened
+    # until ``articles`` of them gave a picture, not just the first few (Jay-Z, 22 Dec 2026).
+    gave = 0
+    for link in [u for u in links if "bing.com" not in httpx.URL(u).host][:MAX_ARTICLES]:
+        if gave >= articles:
+            break
         try:
             page = http.get(link, headers=ag.BROWSER_HEADERS)
             if page.status_code == 200 and not ag.is_opinion(page.text, str(page.url)):
-                found += ag.page_images(page.text, str(page.url))[: 1 if lead_only else None]
+                images = ag.page_images(page.text, str(page.url))[: 1 if lead_only else MAX_PER_ARTICLE]
+                gave += bool(images)
+                found += images
         except httpx.HTTPError:
             continue
     out: list[str] = []
-    for u in found:
-        u = unescape(u)
+    for u in [unescape(f) for f in found] + [t for t in thumbs if not _bing_thumb(t)]:
         if u.startswith("http") and u not in out and u not in skip:
             out.append(u)
     log.info("snap.suggest.more_photos", query=query[:80], found=len(out))
+    return out
+
+
+def _bing_thumb(url: str) -> bool:
+    """Bing's own copies are at most 700 px wide: never sharp enough, they only use up the tries."""
+    return httpx.URL(url).host.endswith("bing.com") and "/th" in url
+
+
+def commons_photo_urls(query: str, http: httpx.Client) -> list[str]:
+    """Photos from Wikimedia Commons (free): places, buildings, well-known people and brands, usually large
+    and without another outlet's logo."""
+    if not query.strip():
+        return []
+    params: dict[str, str | int] = {
+        "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 8,
+        "gsrsearch": f"{query} filetype:bitmap", "prop": "imageinfo", "iiprop": "url|size|mime",
+        "iiurlwidth": 1920,
+    }  # fmt: skip
+    try:
+        resp = http.get("https://commons.wikimedia.org/w/api.php", params=params, headers=ag.WIKI_HEADERS)
+        resp.raise_for_status()
+        pages = (resp.json().get("query") or {}).get("pages") or {}
+    except (httpx.HTTPError, ValueError) as exc:
+        log.info("snap.suggest.commons_failed", query=query[:80], error=str(exc)[:120])
+        return []
+    out: list[str] = []
+    for page in sorted(pages.values(), key=lambda p: p.get("index", 0)):
+        info = (page.get("imageinfo") or [{}])[0]
+        big = info.get("width", 0) >= 1000 and info.get("height", 0) >= 700
+        if big and info.get("mime") == "image/jpeg":
+            out.append(info.get("thumburl") or info["url"])
+    log.info("snap.suggest.commons_photos", query=query[:80], found=len(out))
     return out
 
 
@@ -187,7 +232,7 @@ def named_photo_urls(query: str, http: httpx.Client, skip: Sequence[str] = ()) -
     out: list[str] = []
     for group in zip(*_padded(lists), strict=True):
         for u in group:
-            if u and u not in out and not (httpx.URL(u).host.endswith("bing.com") and "/th" in u):
+            if u and u not in out and not _bing_thumb(u):
                 out.append(u)
     log.info("snap.suggest.named_photos", query=query[:80], found=len(out))
     return out
@@ -197,40 +242,6 @@ def _padded(lists: list[list[str]]) -> list[list[str]]:
     """The lists made the same length (with empty strings), so they can be taken in turn."""
     n = max((len(x) for x in lists), default=0)
     return [x + [""] * (n - len(x)) for x in lists]
-
-
-def find_photo(
-    session: Session, opts: ag.AgentOpts, deps: ag.AgentDeps, src: Source, copy: SuggestionCopy
-) -> tuple[bytes, str] | None:
-    """The post's photo: the work's poster or book cover when the story is about one, else the best photo
-    from the link, else from other articles about the same story. None when all of those fail (the caller
-    then falls back to ``last_resort_photo``)."""
-    reject = partial(ag.photo_rejected, deps.llm, session, headline=copy.headline, caption=copy.caption)
-    extra: list[str] | None = None
-
-    def more() -> list[str]:
-        nonlocal extra
-        if extra is None:
-            extra = more_photo_urls(
-                copy.search_query or copy.title_work or copy.headline, deps.http, src.photo_urls
-            )
-        return extra
-
-    if copy.title_work:
-        for urls in (src.photo_urls, more()):
-            poster = ag.find_poster(urls, copy.title_work, deps.http, deps.llm, session, upright_only=False)
-            if poster is not None:
-                return ag.with_poster(poster[0]), poster[1]
-    # The link's own photos come first and are always upscaled when small (Razan, 21 Dec 2026). A tweet's
-    # own picture is the story's official image, so people in it are not a reason to refuse it.
-    own = partial(reject, own_photo=src.is_tweet)
-    got = ag.best_photo(src.photo_urls, deps.http, UPLOAD_UPSCALE, reject=own)
-    if got is None:  # the link's own photo, moved below the top band, before any searched picture
-        got = ag.lowered_photo(src.photo_urls, deps.http, reject=own)
-    if got is None:
-        searched = partial(reject, story_only=True)
-        got = ag.best_photo(more(), deps.http, opts.max_photo_upscale, reject=searched)
-    return got
 
 
 @dataclass
@@ -266,6 +277,21 @@ def prepare_suggestion(
             "لم أستطع معرفة الخبر من هذا الرابط (غالبًا مقال على X لا يظهر نصه). "
             "اكتب الخبر في رد هنا بجملة، أو أرسل رابطه من موقع آخر."
         )
+    source = src.author and f"حساب {src.author} على «X»" or ag._registrable(httpx.URL(src.url).host) or ""
+    designer = Designer(deps.llm, session, deps.http, max_upscale=opts.max_photo_upscale)
+    brief = Brief(
+        headline=copy.headline.strip(),
+        caption=copy.caption.strip(),
+        own_urls=src.photo_urls,
+        story=f"{src.title}\n{src.text}",
+        company=copy.company_name_en,
+        domain=copy.company_domain,
+        title_work=copy.title_work,
+        upright_posters=False,
+        official=src.is_tweet,  # a tweet's own picture is the story's official image (Razan, 21 Dec 2026)
+        own_upscale=UPLOAD_UPSCALE,
+        search=copy.search_query,
+    )
     if copy.rebrand:  # Razan's rebrand template with the source's own logos, never other photos
         from newsroom.snapchat.photos import PhotoError, prepare_photo
         from newsroom.snapchat.rebrand import RebrandError, rebrand_photo
@@ -276,18 +302,29 @@ def prepare_suggestion(
             raise SuggestionError(
                 f"هذا خبر هوية جديدة، و{exc} أرسل رابطًا فيه صورة الشعارين، أو أرفق صورتهما."
             ) from exc
-        post = OutgoingPost(
-            headline=copy.headline.strip(),
-            caption=copy.caption.strip(),
-            photo=photo,
-            company_logo=None,
-            source=src.author
-            and f"حساب {src.author} على «X»"
-            or ag._registrable(httpx.URL(src.url).host)
-            or "",
-            source_urls=[url],
-        )
-        return SuggestedPost(post, copy, src.photo_urls[0] if src.photo_urls else "")
+        approved = designer.approve_rebrand(brief, photo)
+        if approved is None:
+            raise SuggestionError(NOTE_REBRAND)
+        designed = Designed(approved, src.photo_urls[0] if src.photo_urls else "", None)
+    else:
+        designed = design_story(designer, brief, session, deps, src, copy)
+    post = OutgoingPost(
+        headline=brief.headline,
+        caption=brief.caption,
+        photo=designed.photo,
+        company_logo=designed.logo,
+        source=source,
+        source_urls=[url],
+        note=designed.note,
+    )
+    return SuggestedPost(post, copy, designed.photo_url)
+
+
+def design_story(
+    designer: Designer, brief: Brief, session: Session, deps: ag.AgentDeps, src: Source, copy: SuggestionCopy
+) -> Designed:
+    """The design agent's picture for an ordinary suggestion: the work's poster or cover when the story is
+    about one, else the best of the link's own pictures and the searched ones."""
     pick = ag.SnapPick(
         ref=0,
         headline=copy.headline,
@@ -295,42 +332,21 @@ def prepare_suggestion(
         region="saudi",
         kind="business",
         single_company=copy.single_company,
+        companies=copy.companies,
         company_name_en=copy.company_name_en,
         company_domain=copy.company_domain,
     )
-    logo = ag.find_logo(pick, deps.library, deps.http, partial(ag.logo_is, deps.llm, session))
-    got = find_photo(session, opts, deps, src, copy)
-    if got is None:  # never «لم أجد»: any picture related to the topic, else the logo, else the name
-        photo, photo_url, logo_in_photo = ag.last_resort_photo(
-            name=copy.company_name_en or copy.title_work,
-            domain=copy.company_domain,
-            headline=copy.headline,
-            http=deps.http,
-            reject=partial(
-                ag.photo_rejected, deps.llm, session, headline=copy.headline, caption=copy.caption
-            ),
-            logo=logo if copy.single_company else None,
-            max_upscale=opts.max_photo_upscale,
-            skip=src.photo_urls,
-        )
-        if logo_in_photo:
-            logo = None
-    else:
-        photo, photo_url = got
+    check = partial(ag.logo_is, deps.llm, session, story=pick.headline)
+    brief.logo = ag.find_logo(pick, deps.library, deps.http, check)
+    if copy.title_work:
+        poster = designer.design_poster(brief)
+        if poster is not None:
+            return poster
     if src.is_tweet and copy.embed_tweet and not copy.title_work:
-        from newsroom.snapchat.embeds import overlay_card, tweet_card
+        from newsroom.snapchat import embeds
 
         try:
-            photo = overlay_card(photo, tweet_card(url))
+            brief.tweet_card = embeds.tweet_card(src.url)
         except Exception as exc:  # noqa: BLE001 - the post still works with the photo alone
             log.warning("snap.suggest.no_tweet_card", error=str(exc)[:200])
-    source = src.author and f"حساب {src.author} على «X»" or ag._registrable(httpx.URL(src.url).host) or ""
-    post = OutgoingPost(
-        headline=copy.headline.strip(),
-        caption=copy.caption.strip(),
-        photo=photo,
-        company_logo=logo,
-        source=source,
-        source_urls=[url],
-    )
-    return SuggestedPost(post, copy, photo_url)
+    return designer.design(brief)

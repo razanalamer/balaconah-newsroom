@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import io
 from collections.abc import Callable, Sequence
-from functools import partial
 from typing import Any, Literal
 
 import httpx
@@ -23,25 +22,18 @@ from sqlalchemy.orm import Session
 from newsroom.config import Config
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
+from newsroom.snapchat.designer import CARD_MAX_H, CARD_MAX_W, NOTE_REBRAND, Brief, Designer
 from newsroom.snapchat.photos import (
     PHOTO_H,
     PHOTO_W,
     UPLOAD_UPSCALE,
     PhotoError,
-    bands_needed,
-    fit_photo,
-    looks_same,
+    mark_framed,
     plain_background,
     prepare_photo,
 )
 
 log = structlog.get_logger()
-
-
-# "Show it whole" may add at most this much plain padding; beyond it the picture is enlarged on its own
-# plain background (a graphic) or replaced (a photo). Razan, 22 Dec 2026: «يضيف حواف» looks bad.
-MAX_BANDS = 0.08
-CARD_MAX_W, CARD_MAX_H = 960, 760
 
 
 class RevisionPlan(BaseModel):
@@ -203,44 +195,44 @@ def revise_post(
     if not plan.is_edit_request:
         return plan
     remember_first_version(row)
+    if plan.drop_logo:
+        row.company_logo = None
+    elif (
+        plan.logo_company and row.company_logo is None and plan.photo != "first"
+    ):  # before the design, so the review sees it
+        row.company_logo = ag.logo_for(plan.logo_company, plan.logo_domain or None, deps.library, deps.http)
+        if row.company_logo is None:
+            raise RevisionError(f"لم أجد شعار «{plan.logo_company}». ارفع الشعار من «تعديل».")
     if plan.photo == "whole":
         if row.photo is None:
             raise RevisionError("انتهت مدة حفظ الصورة الأصلية لهذا المنشور. ارفع الصورة من «تعديل».")
-        if bands_needed(row.photo) <= MAX_BANDS:
-            row.photo, _ = prepare_photo(fit_photo(row.photo), max_upscale=opts.max_photo_upscale)
-        elif plain_background(row.photo):  # logos or a graphic on a plain colour: enlarge it on that colour
-            row.photo = ag.logo_card(row.photo, max_w=CARD_MAX_W, max_h=CARD_MAX_H)
-        else:
-            # A real photo that cannot fill the frame whole: never pad it with bands, find another picture
-            # whose subject fits (Razan, 22 Dec 2026, on the Riyadh Club post's blue bars).
+        if plain_background(row.photo):  # logos or a graphic on a plain colour: enlarge it on that colour
+            row.photo = mark_framed(ag.logo_card(row.photo, max_w=CARD_MAX_W, max_h=CARD_MAX_H))
+        else:  # never pad a photo with bands (Razan, 22 Dec 2026): another crop, or another picture
             plan.photo_wish = (
                 plan.photo_wish or "the story's subject shown whole, with no sign or logo cut off"
             )
             row.photo = other_photo(session, deps, row, plan)
     elif plan.photo == "before_after":
         row.photo = rebrand_from_source(session, deps, row)
-        plan.drop_logo = True
+        row.company_logo = None
     elif plan.photo == "attached":
         # a picture attached earlier in the thread counts too (Muath, 22 Dec 2026: «خليها بالنص» after an
         # attached picture got «لم أجد صورة مرفقة»)
         image = attached[0] if attached else earlier_image()
         if image is None:
             raise RevisionError("لم أجد صورة مرفقة في الثريد. أرفق الصورة مع ردّك.")
-        row.photo = team_picture(image)
+        brief = Brief(headline=plan.headline, caption=plan.caption, logo=row.company_logo, official=True)
+        row.photo = Designer(deps.llm, session, deps.http).place(
+            brief, image, whole=mark_framed(team_picture(image))
+        )
     elif plan.photo == "first":
         if row.first_photo is None:
             raise RevisionError("لم تُحفظ النسخة الأولى من هذا المنشور. ارفع الصورة التي تريدها من «تعديل».")
         row.photo, row.company_logo = row.first_photo, row.first_logo
         plan.headline, plan.caption = row.first_headline or plan.headline, row.first_caption or plan.caption
-        plan.drop_logo, plan.logo_company = False, ""
     elif plan.photo == "other":
         row.photo = other_photo(session, deps, row, plan)
-    if plan.drop_logo:
-        row.company_logo = None
-    elif plan.logo_company and row.company_logo is None:
-        row.company_logo = ag.logo_for(plan.logo_company, plan.logo_domain or None, deps.library, deps.http)
-        if row.company_logo is None:
-            raise RevisionError(f"لم أجد شعار «{plan.logo_company}». ارفع الشعار من «تعديل».")
     row.headline, row.caption = plan.headline.strip(), plan.caption.strip()
     return plan
 
@@ -260,64 +252,44 @@ def rebrand_from_source(session: Session, deps: ag.AgentDeps, row: SnapPostRow) 
         raise RevisionError("تعذّر فتح مصدر الخبر لآخذ منه الشعارين.") from exc
     except (RebrandError, PhotoError) as exc:
         raise RevisionError(f"{exc} أرسل صورة فيها الشعاران القديم والجديد كما هما من «تعديل».") from exc
-    return photo
+    approved = Designer(deps.llm, session, deps.http).approve_rebrand(
+        Brief(headline=row.headline, caption=row.caption), photo
+    )
+    if approved is None:
+        raise RevisionError(NOTE_REBRAND)
+    return approved
 
 
 def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: RevisionPlan) -> bytes:
-    from newsroom.snapchat.suggest import read_source
+    """Another picture for the post, chosen by the design agent; for photo "whole", the same picture cropped
+    differently is welcome too, as long as something changes."""
+    from newsroom.snapchat.suggest import Source, read_source
 
-    if not row.source_urls:
-        raise RevisionError("لا أعرف مصدر هذا الخبر لأبحث عن صورة أخرى. ارفع الصورة من «تعديل».")
-    try:
-        src = read_source(row.source_urls[0], deps.http)
-    except httpx.HTTPError as exc:
-        raise RevisionError("تعذّر فتح مصدر الخبر لأبحث عن صورة أخرى. ارفع الصورة من «تعديل».") from exc
-    check = partial(
-        ag.photo_rejected,
-        deps.llm,
-        session,
-        headline=plan.headline,
-        caption=plan.caption,
-        no_text_anywhere=plan.no_text,
+    src = Source("", "", "")
+    if row.source_urls:
+        try:
+            src = read_source(row.source_urls[0], deps.http)
+        except httpx.HTTPError as exc:  # the web search still works without the source
+            log.info("snap.revise.source_unreadable", error=str(exc)[:200])
+    brief = Brief(
+        headline=plan.headline.strip(),
+        caption=plan.caption.strip(),
+        own_urls=src.photo_urls,
+        story=f"{src.title}\n{src.text}",
+        logo=row.company_logo,
+        official=src.is_tweet,
+        own_upscale=UPLOAD_UPSCALE,
         wish=plan.photo_wish,
+        search=plan.search_query,
+        no_text=plan.no_text,
+        avoid=row.photo if plan.photo == "other" else None,
+        keep_out=row.photo,
     )
-    current = row.photo
-
-    def reject(photo: bytes, story_only: bool = False, own_photo: bool = False) -> bool:
-        # another copy of the same picture (other size or crop) is not "another photo"
-        return (current is not None and looks_same(photo, current)) or check(
-            photo, story_only=story_only, own_photo=own_photo
-        )
-
-    own = partial(reject, own_photo=src.is_tweet)
-    got = ag.best_photo(src.photo_urls, deps.http, UPLOAD_UPSCALE, reject=own)
-    if got is None:  # the source's own photo, moved below the top band (Razan, 20 Dec 2026)
-        got = ag.lowered_photo(src.photo_urls, deps.http, reject=own)
-    if got is None and plan.search_query.strip():  # the picture the team named, searched by name
-        from newsroom.snapchat.suggest import named_photo_urls
-
-        named = named_photo_urls(plan.search_query, deps.http, src.photo_urls)
-        got = ag.best_photo(named, deps.http, 2.0, reject=partial(reject, story_only=True))
-    if got is None:  # search other articles about the story (Muath, 20 Dec 2026: «دور أنت»)
-        from newsroom.snapchat.suggest import more_photo_urls
-
-        more = more_photo_urls(plan.search_query or plan.headline, deps.http, src.photo_urls)
-        got = ag.best_photo(more, deps.http, 2.0, reject=partial(reject, story_only=True))
-    if got is None:  # never «لم أجد» (Razan, 21 Dec 2026): any related picture, else the logo, else the name
-        photo, _, logo_in_photo = ag.last_resort_photo(
-            name=None,
-            domain=None,
-            headline=plan.headline,
-            http=deps.http,
-            reject=reject,
-            logo=row.company_logo,
-            max_upscale=2.0,
-            skip=src.photo_urls,
-        )
-        if logo_in_photo:
-            row.company_logo = None  # the logo is the picture now; no second copy in the corner
-        return photo
-    return got[0]
+    designed = Designer(deps.llm, session, deps.http).design(brief)
+    row.company_logo = designed.logo
+    if designed.note:  # say plainly what is still missing, never that the picture was changed as asked
+        plan.reply = designed.note
+    return designed.photo
 
 
 def team_picture(image: bytes) -> bytes:
@@ -325,8 +297,6 @@ def team_picture(image: bytes) -> bytes:
     sign was cut when the wide photo filled the frame). A picture that nearly fits fills the frame; logos or
     a graphic on a plain colour are enlarged on that colour; a wide photo is shown whole over a blur of
     itself, never padded with solid bands."""
-    if bands_needed(image) <= MAX_BANDS:
-        return prepare_photo(image, max_upscale=UPLOAD_UPSCALE)[0]
     if plain_background(image):
         return ag.logo_card(image, max_w=CARD_MAX_W, max_h=CARD_MAX_H)
     shown = Image.open(io.BytesIO(ag.with_poster(image))).convert("RGB")

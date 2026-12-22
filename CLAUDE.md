@@ -8,7 +8,7 @@ The Balaconah Agentic Newsroom: a Python pipeline that monitors the marketing an
 
 ## Architecture rules (do not break without an ADR in docs/decisions.md)
 
-- **One orchestrator, four agents.** Editor-in-Chief orchestrates; Reporter, Trend Analyst, Editor, Content Strategist are specialists. Do not add agents or let agents call each other.
+- **One orchestrator, four agents.** Editor-in-Chief orchestrates; Reporter, Trend Analyst, Editor, Content Strategist are specialists. Do not add agents or let agents call each other. The Snapchat track has its own editor and design agent (A24, A42), outside the briefing pipeline.
 - **The database is the only channel between agents** (blackboard pattern). An agent reads rows for its `run_id`, writes rows back, and returns a small typed summary to the orchestrator.
 - **Every agent output is a Pydantic model** validated through Anthropic structured outputs (`output_config.format` / `client.messages.parse`). Never parse free text.
 - **Deterministic work stays in Python.** Fetching, deduplication, counting, velocity maths and Slack formatting are code, not LLM calls. Use Claude for judgement: relevance, clustering, evaluation, recommendations, writing.

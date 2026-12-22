@@ -224,6 +224,7 @@ def snap_send(
             company_logo=_load_bytes(e["logo"], posts.parent) if e.get("logo") else None,
             source=e.get("source", ""),
             source_urls=list(e.get("source_urls", [])),
+            note=e.get("note", ""),
         )
         for e in entries
     ]
@@ -317,6 +318,8 @@ def snap_prepare(
             "source": p.post.source,
             "source_urls": list(p.post.source_urls),
         }
+        if p.post.note:
+            entry["note"] = p.post.note
         if p.post.company_logo:
             (out / "src" / f"{n:02d}-logo.png").write_bytes(p.post.company_logo)
             entry["logo"] = f"src/{n:02d}-logo.png"

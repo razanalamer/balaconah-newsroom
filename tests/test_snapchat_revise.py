@@ -14,9 +14,10 @@ from newsroom.config import load_config
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat import revise as rv
-from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP, before_after, fit_photo
+from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP, before_after
 from newsroom.snapchat.rebrand import BG, RebrandLayout
 from newsroom.snapchat.server import edit_reply, is_praise
+from tests.snap_design import answer
 
 
 def jpeg(w: int, h: int, colour: tuple[int, int, int] = (5, 10, 60)) -> bytes:
@@ -45,17 +46,6 @@ def test_only_peoples_replies_in_threads_of_the_channel_count() -> None:
     assert not edit_reply(reply | {"text": " "}, "C1")
 
 
-def test_fit_photo_shows_the_whole_picture_with_a_plain_top() -> None:
-    wide = jpeg(1200, 675)
-    out = Image.open(io.BytesIO(fit_photo(wide))).convert("RGB")
-    assert abs(out.width / out.height - PHOTO_W / PHOTO_H) < 0.01
-    assert out.width == 1200  # nothing cropped from the sides
-    band = round((SNAP_SAFE_TOP + 40) / PHOTO_H * out.height)
-    top = out.crop((0, 0, out.width, band))
-    lo, hi = top.convert("L").getextrema()
-    assert hi - lo < 12  # only the picture's own background colour under Snapchat's buttons
-
-
 class FakeLLM:
     def __init__(self, plan: rv.RevisionPlan) -> None:
         self.plan = plan
@@ -64,6 +54,8 @@ class FakeLLM:
     def parse(
         self, *, agent: str, system: Any, user: Any, output_model: Any, session: Any, run_id: Any
     ) -> Any:
+        if agent == "snapchat_designer":
+            return answer({"output_model": output_model, "user": user})
         assert agent == "snapchat_editor" and output_model is rv.RevisionPlan
         assert rv.REVISE_RULES in system
         self.user = user
@@ -81,20 +73,6 @@ def row() -> SnapPostRow:
         headline="قديم", caption="نص",
         source_urls=["https://x.com/a/status/1"], template="beige", photo=jpeg(1200, 675),
     )  # fmt: skip
-
-
-def test_reply_asking_for_the_whole_picture_refits_it() -> None:
-    plan = rv.RevisionPlan(
-        is_edit_request=True, headline="قديم", caption="نص", photo="whole", reply="أظهرت الصورة كاملة"
-    )
-    r = row()
-    before = r.photo
-    d = deps(plan)
-    got = rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "عدل الصورة، الشعارات مو واضحة")  # type: ignore[arg-type]
-    assert got.is_edit_request and r.photo != before
-    assert "عدل الصورة" in d.llm.user and "قديم" in d.llm.user  # type: ignore[attr-defined]
-    img = Image.open(io.BytesIO(r.photo or b""))
-    assert abs(img.width / img.height - PHOTO_W / PHOTO_H) < 0.01
 
 
 def test_chat_in_a_thread_changes_nothing() -> None:
@@ -229,27 +207,6 @@ def test_another_photo_is_never_a_copy_of_the_current_one() -> None:
     assert not looks_same(current, buf.getvalue())
 
 
-def test_no_text_request_rejects_text_anywhere_on_the_photo() -> None:
-    class LLM:
-        def parse(self, **kw: Any) -> Any:
-            return ag.PhotoCheck(has_text=False, unnamed_person=False, text_overlay=True)
-
-    photo = jpeg(1600, 1700)
-    assert not ag.photo_rejected(LLM(), None, photo, headline="h", caption="c")  # type: ignore[arg-type]
-    assert ag.photo_rejected(LLM(), None, photo, headline="h", caption="c", no_text_anywhere=True)  # type: ignore[arg-type]
-
-
-def test_a_photo_that_does_not_show_what_the_team_asked_for_is_rejected() -> None:
-    class LLM:
-        def parse(self, **kw: Any) -> Any:
-            assert "Al-Muhaidib" in kw["user"][-1]["text"]
-            return ag.PhotoCheck(has_text=False, unnamed_person=False, matches_wish=False)
-
-    photo = jpeg(1600, 1700)
-    wish = "a portrait of Abdulhamid Al-Muhaidib alone"
-    assert ag.photo_rejected(LLM(), None, photo, headline="h", caption="c", wish=wish)  # type: ignore[arg-type]
-
-
 def test_asking_for_the_logo_adds_it_when_the_post_has_none() -> None:
     plan = rv.RevisionPlan(
         is_edit_request=True, headline="قديم", caption="نص", photo="keep", reply="تم",
@@ -368,10 +325,10 @@ def test_logos_on_a_plain_background_are_enlarged_not_padded() -> None:
 
 def test_a_wide_team_photo_is_shown_whole_not_cropped_or_padded() -> None:
     """Razan, 22 Dec 2026: the Riyadh Club sign was cut, then padded with solid blue bands."""
-    from newsroom.snapchat.photos import bands_needed, plain_background
+    from newsroom.snapchat.photos import plain_background
 
     data = wide_photo()
-    assert bands_needed(data) > rv.MAX_BANDS and not plain_background(data)
+    assert not plain_background(data)
     out = Image.open(io.BytesIO(rv.team_picture(data))).convert("RGB")
     assert out.size == (PHOTO_W, PHOTO_H)
     row_y = [
