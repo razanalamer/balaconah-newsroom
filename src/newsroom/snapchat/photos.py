@@ -161,6 +161,29 @@ def fit_photo(data: bytes) -> bytes:
     return out.getvalue()
 
 
+def plain_background(data: bytes, tolerance: int = 24, share: float = 0.9) -> bool:
+    """True for a graphic on a plain background (logos side by side, a poster on white): most of its edge
+    is one colour. Such a picture is shown whole by enlarging its content on that colour, not by padding
+    it with bands (Razan, 22 Dec 2026)."""
+    img = Image.open(io.BytesIO(data)).convert("RGB")
+    colour = _edge_colour(img)
+    w, h = img.size
+    px = img.load()
+    assert px is not None
+    edge: list[tuple[int, int, int]] = [px[x, y] for x in range(0, w, max(1, w // 40)) for y in (0, h - 1)]  # type: ignore[misc]
+    edge += [px[x, y] for y in range(0, h, max(1, h // 40)) for x in (0, w - 1)]  # type: ignore[misc]
+    close = sum(1 for c in edge if max(abs(c[i] - colour[i]) for i in range(3)) <= tolerance)
+    return close >= share * len(edge)
+
+
+def bands_needed(data: bytes) -> float:
+    """How much of the photo area ``fit_photo`` would fill with padding to show this picture whole."""
+    with Image.open(io.BytesIO(data)) as img:
+        w, h = img.size
+    aspect = PHOTO_W / PHOTO_H
+    return 1 - (w / h) / aspect if w / h < aspect else 1 - aspect / (w / h)
+
+
 def _edge_colour(img: Image.Image) -> tuple[int, int, int]:
     w, h = img.size
     px = img.load()
@@ -259,7 +282,8 @@ def preview_jpeg(photo: bytes, side: int = 768) -> bytes:
 
 # A row of logos for a story about several companies or clubs (Razan, 19 Dec 2026): one white tile per
 # logo, each the height of the single-logo tile, side by side from the photo's bottom-left corner.
-ROW_CELL_W, ROW_CELL_H, ROW_SCALE = 200, 130, 2
+# Tiles grew to 260x150 on 22 Dec 2026 (Razan: with more than one brand, both logos should be bigger).
+ROW_CELL_W, ROW_CELL_H, ROW_SCALE = 260, 150, 2
 LOGO_ROW_KEY = "balaconah-logo-row"
 
 
@@ -273,7 +297,7 @@ def logo_row(logos: list[bytes]) -> bytes:
     from PIL import PngImagePlugin
 
     cw, ch = ROW_CELL_W * ROW_SCALE, ROW_CELL_H * ROW_SCALE
-    pad_x, pad_y = 30 * ROW_SCALE, 22 * ROW_SCALE
+    pad_x, pad_y = 22 * ROW_SCALE, 18 * ROW_SCALE
     row = Image.new("RGB", (cw * len(logos), ch), (255, 255, 255))
     for i, data in enumerate(logos):
         img = Image.open(io.BytesIO(data)).convert("RGBA")
@@ -281,7 +305,7 @@ def logo_row(logos: list[bytes]) -> bytes:
         x = (len(logos) - 1 - i) * cw + (cw - img.width) // 2  # right to left, like the Arabic copy
         row.paste(img, (x, (ch - img.height) // 2), img)
         if i:
-            row.paste((220, 220, 218), (i * cw - 1, 28 * ROW_SCALE, i * cw + 1, ch - 28 * ROW_SCALE))
+            row.paste((220, 220, 218), (i * cw - 1, 30 * ROW_SCALE, i * cw + 1, ch - 30 * ROW_SCALE))
     meta = PngImagePlugin.PngInfo()
     meta.add_text(LOGO_ROW_KEY, str(len(logos)))
     out = io.BytesIO()
@@ -300,7 +324,12 @@ def logo_row_count(data: bytes) -> int:
 
 
 def prepare_logo(data: bytes) -> bytes:
-    """Trim the transparent or white margin around a logo so it fills its white box; returns PNG."""
+    """Trim the transparent or white margin around a logo so it fills its white box; returns PNG.
+
+    A ``logo_row`` is returned as it is: re-saving it dropped the count of its logos, so the template drew
+    two logos squeezed into one small box (AppLovin and Criteo, 22 Dec 2026)."""
+    if logo_row_count(data) > 1:
+        return data
     try:
         opened = Image.open(io.BytesIO(data))
         if opened.width * opened.height > MAX_PIXELS_UNREDUCED:

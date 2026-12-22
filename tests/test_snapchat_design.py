@@ -133,7 +133,7 @@ def test_logo_row_gets_a_wide_tile(tmp_path: Path) -> None:
     page = build_html(
         SnapPost(headline="خبر", published=date(2026, 12, 19), photo=photo, company_logo=row), "beige"
     )
-    assert 'class="co-logo row" style="width:600px"' in page
+    assert 'class="co-logo row" style="width:780px"' in page
 
 
 def test_short_latin_names_never_break_across_lines() -> None:

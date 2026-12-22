@@ -33,7 +33,7 @@ from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 import httpx
 import structlog
 import yaml
-from PIL import Image, ImageFilter, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -192,9 +192,10 @@ class PhotoCheck(BaseModel):
     )
     text_cut_off: bool = Field(
         default=False,
-        description="True if any writing in image 2 (a headline, slogan, sign, poster title, logo wordmark, "
-        "caption, screenshot) is cut off by the picture's edge or partly hidden, so readers cannot read it "
-        "whole. False when every piece of writing is fully visible, or there is none.",
+        description="True if any writing, logo, emblem, crest or sign in image 2 (a headline, slogan, "
+        "shop or club sign, poster title, logo wordmark, caption, screenshot) is cut off by the picture's "
+        "edge or partly hidden, so readers cannot see it whole. False when every piece of writing and "
+        "every logo is fully visible, or there is none.",
     )
     about_story: bool = Field(
         default=True,
@@ -203,6 +204,12 @@ class PhotoCheck(BaseModel):
         "subject is fine). False only for an unrelated picture or another brand's own ad or logo.",
     )
     immodest: bool = Field(default=False, description=IMMODEST_HELP)
+    poor_quality: bool = Field(
+        default=False,
+        description="True if image 2 is not a picture Balaconah would be proud of: blurry, pixelated, "
+        "visibly upscaled, heavily compressed, dull or amateurish, a screenshot of a web page, or mostly "
+        "empty. False for a sharp, well-composed, attractive picture.",
+    )
     other_brand: bool = Field(
         default=False,
         description="True if image 2 is dominated by the logo, product or ad of a brand the headline/caption "
@@ -550,8 +557,10 @@ PHOTO_CHECK_PROMPT = (
     "whom the headline/caption does not name? Readers must always know who is in the photo; a "
     "columnist's or author's byline picture on a story that is not about them counts as unnamed. "
     "Also: is any text added on top of image 2 (banners, captions, watermarks, cut-off thumbnail words)? "
-    "And is any writing in image 2 cut off by its edges or partly hidden? Balaconah never publishes a "
-    "picture whose words are not fully readable (Razan, 21 Dec 2026).\n"
+    "And is any writing, logo, emblem or sign in image 2 cut off by its edges or partly hidden? Balaconah "
+    "never publishes a picture whose words or logos are not whole (Razan, 21 and 22 Dec 2026).\n"
+    "And is image 2 poor (blurry, pixelated, upscaled, dull, amateurish, mostly empty)? Balaconah wants "
+    "attractive, high-quality pictures (Razan, 22 Dec 2026).\n"
     "And is image 2 unsuitable for a conservative Saudi audience (revealing clothing, intimacy, alcohol, "
     "nightclubs, gambling)? Balaconah's readers are Saudi; such a picture is never published.\n"
     "And is image 2 dominated by another brand's logo, product or ad, one the copy does not name? Readers "
@@ -637,10 +646,13 @@ def photo_rejected(
         log.info("snap.agent.immodest_photo", headline=headline[:80])
     if check.other_brand:
         log.info("snap.agent.other_brand_photo", headline=headline[:80])
+    if check.poor_quality:
+        log.info("snap.agent.poor_quality_photo", headline=headline[:80])
     return (
         check.has_text
         or check.immodest
         or check.other_brand
+        or check.poor_quality
         or check.text_cut_off
         or (check.unnamed_person and not own_photo)
         or (no_text_anywhere and check.text_overlay)
@@ -1059,9 +1071,11 @@ CARD_DARK = (28, 28, 30)
 _QUOTED = re.compile(r"«([^»]{2,40})»")
 
 
-def logo_card(logo: bytes) -> bytes:
+def logo_card(logo: bytes, max_w: int = 700, max_h: int = 380) -> bytes:
     """The company's own logo, whole and only scaled (never distorted), centred on a plain card below
-    Snapchat's top band. A logo drawn in white gets a dark card; an opaque logo keeps its own background."""
+    Snapchat's top band. A logo drawn in white gets a dark card; an opaque logo keeps its own background,
+    trimmed to its content first. With a bigger ``max_w``/``max_h`` it shows any graphic on a plain
+    background (two logos side by side) big and whole, instead of padding it with bands (22 Dec 2026)."""
     img = Image.open(io.BytesIO(logo)).convert("RGBA")
     alpha = img.getchannel("A")
     low = alpha.getextrema()[0]
@@ -1078,7 +1092,23 @@ def logo_card(logo: bytes) -> bytes:
         px = img.convert("RGB").getpixel((0, 0))
         if isinstance(px, tuple) and len(px) >= 3:
             bg = (int(px[0]), int(px[1]), int(px[2]))
-    scale = min(700 / img.width, 380 / img.height, 4.0)
+        flat = Image.new("RGB", img.size, bg)
+        # Only clear content counts (a faint background pattern does not), and the cut edges fade into
+        # the card's colour so no hard rectangle shows (Shura/KAU logos, 22 Dec 2026).
+        diff = ImageChops.difference(img.convert("RGB"), flat).convert("L")
+        box = diff.point(lambda v: 255 if v > 60 else 0).getbbox()
+        if box:
+            pad = 24
+            img = img.crop(
+                (
+                    max(0, box[0] - pad),
+                    max(0, box[1] - pad),
+                    min(img.width, box[2] + pad),
+                    min(img.height, box[3] + pad),
+                )
+            )
+            img.putalpha(_feathered(img.size, pad))
+    scale = min(max_w / img.width, max_h / img.height, 4.0)
     img = img.resize(
         (max(1, round(img.width * scale)), max(1, round(img.height * scale))), Image.Resampling.LANCZOS
     )
@@ -1088,6 +1118,15 @@ def logo_card(logo: bytes) -> bytes:
     out = io.BytesIO()
     canvas.save(out, format="JPEG", quality=95)
     return out.getvalue()
+
+
+def _feathered(size: tuple[int, int], edge: int) -> Image.Image:
+    """An alpha mask that is opaque inside and fades to clear over ``edge`` px at every side."""
+    w, h = size
+    mask = Image.new("L", size, 0)
+    inner = Image.new("L", (max(1, w - 2 * edge), max(1, h - 2 * edge)), 255)
+    mask.paste(inner, (edge, edge))
+    return mask.filter(ImageFilter.GaussianBlur(edge / 2))
 
 
 def name_card(name: str) -> bytes:

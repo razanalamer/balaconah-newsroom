@@ -8,12 +8,14 @@ another photo from the source), re-designs the post in place like «تعديل»
 
 from __future__ import annotations
 
+import io
 from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Any, Literal
 
 import httpx
 import structlog
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -21,9 +23,25 @@ from sqlalchemy.orm import Session
 from newsroom.config import Config
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
-from newsroom.snapchat.photos import UPLOAD_UPSCALE, PhotoError, fit_photo, looks_same, prepare_photo
+from newsroom.snapchat.photos import (
+    PHOTO_H,
+    PHOTO_W,
+    UPLOAD_UPSCALE,
+    PhotoError,
+    bands_needed,
+    fit_photo,
+    looks_same,
+    plain_background,
+    prepare_photo,
+)
 
 log = structlog.get_logger()
+
+
+# "Show it whole" may add at most this much plain padding; beyond it the picture is enlarged on its own
+# plain background (a graphic) or replaced (a photo). Razan, 22 Dec 2026: «يضيف حواف» looks bad.
+MAX_BANDS = 0.08
+CARD_MAX_W, CARD_MAX_H = 960, 760
 
 
 class RevisionPlan(BaseModel):
@@ -61,8 +79,9 @@ class RevisionPlan(BaseModel):
     )
     search_query: str = Field(
         default="",
-        description="For photo 'other': a short web news search that finds other articles about this story "
-        "(Arabic or English, as it is best known), to look for photos beyond the source.",
+        description="For photo 'other': a short web search for the picture to find (Arabic or English, as it "
+        "is best known). When the team says what the picture must show, search for THAT by name (e.g. "
+        "«صورة الرئيس التنفيذي للهيئة» -> «عبداللطيف العبداللطيف»), else for other articles about the story.",
     )
     logo_company: str = Field(
         default="",
@@ -187,7 +206,17 @@ def revise_post(
     if plan.photo == "whole":
         if row.photo is None:
             raise RevisionError("انتهت مدة حفظ الصورة الأصلية لهذا المنشور. ارفع الصورة من «تعديل».")
-        row.photo, _ = prepare_photo(fit_photo(row.photo), max_upscale=opts.max_photo_upscale)
+        if bands_needed(row.photo) <= MAX_BANDS:
+            row.photo, _ = prepare_photo(fit_photo(row.photo), max_upscale=opts.max_photo_upscale)
+        elif plain_background(row.photo):  # logos or a graphic on a plain colour: enlarge it on that colour
+            row.photo = ag.logo_card(row.photo, max_w=CARD_MAX_W, max_h=CARD_MAX_H)
+        else:
+            # A real photo that cannot fill the frame whole: never pad it with bands, find another picture
+            # whose subject fits (Razan, 22 Dec 2026, on the Riyadh Club post's blue bars).
+            plan.photo_wish = (
+                plan.photo_wish or "the story's subject shown whole, with no sign or logo cut off"
+            )
+            row.photo = other_photo(session, deps, row, plan)
     elif plan.photo == "before_after":
         row.photo = rebrand_from_source(session, deps, row)
         plan.drop_logo = True
@@ -197,7 +226,7 @@ def revise_post(
         image = attached[0] if attached else earlier_image()
         if image is None:
             raise RevisionError("لم أجد صورة مرفقة في الثريد. أرفق الصورة مع ردّك.")
-        row.photo, _ = prepare_photo(image, max_upscale=UPLOAD_UPSCALE)
+        row.photo = team_picture(image)
     elif plan.photo == "first":
         if row.first_photo is None:
             raise RevisionError("لم تُحفظ النسخة الأولى من هذا المنشور. ارفع الصورة التي تريدها من «تعديل».")
@@ -284,6 +313,22 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
             row.company_logo = None  # the logo is the picture now; no second copy in the corner
         return photo
     return got[0]
+
+
+def team_picture(image: bytes) -> bytes:
+    """A picture the team attached, fitted without losing any of it (Razan, 22 Dec 2026: the Riyadh Club
+    sign was cut when the wide photo filled the frame). A picture that nearly fits fills the frame; logos or
+    a graphic on a plain colour are enlarged on that colour; a wide photo is shown whole over a blur of
+    itself, never padded with solid bands."""
+    if bands_needed(image) <= MAX_BANDS:
+        return prepare_photo(image, max_upscale=UPLOAD_UPSCALE)[0]
+    if plain_background(image):
+        return ag.logo_card(image, max_w=CARD_MAX_W, max_h=CARD_MAX_H)
+    shown = Image.open(io.BytesIO(ag.with_poster(image))).convert("RGB")
+    shown = ImageOps.fit(shown, (PHOTO_W, PHOTO_H), Image.Resampling.LANCZOS)  # the frame, as readers see it
+    out = io.BytesIO()
+    shown.save(out, format="JPEG", quality=93)
+    return out.getvalue()
 
 
 def remember_first_version(row: SnapPostRow) -> None:

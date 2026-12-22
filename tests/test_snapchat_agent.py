@@ -104,7 +104,9 @@ class FakeLLM:
         wrong_logo: bool = False,
         immodest: bool = False,
         other_brand: bool = False,
+        poor_quality: bool = False,
     ) -> None:
+        self.poor_quality = poor_quality
         self.picks = picks
         self.immodest = immodest
         self.other_brand = other_brand
@@ -131,6 +133,7 @@ class FakeLLM:
                 unnamed_person=self.unnamed_person,
                 immodest=self.immodest,
                 other_brand=self.other_brand,
+                poor_quality=self.poor_quality,
             )
         assert agent == "snapchat_editor" and "UAE" in system[0]
         self.user = user
@@ -221,6 +224,8 @@ def test_full_run_never_drops_a_story_for_its_photo(monkeypatch: pytest.MonkeyPa
     assert "«كنتاكي» تطلق قائمة جديدة" in llm.check_prompts[0]  # the check sees the post's own copy
     assert "conservative Saudi audience" in llm.check_prompts[0]
     assert "another brand's logo, product or ad" in llm.check_prompts[0]
+    assert "logo, emblem or sign in image 2 cut off" in llm.check_prompts[0]
+    assert "attractive, high-quality pictures" in llm.check_prompts[0]
     assert llm.logo_checks == ["Is this image the logo of «NewCo»?"]  # KFC comes from the checked library
 
     # A logo found on the web that is another brand's is not used (SADAFCO showed Mövenpick, 21 Dec 2026).
@@ -236,6 +241,7 @@ def test_full_run_never_drops_a_story_for_its_photo(monkeypatch: pytest.MonkeyPa
         FakeLLM(picks, unnamed_person=True),
         FakeLLM(picks, immodest=True),
         FakeLLM(picks, other_brand=True),  # an Apple ad on an AppLovin story (22 Dec)
+        FakeLLM(picks, poor_quality=True),  # only attractive, high-quality pictures (22 Dec)
     ):
         deps.llm = llm
         cards.clear()
@@ -398,7 +404,7 @@ def test_several_companies_get_a_row_of_logos(tmp_path: Path) -> None:
     pick = ag.SnapPick(**base, companies=[ag.CompanyRef(name_en="alahli"), ag.CompanyRef(name_en="alnassr")])  # type: ignore[arg-type]
     row = ag.find_logo(pick, lib, httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404))))
     assert row is not None and logo_row_count(row) == 2
-    assert Image.open(io.BytesIO(row)).size == (800, 260)  # two 200×130 tiles at 2x
+    assert Image.open(io.BytesIO(row)).size == (1040, 300)  # two 260×150 tiles at 2x (bigger, 22 Dec)
     # A row with a missing logo looks wrong: no logos at all then.
     gap = pick.model_copy(update={"companies": [*pick.companies, ag.CompanyRef(name_en="nobody")]})
     assert (

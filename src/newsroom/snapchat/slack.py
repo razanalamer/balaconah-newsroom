@@ -450,6 +450,18 @@ def reply_with_design(client: WebClient, row: SnapPostRow, channel: str, thread_
         )
 
 
+# When a post is fixed by hand after Razan points out a mistake, the bot's reply in the post's thread opens
+# with an apology (Razan, 22 Dec 2026: "when fixing the design after instructed in claude, the bot should
+# apologize").
+APOLOGY = "نعتذر عن الخطأ، هذا التصميم المعدّل."
+
+
+def apologise_with_design(client: WebClient, row: SnapPostRow, thread_ts: str, note: str = "") -> None:
+    """Post the corrected design under the post's thread, opening with the apology."""
+    text = APOLOGY + (f" {note.strip()}" if note.strip() else "")
+    reply_with_design(client, row, row.slack_channel or "", thread_ts, text)
+
+
 def _with_file_retry(call: Callable[[], Any], attempts: int = 6, wait: float = 2.0) -> Any:
     """Slack needs a moment to process a new upload before a message can show it."""
     for i in range(attempts):
