@@ -203,6 +203,12 @@ class PhotoCheck(BaseModel):
         "subject is fine). False only for an unrelated picture or another brand's own ad or logo.",
     )
     immodest: bool = Field(default=False, description=IMMODEST_HELP)
+    other_brand: bool = Field(
+        default=False,
+        description="True if image 2 is dominated by the logo, product or ad of a brand the headline/caption "
+        "does NOT name (e.g. a big Apple logo on a story about AppLovin and Criteo; a rival's phone beside "
+        "the phone the story is about). False when every brand that stands out is named in the copy.",
+    )
 
 
 # ── Candidates ──────────────────────────────────────────────────────────────────────────────────────
@@ -547,7 +553,10 @@ PHOTO_CHECK_PROMPT = (
     "And is any writing in image 2 cut off by its edges or partly hidden? Balaconah never publishes a "
     "picture whose words are not fully readable (Razan, 21 Dec 2026).\n"
     "And is image 2 unsuitable for a conservative Saudi audience (revealing clothing, intimacy, alcohol, "
-    "nightclubs, gambling)? Balaconah's readers are Saudi; such a picture is never published."
+    "nightclubs, gambling)? Balaconah's readers are Saudi; such a picture is never published.\n"
+    "And is image 2 dominated by another brand's logo, product or ad, one the copy does not name? Readers "
+    "would take that brand for the story's subject (22 Dec 2026: an Apple ad on an AppLovin story, a "
+    "Xiaomi phone on a HONOR story)."
 )
 
 
@@ -626,9 +635,12 @@ def photo_rejected(
         log.info("snap.agent.text_cut_off", headline=headline[:80])
     if check.immodest:
         log.info("snap.agent.immodest_photo", headline=headline[:80])
+    if check.other_brand:
+        log.info("snap.agent.other_brand_photo", headline=headline[:80])
     return (
         check.has_text
         or check.immodest
+        or check.other_brand
         or check.text_cut_off
         or (check.unnamed_person and not own_photo)
         or (no_text_anywhere and check.text_overlay)
