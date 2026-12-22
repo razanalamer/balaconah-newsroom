@@ -12,6 +12,7 @@ functions that take their clients as arguments, so tests can pass fakes.
 from __future__ import annotations
 
 import json
+import random
 import tempfile
 import time
 from collections.abc import Callable, Sequence
@@ -453,12 +454,18 @@ def reply_with_design(client: WebClient, row: SnapPostRow, channel: str, thread_
 # When a post is fixed by hand after Razan points out a mistake, the bot's reply in the post's thread opens
 # with an apology (Razan, 22 Dec 2026: "when fixing the design after instructed in claude, the bot should
 # apologize").
-APOLOGY = "نعتذر عن الخطأ، هذا التصميم المعدّل."
+APOLOGIES = (
+    "نعتذر عن الخطأ، جالسين نتعلم ونتطور مع الوقت، تفضلوا هذا التصميم المعدل.",
+    "نعتذر عن الخطأ، وهذا التصميم بعد التعديل.",
+    "آسفين على الخطأ، تفضلوا النسخة المعدلة.",
+    "نعتذر، فاتتنا هذي، وهذا التصميم المعدل.",
+)  # Razan, 22 Dec 2026: the apology doesn't have to be one fixed wording
+APOLOGY = APOLOGIES[0]
 
 
 def apologise_with_design(client: WebClient, row: SnapPostRow, thread_ts: str, note: str = "") -> None:
     """Post the corrected design under the post's thread, opening with the apology."""
-    text = APOLOGY + (f" {note.strip()}" if note.strip() else "")
+    text = random.choice(APOLOGIES) + (f" {note.strip()}" if note.strip() else "")
     reply_with_design(client, row, row.slack_channel or "", thread_ts, text)
 
 
