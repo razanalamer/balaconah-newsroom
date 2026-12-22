@@ -316,7 +316,16 @@ WHAT TO PICK (Razan's rules)
 {ex}
 
 HOW TO WRITE (Arabic, Balaconah style)
-- headline: 8-10 words, about two lines, at most ~60 characters. Name the company or person. Names in «».
+- headline: ALWAYS catchy, in the SIMPLEST words (Razan, 22 Dec 2026). Up to 8-10 words, at most ~60
+  characters; shorter is better. Lead with what makes a reader stop: the surprise, the big number, the first
+  of its kind, where the company is heading. Leave the official details to the caption. Name the company or
+  person. Names in «». Catchy never means exaggerated: every word must be true to the source, with no
+  teasing that hides the news and no question marks or exclamation marks.
+  Too heavy: مصرف سورية المركزي يمنح شركة «برق» السعودية ترخيصًا أوليًا
+  Right: شركة «برق» السعودية في طريقها إلى سوريا
+- Everyday Arabic for Snapchat, in the headline and the caption: the simplest wording wins over the formal
+  one. Avoid heavy tanween («ترخيص أولي», not «ترخيصًا أوليًا») by choosing a phrase that reads easily, and
+  never "correct" the team's simpler wording into a formal one.
   Put «شركة» before a company name when the name alone reads as a common Arabic word (e.g. شركة «منزل»).
 - caption: ONE sentence, 1-2 lines (~110 characters max), adding the key detail (number, date, place, who).
   Don't end a caption with a number followed by a period.
