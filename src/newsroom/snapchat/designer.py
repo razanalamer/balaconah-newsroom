@@ -174,7 +174,8 @@ class DesignReview(BaseModel):
     )
     cut_or_hidden: bool = Field(
         description="Rule 18: writing, a logo, a sign, a face or an important detail is cut off by the frame "
-        "or partly covered (also by the logo box or the tweet card)."
+        "or partly covered (also by the logo box or the tweet card). Something the person wears or holds "
+        "that matters to the picture (a crown, a cup) counts, also when the source picture itself came cut."
     )
     bands: bool = Field(
         description="Rules 19 and 20: a plain black, white or coloured band pads the picture."

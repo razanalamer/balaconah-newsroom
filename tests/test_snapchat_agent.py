@@ -567,3 +567,33 @@ def test_a_young_app_gets_its_icon_from_the_app_store() -> None:
         return httpx.Response(200, content=png_logo(), headers={"content-type": "image/png"})
 
     assert ag.app_store_logo("SPICE", httpx.Client(transport=httpx.MockTransport(reply))) is not None
+
+
+def test_the_whole_picture_comes_before_its_cropped_share_copy() -> None:
+    """LeBron James's crown, 23 Dec 2026: the og:image was a 1200x630 crop."""
+    html = '<meta property="og:image" content="https://c.x/a.jpg?w=1200&amp;h=630&amp;fit=crop">'
+    assert ag.page_images(html, "https://site.com/")[0] == "https://c.x/a.jpg?w=1200"
+    assert ag.uncropped("https://c.x/a.jpg?w=800&h=500&crop=1") == "https://c.x/a.jpg?w=800"
+    assert ag.uncropped("https://c.x/a.jpg?w=800&fit=max") is None
+
+
+@pytest.mark.parametrize("stand_in", [True, False])
+def test_a_rebrand_without_its_logos_never_shows_a_typeset_logo(
+    monkeypatch: pytest.MonkeyPatch, stand_in: bool
+) -> None:
+    """AGFUND, 23 Dec 2026: the name in Latin capitals looked like the new logo."""
+    from types import SimpleNamespace
+
+    from newsroom.snapchat.designer import NOTE_REBRAND, Brief, Designed
+
+    named: list[str] = []
+    monkeypatch.setattr(ag, "name_card", lambda name: named.append(name) or b"card")
+    monkeypatch.setattr(ag, "frame_photo", lambda data: data)
+    made = Designed(b"photo", "name-card" if stand_in else "https://x/event.jpg", None, "", 2)
+    designer = SimpleNamespace(design=lambda brief: made)
+    brief = Brief(
+        headline="«أجفند» يكشف عن هويته الجديدة", caption="", own_urls=[], story="", company="AGFUND"
+    )
+    got = ag.design_rebrand(designer, brief, [], SimpleNamespace(http=None, llm=None), None)  # type: ignore[arg-type]
+    assert got.note == NOTE_REBRAND and got.logo is None
+    assert (got.photo, named) == ((b"card", ["«أجفند»"]) if stand_in else (b"photo", []))

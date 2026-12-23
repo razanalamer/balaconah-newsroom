@@ -23,13 +23,13 @@ import os
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from html import unescape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlencode, urljoin, urlparse, urlunparse
 
 import httpx
 import structlog
@@ -53,6 +53,7 @@ from newsroom.snapchat.photos import (
     PHOTO_W,
     SNAP_SAFE_TOP,
     PhotoError,
+    frame_photo,
     logo_row,
     prepare_logo,
     prepare_photo,
@@ -329,6 +330,8 @@ HOW TO WRITE (Arabic, Balaconah style)
   Put «شركة» before a company name when the name alone reads as a common Arabic word (e.g. شركة «منزل»).
 - caption: ONE sentence, 1-2 lines (~110 characters max), adding the key detail (number, date, place, who).
   Don't end a caption with a number followed by a period.
+- Give every organisation and place its exact full name: «المتحف المصري الكبير» and «المتحف المصري» are two
+  different museums. Read the headline once more for a second meaning («إنهاء عقد … مدى الحياة»).
 - Restate only what the source says. Never invent numbers, dates or quotes. No source or date in the copy.
 - Write in Arabic, but keep well-known brand, company and IP names in ENGLISH when they are better known
   that way (e.g. «Dune», «Ashi Studio», «TBWA», «Avengers: Doomsday», «Squarespace»). Never transliterate
@@ -477,10 +480,21 @@ def page_images(html: str, base: str) -> list[str]:
             found.append(src)
     out: list[str] = []
     for u in found:
-        full = urljoin(base, u.strip())
-        if full.startswith("http") and full not in out and not _SITE_ICON.search(full):
-            out.append(full)
+        full = urljoin(base, unescape(u.strip()))
+        if full.startswith("http") and not _SITE_ICON.search(full):
+            out += [v for v in (uncropped(full), full) if v and v not in out]
     return out
+
+
+def uncropped(url: str) -> str | None:
+    """The whole picture behind a link that asks the site for a cropped copy (?w=1200&h=630&fit=crop): the
+    copy for sharing cut the crown off LeBron James's head (23 Dec 2026). None when it asks for no crop."""
+    parts = urlparse(url)
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    if not any((k == "crop" and v not in ("", "0")) or (k == "fit" and v == "crop") for k, v in query):
+        return None
+    kept = [(k, v) for k, v in query if k not in ("crop", "fit", "h", "height")]
+    return urlunparse(parts._replace(query=urlencode(kept)))
 
 
 # Picture CDNs whose images are the article's own content, even without a width attribute.
@@ -1109,8 +1123,10 @@ def design_rebrand(
     designer: Designer, brief: Brief, photo_urls: Sequence[str], deps: AgentDeps, session: Session
 ) -> Designed:
     """The new-identity template. When the two logos can't be shown whole and clean, the story still goes out
-    (missing a big rebrand is worse), with the name on a card and a note asking the team for both logos: never
-    a distorted logo (rule 31), and never the company's logo alone, which may be the old one."""
+    (missing a big rebrand is worse) with a picture of the story and a note asking the team for both logos:
+    never a distorted logo (rule 31), and never the company's logo alone, which may be the old one. Without a
+    picture, the name is written as in the headline: «AGFUND» typeset in Latin capitals looked like the new
+    logo itself, which it was not (23 Dec 2026)."""
     from newsroom.snapchat.designer import NOTE_REBRAND, Designed
     from newsroom.snapchat.rebrand import RebrandError, rebrand_photo
 
@@ -1122,14 +1138,18 @@ def design_rebrand(
         approved = None
     if approved is not None:
         return Designed(approved, photo_urls[0] if photo_urls else "", None, "", 1)
-    card = designer.fallback(brief, None, 1)
-    return Designed(card.photo, card.photo_url, None, NOTE_REBRAND, 1)
+    shown = designer.design(replace(brief, logo=None))
+    photo = shown.photo
+    if shown.photo_url == "name-card":
+        named = re.search(r"«[^»]+»", brief.headline)
+        photo = frame_photo(name_card(named.group(0) if named else brief.headline))
+    return Designed(photo, shown.photo_url, None, NOTE_REBRAND, shown.attempts)
 
 
 def prepare_posts(
     session: Session, config: Config, opts: AgentOpts, deps: AgentDeps, slot: str, today: date
 ) -> list[Prepared]:
-    from newsroom.snapchat.designer import Brief, Designer
+    from newsroom.snapchat.designer import NOTE_NO_LOGO, Brief, Designer
 
     count = opts.posts_per_slot.get(slot, 9)
     since = deps.now() - timedelta(hours=opts.lookback_hours)
@@ -1207,6 +1227,8 @@ def prepare_posts(
                     continue
             else:
                 designed = designer.design(brief)
+            if pick.company_name_en and brief.logo is None and not designed.note:  # rule 26: always a logo
+                designed = replace(designed, note=NOTE_NO_LOGO)
         logo = designed.logo
         out.append(
             Prepared(
