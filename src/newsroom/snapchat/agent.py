@@ -884,6 +884,22 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story
     return check.is_the_logo
 
 
+def checked_logo(
+    name: str | None,
+    domain: str | None,
+    library: LogoLibrary,
+    http: httpx.Client,
+    is_logo: Callable[[bytes, str], bool] | None = None,
+) -> bytes | None:
+    """One company's logo; with ``is_logo``, one from outside the shipped library is checked to be its own."""
+    if (known := library.find(name, domain)) is not None:  # the shipped library is checked by hand
+        return known
+    logo = logo_for(name, domain, library, http)
+    if logo is not None and is_logo is not None and not is_logo(logo, name or domain or ""):
+        return None
+    return logo
+
+
 def find_logo(
     pick: SnapPick,
     library: LogoLibrary,
@@ -895,12 +911,7 @@ def find_logo(
     With ``is_logo``, every logo not from the shipped library is checked to be that company's."""
 
     def one(name: str | None, domain: str | None) -> bytes | None:
-        if library.find(name, domain) is not None:  # the shipped library is checked by hand
-            return library.find(name, domain)
-        logo = logo_for(name, domain, library, http)
-        if logo is not None and is_logo is not None and not is_logo(logo, name or domain or ""):
-            return None
-        return logo
+        return checked_logo(name, domain, library, http, is_logo)
 
     if len(pick.companies) >= 2:
         logos = [one(c.name_en, c.domain) for c in pick.companies[:4]]
