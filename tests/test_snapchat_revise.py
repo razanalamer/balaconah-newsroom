@@ -220,6 +220,29 @@ def test_asking_for_the_logo_adds_it_when_the_post_has_none() -> None:
     assert r.company_logo == b"LOGO"
 
 
+def test_two_clubs_logos_go_side_by_side_in_the_box() -> None:
+    """The Super Cup post, 23 Dec 2026: «حط شعارات نادي النصر ونادي الأهلي» was refused six times."""
+    from newsroom.snapchat.photos import logo_row_count
+
+    logo = io.BytesIO()
+    Image.new("RGBA", (300, 300), (200, 160, 20, 255)).save(logo, format="PNG")
+    plan = rv.RevisionPlan(
+        is_edit_request=True, headline="قديم", caption="نص", photo="keep", reply="تم",
+        logos=[rv.LogoWish(name="Al Nassr FC"), rv.LogoWish(name="Al Ahli Saudi FC")],
+    )  # fmt: skip
+    d = deps(plan)
+    d.library.find = lambda name, domain: logo.getvalue()  # type: ignore[method-assign,assignment]
+    r = row()
+    r.company_logo = logo.getvalue()  # one club's logo is there already: the row replaces it
+    photo = r.photo
+    rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "اضف شعار الاهلي لشعار النصر")  # type: ignore[arg-type]
+    assert logo_row_count(r.company_logo) == 2 and r.photo == photo
+
+    d.library.find = lambda name, domain: logo.getvalue() if "Nassr" in name else None  # type: ignore[method-assign,assignment,operator]
+    with pytest.raises(rv.RevisionError, match="Al Ahli Saudi FC"):  # never one club without the other
+        rv.revise_post(None, load_config(), ag.AgentOpts(), d, row(), "حط الشعارين")  # type: ignore[arg-type]
+
+
 def test_a_reply_under_a_refused_suggestion_retries_its_link() -> None:
     from newsroom.snapchat.revise import refused_suggestion
 

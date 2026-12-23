@@ -13,6 +13,7 @@ import html
 import io
 import re
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Any, Literal
 
 import httpx
@@ -32,13 +33,20 @@ from newsroom.snapchat.photos import (
     SNAP_SAFE_TOP,
     UPLOAD_UPSCALE,
     PhotoError,
+    logo_row,
     looks_same,
     mark_framed,
     plain_background,
+    prepare_logo,
     prepare_photo,
 )
 
 log = structlog.get_logger()
+
+
+class LogoWish(BaseModel):
+    name: str = Field(description="The company's or club's best-known English name, e.g. 'Al Nassr FC'.")
+    domain: str = Field(default="", description="Its website domain, e.g. 'alnassr.sa'; empty if unsure.")
 
 
 class RevisionPlan(BaseModel):
@@ -98,6 +106,12 @@ class RevisionPlan(BaseModel):
         "remove the logo or it is a rebrand post. Empty otherwise.",
     )
     logo_domain: str = Field(default="", description="That company's website domain, e.g. 'acwapower.com'.")
+    logos: list[LogoWish] = Field(
+        default_factory=list,
+        description="When the team asks which logo(s) the logo box shows: EVERY logo it must show after the "
+        "change, 1 to 4 (e.g. both clubs of a match). They replace what the box shows now, so when the team "
+        "asks to ADD a logo, list the ones already in the box too. Empty when they said nothing about it.",
+    )
     drop_logo: bool = Field(
         default=False,
         description="True when the team asks to remove the company-logo box (e.g. the photo already shows "
@@ -129,6 +143,9 @@ post is an EXAMPLE of the layout, not content). Their headline is always «اس�
 Never claim in reply a change you did not make, and never describe a new photo you have not seen (say
 "another photo from the story", not who or what is in it). If the post has no company logo box and the team
 asks for the logo, fill logo_company and logo_domain.
+LOGOS: the logo box holds 1 to 4 logos side by side, at the bottom of the photo. «حط شعارات الناديين», «أضف
+شعار الأهلي مع النصر», «بدّل الشعار»: list all the logos it must show in logos. Never answer that the box
+takes one logo only, even if an earlier message in the thread said so; do it now.
 THREAD HISTORY: earlier messages in the thread are given for context. If the team says the last change did
 not work (e.g. «ما تغير شي», «نفس الصورة», «أرسل النسخة الجديدة»), that IS an edit request: redo what they
 asked for earlier in the thread, more strongly (a "whole" that changed nothing becomes "other"; a
@@ -174,9 +191,12 @@ def revision_prompt(
         f"THE TEAM'S REPLY IN THE POST'S THREAD:\n{request.strip() or '(no words, only pictures)'}"
         + (f"\n\nThe reply came with {len(attached)} picture(s), shown above." if attached else "")
     )
-    if not attached and not earlier:
-        return text
     blocks: list[dict[str, Any]] = []
+    if row.company_logo:  # so «أضف شعار الأهلي» keeps the logos already there
+        with contextlib.suppress(Exception):
+            blocks += [{"type": "text", "text": "The logo box now shows:"}, _image(row.company_logo)]
+    if not attached and not earlier:
+        return [*blocks, {"type": "text", "text": text}] if blocks else text
     if row.photo:
         blocks += [{"type": "text", "text": "The post's current photo:"}, _image(row.photo)]
     for n, picture in enumerate([*earlier, *attached], start=1):
@@ -233,7 +253,9 @@ def revise_post(
         return plan
     remember_first_version(row)
     before = row.photo
-    if plan.drop_logo:
+    if plan.logos and plan.photo not in ("first", "before_after"):
+        row.company_logo = wished_logos(deps, session, plan)
+    elif plan.drop_logo:
         row.company_logo = None
     elif (
         plan.logo_company and row.company_logo is None and plan.photo != "first"
@@ -285,6 +307,26 @@ def revise_post(
         plan.not_done(NOTE_SAME_PICTURE)  # never «✅ غيّرت الصورة» over the same picture (Razan, 22 Dec 2026)
     row.headline, row.caption = plan.headline.strip(), plan.caption.strip()
     return plan
+
+
+def wished_logos(deps: ag.AgentDeps, session: Session, plan: RevisionPlan) -> bytes:
+    """The logo box as the team asked for it: one logo, or a row of 2-4 (the Super Cup post, 23 Dec 2026: the
+    bot answered six times that the box takes one logo only)."""
+    check = partial(ag.logo_is, deps.llm, session, story=plan.headline)
+    found: list[bytes] = []
+    missing: list[str] = []
+    for wish in plan.logos[:4]:
+        logo = ag.checked_logo(wish.name, wish.domain or None, deps.library, deps.http, check)
+        if logo is None:
+            missing.append(f"«{wish.name}»")
+        else:
+            found.append(logo)
+    if missing:
+        raise RevisionError(f"لم أجد شعار {' و'.join(missing)}. ارفع الشعار من «تعديل».")
+    try:
+        return found[0] if len(found) == 1 else logo_row([prepare_logo(lg) for lg in found])
+    except PhotoError as exc:
+        raise RevisionError(str(exc)) from exc
 
 
 def rebrand_from_source(session: Session, deps: ag.AgentDeps, row: SnapPostRow) -> bytes:
