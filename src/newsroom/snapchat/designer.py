@@ -339,6 +339,9 @@ class Designer:
         for n, c in enumerate(pool, start=1):
             with Image.open(io.BytesIO(c.photo or c.raw)) as img:
                 size = f"{img.width}x{img.height}"
+                kept = min(1.0, PHOTO_W / PHOTO_H * img.height / img.width)
+            if c.photo and kept < 0.95:
+                size += f", the crop keeps {kept:.0%} of its width"
             origin = "from the story's own link" if c.own else "found by searching"
             whole = "" if c.photo else ", too small to crop: can only be shown whole"
             blocks += [
@@ -359,7 +362,9 @@ class Designer:
             "unless the story is about that (rules 7 and 15). For a Saudi story, no picture of a UAE event. "
             "If none is usable the post shows only a logo on a plain card, which the owner does not want: a "
             "sharp, attractive picture of the topic is usable even when it does not show the event itself "
-            "(rule 7). Stay strict on rules 13 to 18. "
+            "(rule 7), such as another product of the same company. Stay strict on rules 13 to 18: a car or "
+            "building wider than the crop is cut (rule 18), so rank first the pictures it fits in. "
+            "The Holy Mosques and the Kaaba never illustrate a commercial story (rule 15). "
             "Prefer the link's own pictures when they work (rule 6). Rank the usable ones, best first."
         )
         try:
@@ -402,7 +407,9 @@ class Designer:
             f"Picture {'came with the story itself' if own else 'was found by searching'}.\n\n"
             "TASK: image 1 is the finished design; image 2 is its top strip, enlarged, which Snapchat's "
             "buttons cover. Look at it as a demanding art director and check every rule (rule 3). A missing "
-            "logo box is solved elsewhere: it is never a reason for another picture."
+            "logo box is solved elsewhere: it is never a reason for another picture. A searched picture may "
+            "show another product or place of the same company (rule 7), when it is recent and attractive. "
+            "The Holy Mosques and the Kaaba never illustrate a commercial story (immodest: true)."
         )
         try:
             got = self._ask([_image(full), _image(top), _text(task)], DesignReview)
