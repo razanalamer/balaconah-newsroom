@@ -90,6 +90,7 @@ def searches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(sg, "named_photo_urls", find)
     monkeypatch.setattr(sg, "commons_photo_urls", lambda _q, _h: [])
     monkeypatch.setattr(sg, "spa_photo_urls", lambda _q, _h, **_kw: [])
+    monkeypatch.setattr(sg, "wikipedia_photo_urls", lambda _q, _h: [])
     return asked
 
 
@@ -138,10 +139,17 @@ def test_a_dull_own_picture_is_compared_with_searched_ones(searches: list[str]) 
 
 
 def test_a_bad_crop_is_moved_and_reviewed_again() -> None:
-    reviews = [review("move_crop", 0.0, cut_or_hidden=True), review()]
+    reviews = [
+        review("move_crop", 0.9, cut_or_hidden=True),
+        review("move_crop", 0.0, cut_or_hidden=True),
+        review(),
+    ]
     llm = Director(DesignReview=lambda _kw: reviews.pop(0))
     out = designer(llm).design(brief(own_urls=["https://own/1.jpg"]))
-    assert out.attempts == 2 and out.photo_url == "https://own/1.jpg"
+    assert out.attempts == 3 and out.photo_url == "https://own/1.jpg"
+    first, second, _ = (str(c["user"][-1]) for c in llm.asked(dz.DesignReview))
+    assert "70% of the whole picture's width" in first and "focus_x=0.50" in first
+    assert "focus_x=0.65" in second  # as far right as the crop goes
     assert out.photo == frame_photo(prepare_photo(PICTURES["https://own/1.jpg"], 2.0)[0], 0.0, 0.5)
 
 
@@ -309,4 +317,48 @@ def test_a_rejected_tweet_screenshot_is_not_the_last_resort() -> None:
     out = designer(Director(DesignReview=no_outlets)).design(
         brief(own_urls=["https://own/1.jpg"], tweet_card=card)
     )
+    assert out.photo_url == "https://own/1.jpg" and not out.note
+
+
+def test_a_telling_file_name_is_shown_to_the_designer() -> None:
+    url = "https://upload.wikimedia.org/a/1920px-Holy_Spirit_Calligraphy_in_the_church_of_Deir.jpg?x=1"
+    assert "Holy Spirit Calligraphy in the church" in dz._file_name(url)
+    assert dz._file_name("https://cdn.example.com/original/202607/M10460319.jpg") == ""
+    assert dz._file_name("") == ""
+
+
+def test_when_every_picture_is_rejected_the_topic_is_searched_another_way(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Netflix World Cup post, 24 Dec 2026: six pictures refused, one round, then a plain logo card."""
+    scenes: list[str] = []
+
+    def wikipedia(name: str, _http: Any) -> list[str]:
+        scenes.append(name)
+        return ["https://own/2.jpg"] if name == "FIFA World Cup Trophy" else []
+
+    monkeypatch.setattr(sg, "wikipedia_photo_urls", wikipedia)
+
+    def plan(kw: dict[str, Any]) -> dz.PicturePlan:
+        again = "a king nobody named" in str(kw["user"])
+        return dz.PicturePlan(
+            kind="event", must_show="the cup", picture_is_news=False, searches=["Netflix"],
+            scenes=["FIFA World Cup Trophy"] if again else [],
+        )  # fmt: skip
+
+    def compare(kw: dict[str, Any]) -> dz.Comparison:
+        if "FIFA World Cup Trophy" in scenes:
+            return answer(kw)  # type: ignore[no-any-return]
+        looks = [dz.Look(n=1, usable=False, problem="a king nobody named")]
+        return dz.Comparison(looks=looks, ranking=[], best_is_good_enough=False)
+
+    llm = Director(PicturePlan=plan, Comparison=compare)
+    out = designer(llm).design(brief(company="Netflix"))
+    assert out.photo_url == "https://own/2.jpg" and not out.note
+    assert len(llm.asked(dz.PicturePlan)) == 2
+
+
+def test_a_correct_design_is_kept_when_no_better_picture_turns_up() -> None:
+    llm = Director(DesignReview=lambda _kw: review("other_picture"))  # no rule broken, only a wish
+    out = designer(llm).design(brief(own_urls=["https://own/1.jpg"]))
     assert out.photo_url == "https://own/1.jpg" and not out.note

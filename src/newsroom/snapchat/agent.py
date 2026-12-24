@@ -21,14 +21,15 @@ import io
 import json
 import os
 import re
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from html import unescape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlencode, urljoin, urlparse, urlunparse
 
 import httpx
 import structlog
@@ -52,6 +53,7 @@ from newsroom.snapchat.photos import (
     PHOTO_W,
     SNAP_SAFE_TOP,
     PhotoError,
+    frame_photo,
     logo_row,
     prepare_logo,
     prepare_photo,
@@ -123,7 +125,10 @@ class SnapPick(BaseModel):
     kind: Literal["business", "fun"] = Field(
         description="business = brand/business/marketing news; fun = pop culture through brands."
     )
-    single_company: bool = Field(description="True when the story is about one company or brand.")
+    single_company: bool = Field(
+        description="True when the story is about one company or brand, also when the news is that company's "
+        "own survey, report or statement."
+    )
     company_name_en: str | None = Field(
         default=None, description="That company's usual Latin-script name (for its logo), or null."
     )
@@ -134,7 +139,8 @@ class SnapPick(BaseModel):
     companies: list[CompanyRef] = Field(
         default_factory=list,
         description="When the story is about 2-4 named companies, brands or clubs (e.g. the clubs in a "
-        "tournament, two brands in a collab): each of them, in the order the copy names them. Else empty.",
+        "tournament, two brands in a collab): each of them, in the order the copy names them. Else empty. "
+        "Leave out a venue, partner or investor that is only mentioned: then it is one company's story.",
     )
     title_work: str | None = Field(
         default=None,
@@ -311,10 +317,23 @@ WHAT TO PICK (Razan's rules)
 {ex}
 
 HOW TO WRITE (Arabic, Balaconah style)
-- headline: 8-10 words, about two lines, at most ~60 characters. Name the company or person. Names in «».
+- headline: ALWAYS clear, catchy and easy to read, in the SIMPLEST words (Razan, 22 and 24 Dec 2026). Never
+  vague, boring or mechanical: whoever reads only the headline knows what happened, and it sounds like a
+  person talking, not a translated title. Up to 8-10 words, at most ~60 characters; shorter is better. Lead
+  with what makes a reader stop: the surprise, the big number, the first of its kind, what changes for people,
+  where the company is heading. Leave the official details to the caption. Name the company or
+  person. Names in «». Catchy never means exaggerated: every word must be true to the source, with no
+  teasing that hides the news and no question marks or exclamation marks.
+  Too heavy: مصرف سورية المركزي يمنح شركة «برق» السعودية ترخيصًا أوليًا
+  Right: شركة «برق» السعودية في طريقها إلى سوريا
+- Everyday Arabic for Snapchat, in the headline and the caption: the simplest wording wins over the formal
+  one. Avoid heavy tanween («ترخيص أولي», not «ترخيصًا أوليًا») by choosing a phrase that reads easily, and
+  never "correct" the team's simpler wording into a formal one.
   Put «شركة» before a company name when the name alone reads as a common Arabic word (e.g. شركة «منزل»).
 - caption: ONE sentence, 1-2 lines (~110 characters max), adding the key detail (number, date, place, who).
   Don't end a caption with a number followed by a period.
+- Give every organisation and place its exact full name: «المتحف المصري الكبير» and «المتحف المصري» are two
+  different museums. Read the headline once more for a second meaning («إنهاء عقد … مدى الحياة»).
 - Restate only what the source says. Never invent numbers, dates or quotes. No source or date in the copy.
 - Write in Arabic, but keep well-known brand, company and IP names in ENGLISH when they are better known
   that way (e.g. «Dune», «Ashi Studio», «TBWA», «Avengers: Doomsday», «Squarespace»). Never transliterate
@@ -433,6 +452,13 @@ def is_opinion(html: str, url: str) -> bool:
     return False
 
 
+def article_text(html: str, limit: int = 3000) -> str:
+    """The article's own words, without menus and other stories."""
+    import trafilatura
+
+    return (trafilatura.extract(html) or "")[:limit]
+
+
 def page_images(html: str, base: str) -> list[str]:
     """Candidate photo URLs from an article page: og/twitter images, JSON-LD, then large inline images."""
     found: list[str] = []
@@ -463,10 +489,21 @@ def page_images(html: str, base: str) -> list[str]:
             found.append(src)
     out: list[str] = []
     for u in found:
-        full = urljoin(base, u.strip())
-        if full.startswith("http") and full not in out and not _SITE_ICON.search(full):
-            out.append(full)
+        full = urljoin(base, unescape(u.strip()))
+        if full.startswith("http") and not _SITE_ICON.search(full):
+            out += [v for v in (uncropped(full), full) if v and v not in out]
     return out
+
+
+def uncropped(url: str) -> str | None:
+    """The whole picture behind a link that asks the site for a cropped copy (?w=1200&h=630&fit=crop): the
+    copy for sharing cut the crown off LeBron James's head (23 Dec 2026). None when it asks for no crop."""
+    parts = urlparse(url)
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    if not any((k == "crop" and v not in ("", "0")) or (k == "fit" and v == "crop") for k, v in query):
+        return None
+    kept = [(k, v) for k, v in query if k not in ("crop", "fit", "h", "height")]
+    return urlunparse(parts._replace(query=urlencode(kept)))
 
 
 # Picture CDNs whose images are the article's own content, even without a width attribute.
@@ -606,6 +643,31 @@ _INFOBOX_IMAGE = re.compile(
 )
 _CREST_NAME = re.compile(r"logo|crest|badge|emblem|شعار", re.I)
 WIKI_HEADERS = {"User-Agent": "BalaconahNewsroom/1.0 (automated newsroom; logo lookup)"}
+WIKI_GAP_S = 0.5  # pause between two Wikimedia requests
+WIKI_WAIT_BUDGET_S = 360.0  # a whole run waits this long at most, so the send is never very late
+_wiki_last = 0.0
+_wiki_waited = 0.0
+
+
+def wiki_get(http: httpx.Client, url: str, params: Mapping[str, str | int]) -> httpx.Response:
+    """GET from Wikipedia or Commons at a polite pace. They answer 429 to quick bursts, and the 18:00 send
+    of 22 Dec 2026 lost the Jahez, Miniso and SPICE logos to it: requests are spaced out, and a 429 is
+    retried after the wait the server asks for."""
+    global _wiki_last, _wiki_waited
+    for attempt in range(3):
+        time.sleep(max(0.0, _wiki_last + WIKI_GAP_S - time.monotonic()))
+        resp = http.get(url, params=params, headers=WIKI_HEADERS, follow_redirects=True)
+        _wiki_last = time.monotonic()
+        if resp.status_code != 429:
+            break
+        asked = resp.headers.get("retry-after", "")
+        wait = int(asked) if asked.isdigit() else 5 * (attempt + 1)
+        log.info("snap.agent.wiki_busy", wait=wait, attempt=attempt + 1)
+        if attempt == 2 or wait > 65 or _wiki_waited + wait > WIKI_WAIT_BUDGET_S:  # limits are per minute
+            break
+        _wiki_waited += wait
+        time.sleep(wait if WIKI_GAP_S else 0)
+    return resp
 
 
 def infobox_logo_file(wikitext: str) -> str | None:
@@ -618,43 +680,58 @@ def infobox_logo_file(wikitext: str) -> str | None:
     return m.group(1).strip() if m and _CREST_NAME.search(m.group(1)) else None
 
 
-def wikipedia_logo(name: str, http: httpx.Client) -> bytes | None:
+def wikipedia_logo(name: str | Sequence[str], http: httpx.Client) -> bytes | None:
     """The company's logo from its English Wikipedia infobox, rendered to PNG by Wikimedia (800px wide).
 
-    Most company sites block bots or hide the logo in CSS; Wikipedia's infobox is a steadier source.
+    Most company sites block bots or hide the logo in CSS; Wikipedia's infobox is a steadier source. All the
+    page titles worth trying (best first) are read in one request, to stay within Wikimedia's limits.
     """
-    for title in (name, f"{name} (company)", f"{name} (brand)"):
-        try:
-            resp = http.get(
-                "https://en.wikipedia.org/w/api.php",
-                params={
-                    "action": "parse",
-                    "page": title,
-                    "prop": "wikitext",
-                    "section": 0,
-                    "format": "json",
-                    "redirects": 1,
-                },  # fmt: skip
-                headers=WIKI_HEADERS,
-            )
-            if resp.status_code != 200:
-                continue
-            text = resp.json().get("parse", {}).get("wikitext", {}).get("*", "")
-            file = infobox_logo_file(text)
-            if not file:
-                continue
-            img = http.get(
-                f"https://en.wikipedia.org/wiki/Special:FilePath/{quote(file.replace(' ', '_'))}",
-                params={"width": 800},
-                headers=WIKI_HEADERS,
-                follow_redirects=True,
-            )
-            if img.status_code == 200 and (
-                logo := usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))
-            ):
-                return logo
-        except (httpx.HTTPError, ValueError):
+    titles = [name, f"{name} (company)", f"{name} (brand)"] if isinstance(name, str) else list(name)
+    if not titles:
+        return None
+    try:
+        resp = wiki_get(
+            http,
+            "https://en.wikipedia.org/w/api.php",
+            {
+                "action": "query",
+                "titles": "|".join(t.replace("|", " ") for t in titles),
+                "prop": "revisions",
+                "rvprop": "content",
+                "rvslots": "main",
+                "rvsection": 0,
+                "redirects": 1,
+                "format": "json",
+                "formatversion": 2,
+            },
+        )
+        query = resp.json().get("query", {}) if resp.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError):
+        return None
+    texts = {
+        p["title"]: p["revisions"][0].get("slots", {}).get("main", {}).get("content", "")
+        for p in query.get("pages", [])
+        if p.get("revisions")
+    }
+    moved = {m["from"]: m["to"] for m in [*query.get("normalized", []), *query.get("redirects", [])]}
+    for title in titles:
+        for _ in range(2):  # normalised, then redirected
+            title = moved.get(title, title)
+        file = infobox_logo_file(texts.pop(title, ""))
+        if not file:
             continue
+        try:
+            img = wiki_get(
+                http,
+                f"https://en.wikipedia.org/wiki/Special:FilePath/{quote(file.replace(' ', '_'))}",
+                {"width": 800},
+            )
+        except httpx.HTTPError:
+            continue
+        if img.status_code == 200 and (
+            logo := usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))
+        ):
+            return logo
     return None
 
 
@@ -662,7 +739,7 @@ def logo_for(name: str | None, domain: str | None, library: LogoLibrary, http: h
     """One company's logo, searched hard (Razan, 21 Dec 2026: "it failed to find the logo of Sami
     Electronics although it was very easy to find"): the shipped library, the company's own website
     (SVG logos included), its Wikipedia infobox (also via a Wikipedia search when the name is not the
-    page title), then Wikimedia Commons."""
+    page title), its app's icon in the App Store, then Wikimedia Commons."""
     if (known := library.find(name, domain)) is not None:
         return known
     if domain and (site := site_logo(domain, http)) is not None:
@@ -670,9 +747,11 @@ def logo_for(name: str | None, domain: str | None, library: LogoLibrary, http: h
     if name and (wiki := wikipedia_logo(name, http)) is not None:
         return wiki
     if name:
-        for title in wikipedia_titles(name, http):
-            if title.lower() != name.lower() and (wiki := wikipedia_logo(title, http)) is not None:
-                return wiki
+        others = [t for t in wikipedia_titles(name, http) if t.lower() != name.lower()]
+        if (wiki := wikipedia_logo(others, http)) is not None:
+            return wiki
+        if (app := app_store_logo(name, http)) is not None:
+            return app
         if (commons := commons_logo(name, http)) is not None:
             return commons
     log.info("snap.agent.no_logo", name=name, domain=domain)
@@ -701,10 +780,10 @@ def site_logo(domain: str, http: httpx.Client) -> bytes | None:
 def wikipedia_titles(name: str, http: httpx.Client) -> list[str]:
     """English Wikipedia page titles that a search for the company name finds."""
     try:
-        resp = http.get(
+        resp = wiki_get(
+            http,
             "https://en.wikipedia.org/w/api.php",
-            params={"action": "query", "list": "search", "srsearch": name, "srlimit": 3, "format": "json"},
-            headers=WIKI_HEADERS,
+            {"action": "query", "list": "search", "srsearch": name, "srlimit": 3, "format": "json"},
         )
         hits = resp.json().get("query", {}).get("search", []) if resp.status_code == 200 else []
     except (httpx.HTTPError, ValueError):
@@ -712,12 +791,35 @@ def wikipedia_titles(name: str, http: httpx.Client) -> list[str]:
     return [str(h.get("title")) for h in hits if h.get("title")]
 
 
+def app_store_logo(name: str, http: httpx.Client) -> bytes | None:
+    """The icon of the company's own app, from Apple's free search in the Saudi store: young Saudi apps
+    (Jahez, SPICE; 22 Dec 2026) are on neither Wikipedia nor Commons. The app's name must start with the
+    company's; whether it really is that company's is checked like any other found logo."""
+    try:
+        resp = http.get(
+            "https://itunes.apple.com/search",
+            params={"term": name, "country": "sa", "entity": "software", "limit": 10},
+        )
+        apps = resp.json().get("results", []) if resp.status_code == 200 else []
+        named = re.compile(rf"{re.escape(name)}\b", re.I)
+        for app in apps:
+            if not named.match(str(app.get("trackName", ""))) or not app.get("artworkUrl512"):
+                continue
+            img = http.get(str(app["artworkUrl512"]))
+            if img.status_code == 200:
+                return usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))
+    except (httpx.HTTPError, ValueError):
+        pass
+    return None
+
+
 def commons_logo(name: str, http: httpx.Client) -> bytes | None:
     """A file named like "<company> logo" on Wikimedia Commons, rendered to PNG by Wikimedia."""
     try:
-        resp = http.get(
+        resp = wiki_get(
+            http,
             "https://commons.wikimedia.org/w/api.php",
-            params={
+            {
                 "action": "query",
                 "list": "search",
                 "srsearch": f"{name} logo",
@@ -725,7 +827,6 @@ def commons_logo(name: str, http: httpx.Client) -> bytes | None:
                 "srlimit": 5,
                 "format": "json",
             },
-            headers=WIKI_HEADERS,
         )
         hits = resp.json().get("query", {}).get("search", []) if resp.status_code == 200 else []
     except (httpx.HTTPError, ValueError):
@@ -737,11 +838,10 @@ def commons_logo(name: str, http: httpx.Client) -> bytes | None:
         if "logo" not in low or not all(w in low for w in words):
             continue
         try:
-            img = http.get(
+            img = wiki_get(
+                http,
                 f"https://commons.wikimedia.org/wiki/Special:FilePath/{quote(title.removeprefix('File:'))}",
-                params={"width": 800},
-                headers=WIKI_HEADERS,
-                follow_redirects=True,
+                {"width": 800},
             )
             if img.status_code == 200 and (
                 logo := usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))
@@ -793,6 +893,22 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story
     return check.is_the_logo
 
 
+def checked_logo(
+    name: str | None,
+    domain: str | None,
+    library: LogoLibrary,
+    http: httpx.Client,
+    is_logo: Callable[[bytes, str], bool] | None = None,
+) -> bytes | None:
+    """One company's logo; with ``is_logo``, one from outside the shipped library is checked to be its own."""
+    if (known := library.find(name, domain)) is not None:  # the shipped library is checked by hand
+        return known
+    logo = logo_for(name, domain, library, http)
+    if logo is not None and is_logo is not None and not is_logo(logo, name or domain or ""):
+        return None
+    return logo
+
+
 def find_logo(
     pick: SnapPick,
     library: LogoLibrary,
@@ -804,12 +920,7 @@ def find_logo(
     With ``is_logo``, every logo not from the shipped library is checked to be that company's."""
 
     def one(name: str | None, domain: str | None) -> bytes | None:
-        if library.find(name, domain) is not None:  # the shipped library is checked by hand
-            return library.find(name, domain)
-        logo = logo_for(name, domain, library, http)
-        if logo is not None and is_logo is not None and not is_logo(logo, name or domain or ""):
-            return None
-        return logo
+        return checked_logo(name, domain, library, http, is_logo)
 
     if len(pick.companies) >= 2:
         logos = [one(c.name_en, c.domain) for c in pick.companies[:4]]
@@ -1032,8 +1143,10 @@ def design_rebrand(
     designer: Designer, brief: Brief, photo_urls: Sequence[str], deps: AgentDeps, session: Session
 ) -> Designed:
     """The new-identity template. When the two logos can't be shown whole and clean, the story still goes out
-    (missing a big rebrand is worse), with the name on a card and a note asking the team for both logos: never
-    a distorted logo (rule 31), and never the company's logo alone, which may be the old one."""
+    (missing a big rebrand is worse) with a picture of the story and a note asking the team for both logos:
+    never a distorted logo (rule 31), and never the company's logo alone, which may be the old one. Without a
+    picture, the name is written as in the headline: «AGFUND» typeset in Latin capitals looked like the new
+    logo itself, which it was not (23 Dec 2026)."""
     from newsroom.snapchat.designer import NOTE_REBRAND, Designed
     from newsroom.snapchat.rebrand import RebrandError, rebrand_photo
 
@@ -1045,14 +1158,19 @@ def design_rebrand(
         approved = None
     if approved is not None:
         return Designed(approved, photo_urls[0] if photo_urls else "", None, "", 1)
-    card = designer.fallback(brief, None, 1)
-    return Designed(card.photo, card.photo_url, None, NOTE_REBRAND, 1)
+    shown = designer.design(replace(brief, logo=None))
+    photo = shown.photo
+    if shown.photo_url == "name-card":
+        named = re.search(r"«[^»]+»", brief.headline)
+        photo = frame_photo(name_card(named.group(0) if named else brief.headline))
+    return Designed(photo, shown.photo_url, None, NOTE_REBRAND, shown.attempts)
 
 
 def prepare_posts(
     session: Session, config: Config, opts: AgentOpts, deps: AgentDeps, slot: str, today: date
 ) -> list[Prepared]:
-    from newsroom.snapchat.designer import Brief, Designer
+    from newsroom.snapchat.copydesk import sharpen
+    from newsroom.snapchat.designer import NOTE_NO_LOGO, Brief, Designer
 
     count = opts.posts_per_slot.get(slot, 9)
     since = deps.now() - timedelta(hours=opts.lookback_hours)
@@ -1068,10 +1186,10 @@ def prepare_posts(
     if not cands:
         log.warning("snap.agent.no_candidates")
         return []
-    snap_editorial = _snapchat_yaml().get("editorial") or {}
+    system = system_prompt(config.editorial_profile, _snapchat_yaml().get("editorial") or {}, opts.examples)
     selection = deps.llm.parse(
         agent="snapchat_editor",
-        system=[system_prompt(config.editorial_profile, snap_editorial, opts.examples)],
+        system=[system],
         user=user_prompt(
             cands, round(count * opts.picks_factor), recent, slot, team_decisions(session, today)
         ),
@@ -1094,6 +1212,7 @@ def prepare_posts(
             log.info("snap.agent.unresolved", ref=pick.ref, error=str(exc)[:200])
             continue
         photo_urls: list[str] = []
+        story = f"{item.title or ''}\n{item.body or ''}"
         try:
             photo_urls = tweet_photos(article, deps.http)
             if not photo_urls:
@@ -1104,14 +1223,18 @@ def prepare_posts(
                     log.info("snap.agent.opinion_skipped", ref=pick.ref, url=article[:200])
                     continue
                 photo_urls = page_images(page.text, article)
+                story = f"{item.title or ''}\n{article_text(page.text) or item.body or ''}"
         except Exception as exc:  # noqa: BLE001
             log.info("snap.agent.page_failed", ref=pick.ref, error=str(exc)[:200])
             continue
+        headline, caption = pick.headline.strip(), pick.caption.strip()
+        if not pick.rebrand:  # a rebrand's headline is fixed
+            headline, caption = sharpen(deps.llm, session, system, headline, caption, story)
         brief = Brief(
-            headline=pick.headline.strip(),
-            caption=pick.caption.strip(),
+            headline=headline,
+            caption=caption,
             own_urls=photo_urls,
-            story=f"{item.title or ''}\n{item.body or ''}",
+            story=story,
             company=pick.company_name_en,
             domain=pick.company_domain,
             title_work=pick.title_work,
@@ -1121,7 +1244,7 @@ def prepare_posts(
         if pick.rebrand:  # Razan's rebrand template, with the source's own logos (19 Dec 2026)
             designed = design_rebrand(designer, brief, photo_urls, deps, session)
         else:
-            check = partial(logo_is, deps.llm, session, story=pick.headline)
+            check = partial(logo_is, deps.llm, session, story=brief.headline)
             brief.logo = find_logo(pick, deps.library, deps.http, check)
             if pick.title_work:
                 designed = designer.design_poster(brief)
@@ -1130,6 +1253,8 @@ def prepare_posts(
                     continue
             else:
                 designed = designer.design(brief)
+            if pick.company_name_en and brief.logo is None and not designed.note:  # rule 26: always a logo
+                designed = replace(designed, note=NOTE_NO_LOGO)
         logo = designed.logo
         out.append(
             Prepared(

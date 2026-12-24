@@ -120,12 +120,16 @@ PERCENT_RE = re.compile(r"\d[\d.,]*\s?%")
 # Runs of Latin words (brand names kept in English, e.g. «Ashi Studio», «Avengers: Doomsday») are isolated
 # left-to-right so their word order and punctuation never flip inside the Arabic line. Tags are skipped.
 MAX_UNBROKEN_LATIN = 24
+MAX_UNBROKEN_CAPTION = 32  # smaller type: «Spider-Man: Brand New Day» split over two lines (23 Dec 2026)
 _ENTITY = r"&[a-z]+;|&#\d+;"
 _LATIN_TOKEN = rf"(?:[A-Za-z0-9'’.:/\\-]|{_ENTITY})"
-LATIN_RUN_RE = re.compile(rf"(<[^>]*>|{_ENTITY})|([A-Za-z]{_LATIN_TOKEN}*(?: [A-Za-z0-9]{_LATIN_TOKEN}*)*)")
+LATIN_RUN_RE = re.compile(
+    rf"(<[^>]*>|{_ENTITY})"
+    rf"|((?:(?<=«)[0-9]+ )?[A-Za-z]{_LATIN_TOKEN}*(?: (?:&amp; )?[A-Za-z0-9]{_LATIN_TOKEN}*)*)"
+)
 
 
-def _ltr_latin(escaped: str) -> str:
+def _ltr_latin(escaped: str, unbroken: int) -> str:
     def sub(m: re.Match[str]) -> str:
         if m.group(1):
             return m.group(1)
@@ -133,15 +137,15 @@ def _ltr_latin(escaped: str) -> str:
         core = run.rstrip(".:,'’-")
         # A short name never breaks across lines: «Claude for Ads» and «GPT-Ada» split mid-name and their
         # «» landed on the wrong lines (21 Dec 2026). Long runs may still wrap so they can't overflow.
-        keep = ' style="white-space:nowrap"' if len(core) <= MAX_UNBROKEN_LATIN else ""
+        keep = ' style="white-space:nowrap"' if len(core) <= unbroken else ""
         return f'<bdi dir="ltr"{keep}>{core}</bdi>{run[len(core) :]}'
 
     return LATIN_RUN_RE.sub(sub, escaped)
 
 
-def ltr_numbers(escaped: str) -> str:
+def ltr_numbers(escaped: str, unbroken: int = MAX_UNBROKEN_LATIN) -> str:
     escaped = PERCENT_RE.sub(lambda m: f'<bdi dir="ltr">{m.group(0)}</bdi>', escaped)
-    return _ltr_latin(escaped)
+    return _ltr_latin(escaped, unbroken)
 
 
 def headline_html(text: str) -> str:
@@ -151,7 +155,7 @@ def headline_html(text: str) -> str:
 def caption_html(text: str) -> str:
     """Escape the caption and set every «name» in semibold, as the news templates do."""
     escaped = html.escape(clean_text(text), quote=False)
-    return ltr_numbers(NAME_RE.sub(lambda m: f"<b>{m.group(0)}</b>", escaped))
+    return ltr_numbers(NAME_RE.sub(lambda m: f"<b>{m.group(0)}</b>", escaped), MAX_UNBROKEN_CAPTION)
 
 
 def data_uri(path: Path) -> str:

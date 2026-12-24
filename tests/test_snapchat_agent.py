@@ -14,9 +14,10 @@ from PIL import Image
 from newsroom.config import load_config
 from newsroom.schemas import RawItemIn
 from newsroom.snapchat import agent as ag
+from newsroom.snapchat.copydesk import SharperCopy
 from newsroom.snapchat.designer import DesignReview
 from newsroom.snapchat.photos import prepare_photo
-from tests.snap_design import answer
+from tests.snap_design import answer, same_words
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 
@@ -103,6 +104,8 @@ class FakeLLM:
         self.logo_checks: list[str] = []
         self.user: Any = ""
         self.reviews: list[str] = []
+        self.drafts: list[str] = []
+        self.sharper: SharperCopy | None = None
 
     def parse(self, **kw: Any) -> Any:
         if kw["output_model"] is ag.LogoCheck:
@@ -113,6 +116,9 @@ class FakeLLM:
                 self.reviews.append(kw["user"][2]["text"])
             return answer(kw, **self.faults)
         assert kw["agent"] == "snapchat_editor" and "UAE" in kw["system"][0]
+        if kw["output_model"] is SharperCopy:
+            self.drafts.append(kw["user"])
+            return self.sharper or same_words(kw)
         self.user = kw["user"]
         return ag.SnapSelection(picks=self.picks)
 
@@ -454,6 +460,25 @@ def test_snapchat_reads_the_newsrooms_official_x_accounts_too() -> None:
     assert keys[0].startswith("official_") and "snap_watch" in keys
 
 
+def test_the_headline_desk_reads_the_article_and_its_words_are_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Razan, 24 Dec 2026: headlines were written from the title alone and restated it."""
+    words = "The lawmakers asked for more matches to be free to watch without a subscription. " * 4
+    page = f"<html><body><article><h1>Letter to Netflix</h1><p>{words}</p></article></body></html>"
+    http = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(200, text=page)))
+    monkeypatch.setattr(ag, "name_card", lambda _n: jpeg(1080, 1150))
+    pick = ag.SnapPick(ref=1, headline="صفقة تصل إلى واشنطن", caption="وصف.", region="saudi", kind="business",
+                       single_company=False)  # fmt: skip
+    llm = FakeLLM([pick])
+    llm.sharper = SharperCopy(news="x", options=[], headline="نواب يطالبون بمباريات مجانية", caption="السبب.")
+    deps = ag.AgentDeps(
+        llm=llm, collectors=[FakeCollector([item(1, "https://pub.com/a", "Letter")])], http=http,
+        library=ag.LogoLibrary(), now=lambda: NOW,
+    )  # fmt: skip
+    posts = ag.prepare_posts(FakeSession(), load_config(), ag.AgentOpts(), deps, "18:00", date(2026, 12, 24))  # type: ignore[arg-type]
+    assert [(p.post.headline, p.post.caption) for p in posts] == [("نواب يطالبون بمباريات مجانية", "السبب.")]
+    assert "without a subscription" in llm.drafts[0]
+
+
 def test_a_story_whose_own_photo_fails_gets_one_from_other_articles() -> None:
     """21 Dec 2026: 5 posts at 18:00 because every story whose first photo failed was dropped."""
 
@@ -520,3 +545,80 @@ def test_the_logo_check_knows_which_story_the_name_comes_from() -> None:
     story = "«مجلس الشورى» يدعو الجامعات"
     assert ag.logo_is(LLM(), None, out.getvalue(), "Shura Council", story=story) is False  # type: ignore[arg-type]
     assert story in asked[0] and "another country" in asked[0]
+
+
+def test_a_busy_wikimedia_is_asked_again_after_the_wait() -> None:
+    calls: list[str] = []
+
+    def answer_(r: httpx.Request) -> httpx.Response:
+        calls.append(str(r.url))
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"retry-after": "1"})
+        return httpx.Response(200, json={"query": {"search": [{"title": "Jahez"}]}})
+
+    http = httpx.Client(transport=httpx.MockTransport(answer_))
+    assert ag.wikipedia_titles("Jahez", http) == ["Jahez"] and len(calls) == 2
+
+
+def test_wikipedia_titles_are_read_in_one_request_and_redirects_followed() -> None:
+    asked: list[httpx.Request] = []
+
+    def reply(r: httpx.Request) -> httpx.Response:
+        asked.append(r)
+        if "FilePath" in str(r.url):
+            assert "Miniso_logo.png" in str(r.url)
+            return httpx.Response(200, content=png_logo(), headers={"content-type": "image/png"})
+        page = {
+            "title": "MINISO",
+            "revisions": [{"slots": {"main": {"content": "| logo = Miniso logo.png"}}}],
+        }
+        query = {"redirects": [{"from": "Miniso", "to": "MINISO"}], "pages": [page]}
+        return httpx.Response(200, json={"query": query})
+
+    assert ag.wikipedia_logo("Miniso", httpx.Client(transport=httpx.MockTransport(reply))) is not None
+    assert len(asked) == 2 and asked[0].url.params["titles"].startswith("Miniso|Miniso (company)")
+
+
+def test_a_young_app_gets_its_icon_from_the_app_store() -> None:
+    apps = [
+        {"trackName": "Spicey Games", "artworkUrl512": "https://a/wrong.png"},
+        {"trackName": "SPICE: Dine & earn", "artworkUrl512": "https://a/right.png"},
+    ]
+
+    def reply(r: httpx.Request) -> httpx.Response:
+        if r.url.host == "itunes.apple.com":
+            return httpx.Response(200, json={"results": apps})
+        assert r.url.path == "/right.png"
+        return httpx.Response(200, content=png_logo(), headers={"content-type": "image/png"})
+
+    assert ag.app_store_logo("SPICE", httpx.Client(transport=httpx.MockTransport(reply))) is not None
+
+
+def test_the_whole_picture_comes_before_its_cropped_share_copy() -> None:
+    """LeBron James's crown, 23 Dec 2026: the og:image was a 1200x630 crop."""
+    html = '<meta property="og:image" content="https://c.x/a.jpg?w=1200&amp;h=630&amp;fit=crop">'
+    assert ag.page_images(html, "https://site.com/")[0] == "https://c.x/a.jpg?w=1200"
+    assert ag.uncropped("https://c.x/a.jpg?w=800&h=500&crop=1") == "https://c.x/a.jpg?w=800"
+    assert ag.uncropped("https://c.x/a.jpg?w=800&fit=max") is None
+
+
+@pytest.mark.parametrize("stand_in", [True, False])
+def test_a_rebrand_without_its_logos_never_shows_a_typeset_logo(
+    monkeypatch: pytest.MonkeyPatch, stand_in: bool
+) -> None:
+    """AGFUND, 23 Dec 2026: the name in Latin capitals looked like the new logo."""
+    from types import SimpleNamespace
+
+    from newsroom.snapchat.designer import NOTE_REBRAND, Brief, Designed
+
+    named: list[str] = []
+    monkeypatch.setattr(ag, "name_card", lambda name: named.append(name) or b"card")
+    monkeypatch.setattr(ag, "frame_photo", lambda data: data)
+    made = Designed(b"photo", "name-card" if stand_in else "https://x/event.jpg", None, "", 2)
+    designer = SimpleNamespace(design=lambda brief: made)
+    brief = Brief(
+        headline="«أجفند» يكشف عن هويته الجديدة", caption="", own_urls=[], story="", company="AGFUND"
+    )
+    got = ag.design_rebrand(designer, brief, [], SimpleNamespace(http=None, llm=None), None)  # type: ignore[arg-type]
+    assert got.note == NOTE_REBRAND and got.logo is None
+    assert (got.photo, named) == ((b"card", ["«أجفند»"]) if stand_in else (b"photo", []))

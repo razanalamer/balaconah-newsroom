@@ -466,12 +466,13 @@ def snap_revise(
     from newsroom.snapchat.photos import PhotoError
     from newsroom.snapchat.revise import (
         RevisionError,
+        linked_images,
         post_in_thread,
         refused_suggestion,
         revise_post,
-        team_image_urls,
         thread_history,
         thread_messages,
+        thread_pictures,
         thread_ts_list,
     )
     from newsroom.snapchat.slack import EditRequest, apply_edit, fetch_slack_file, reply_with_design
@@ -498,7 +499,7 @@ def snap_revise(
 
         today = datetime.now(RIYADH).date()
         try:
-            ready = prepare_suggestion(s, config, opts, deps, link, today)
+            ready = prepare_suggestion(s, config, opts, deps, link, today, remark=text)
         except (SuggestionError, PhotoError) as exc:
             say(f"لم أصمّم هذا الاقتراح: {exc}")
             raise typer.Exit(code=1) from exc
@@ -525,7 +526,11 @@ def snap_revise(
                 retry_suggestion(s, link, parent_user)
                 return
             attached = [fetch_slack_file(u, env.slack_bot_token, deps.http) for u in file or []]
-            earlier, token = team_image_urls(messages, ts), str(env.slack_bot_token or "")
+            attached += linked_images(text, deps.http)
+            token = str(env.slack_bot_token or "")
+            earlier = thread_pictures(
+                messages, thread_ts, ts, lambda u: fetch_slack_file(u, token, deps.http), deps.http
+            )
             plan = revise_post(
                 s,
                 config,
@@ -535,7 +540,7 @@ def snap_revise(
                 text,
                 attached,
                 thread_history(messages, ts),
-                earlier_image=lambda: fetch_slack_file(earlier[0], token, deps.http) if earlier else None,
+                earlier,
             )
             if not plan.is_edit_request:
                 # never leave 👀 without an answer (Razan, 20 Dec 2026: "it stopped responding to us")
@@ -567,7 +572,9 @@ def snap_revise(
                 reason=row.decision_reason,
             )
             apply_edit(s, client, req)
-            reply_with_design(client, row, channel, thread_ts, f"✅ {plan.reply}")
+            reply_with_design(
+                client, row, channel, thread_ts, f"✅ {plan.reply}" if plan.done else plan.reply
+            )
             with contextlib.suppress(Exception):
                 client.reactions_remove(channel=channel, timestamp=ts, name="eyes")
         typer.echo(f"revised post {row.id}\n{REPLIED}")
