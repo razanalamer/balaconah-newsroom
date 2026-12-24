@@ -8,6 +8,7 @@ from typing import Any
 from PIL import Image
 
 from newsroom.snapchat import designer as dz
+from newsroom.snapchat.copydesk import SharperCopy
 
 NO_FAULTS: dict[str, Any] = {
     "top_text": False, "cut_or_hidden": False, "bands": False, "immodest": False, "unnamed_person": False,
@@ -23,6 +24,17 @@ def review(fix: str = "none", x: float = 0.5, **faults: bool) -> dz.DesignReview
 def shown(user: list[dict[str, Any]]) -> int:
     """How many pictures Claude was shown."""
     return sum(1 for b in user if b["type"] == "image")
+
+
+def same_words(kw: dict[str, Any]) -> SharperCopy:
+    """A headline desk that likes the draft as it is."""
+    _, headline, caption = str(kw["user"]).split("\n")[:3]
+    return SharperCopy(
+        news="x",
+        options=[],
+        headline=headline.removeprefix("headline: "),
+        caption=caption.removeprefix("caption: "),
+    )
 
 
 def answer(kw: dict[str, Any], **faults: bool) -> Any:

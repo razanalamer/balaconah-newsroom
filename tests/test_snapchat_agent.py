@@ -14,9 +14,10 @@ from PIL import Image
 from newsroom.config import load_config
 from newsroom.schemas import RawItemIn
 from newsroom.snapchat import agent as ag
+from newsroom.snapchat.copydesk import SharperCopy
 from newsroom.snapchat.designer import DesignReview
 from newsroom.snapchat.photos import prepare_photo
-from tests.snap_design import answer
+from tests.snap_design import answer, same_words
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 
@@ -103,6 +104,8 @@ class FakeLLM:
         self.logo_checks: list[str] = []
         self.user: Any = ""
         self.reviews: list[str] = []
+        self.drafts: list[str] = []
+        self.sharper: SharperCopy | None = None
 
     def parse(self, **kw: Any) -> Any:
         if kw["output_model"] is ag.LogoCheck:
@@ -113,6 +116,9 @@ class FakeLLM:
                 self.reviews.append(kw["user"][2]["text"])
             return answer(kw, **self.faults)
         assert kw["agent"] == "snapchat_editor" and "UAE" in kw["system"][0]
+        if kw["output_model"] is SharperCopy:
+            self.drafts.append(kw["user"])
+            return self.sharper or same_words(kw)
         self.user = kw["user"]
         return ag.SnapSelection(picks=self.picks)
 
@@ -452,6 +458,25 @@ def test_snapchat_reads_the_newsrooms_official_x_accounts_too() -> None:
     assert monid, "Monid runs when its key is set"
     keys = [p.key for p in monid[0].opts.probes]
     assert keys[0].startswith("official_") and "snap_watch" in keys
+
+
+def test_the_headline_desk_reads_the_article_and_its_words_are_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Razan, 24 Dec 2026: headlines were written from the title alone and restated it."""
+    words = "The lawmakers asked for more matches to be free to watch without a subscription. " * 4
+    page = f"<html><body><article><h1>Letter to Netflix</h1><p>{words}</p></article></body></html>"
+    http = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(200, text=page)))
+    monkeypatch.setattr(ag, "name_card", lambda _n: jpeg(1080, 1150))
+    pick = ag.SnapPick(ref=1, headline="صفقة تصل إلى واشنطن", caption="وصف.", region="saudi", kind="business",
+                       single_company=False)  # fmt: skip
+    llm = FakeLLM([pick])
+    llm.sharper = SharperCopy(news="x", options=[], headline="نواب يطالبون بمباريات مجانية", caption="السبب.")
+    deps = ag.AgentDeps(
+        llm=llm, collectors=[FakeCollector([item(1, "https://pub.com/a", "Letter")])], http=http,
+        library=ag.LogoLibrary(), now=lambda: NOW,
+    )  # fmt: skip
+    posts = ag.prepare_posts(FakeSession(), load_config(), ag.AgentOpts(), deps, "18:00", date(2026, 12, 24))  # type: ignore[arg-type]
+    assert [(p.post.headline, p.post.caption) for p in posts] == [("نواب يطالبون بمباريات مجانية", "السبب.")]
+    assert "without a subscription" in llm.drafts[0]
 
 
 def test_a_story_whose_own_photo_fails_gets_one_from_other_articles() -> None:

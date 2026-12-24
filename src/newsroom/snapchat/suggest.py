@@ -24,7 +24,8 @@ from sqlalchemy.orm import Session
 
 from newsroom.config import Config
 from newsroom.snapchat import agent as ag
-from newsroom.snapchat.designer import NOTE_REBRAND, UPLOAD_UPSCALE, Brief, Designed, Designer
+from newsroom.snapchat.copydesk import sharpen
+from newsroom.snapchat.designer import UPLOAD_UPSCALE, Brief, Designed, Designer
 from newsroom.snapchat.slack import OutgoingPost
 
 log = structlog.get_logger()
@@ -117,25 +118,27 @@ def read_source(url: str, http: httpx.Client) -> Source:
     page = http.get(url, headers=ag.BROWSER_HEADERS)
     page.raise_for_status()
     html = page.text
-    import trafilatura
-
     title_m = re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
-    body = trafilatura.extract(html) or ""
     return Source(
         str(page.url),
         unescape(title_m.group(1)).strip() if title_m else "",
-        body[:3000],
+        ag.article_text(html),
         photo_urls=ag.page_images(html, str(page.url)),
     )
 
 
-def suggestion_prompt(src: Source) -> str:
+def suggestion_prompt(src: Source, remark: str = "") -> str:
     kind = "a TWEET" if src.is_tweet else "an ARTICLE"
     return (
         f"Someone on Balaconah's team suggested this story ({kind}) for Snapchat. "
         "It is on-scope by definition: "
         "write the post for it following the HOW TO WRITE rules. Restate only what the source says.\n\n"
         f"URL: {src.url}\nTITLE: {src.title}\nTEXT:\n{src.text}"
+        + (
+            f"\n\nThe first try was refused. THE TEAM'S REPLY ABOUT THIS STORY, which you follow: {remark}"
+            if remark.strip()
+            else ""
+        )
     )
 
 
@@ -157,7 +160,8 @@ def more_photo_urls(
     except httpx.HTTPError:
         return []
     thumbs = [unescape(u) for u in re.findall(r"<News:Image>([^<]+)</News:Image>", feed.text)]
-    found: list[str] = []
+    leads: list[str] = []  # each article's lead picture is about its story; later ones often are not
+    others: list[str] = []
     links = [bing_article_url(unescape(u)) for u in re.findall(r"<link>([^<]+)</link>", feed.text)]
     # Many news sites refuse the server or show no picture (Yahoo, MSN, USA Today), so articles are opened
     # until ``articles`` of them gave a picture, not just the first few (Jay-Z, 22 Dec 2026).
@@ -170,11 +174,12 @@ def more_photo_urls(
             if page.status_code == 200 and not ag.is_opinion(page.text, str(page.url)):
                 images = ag.page_images(page.text, str(page.url))[: 1 if lead_only else MAX_PER_ARTICLE]
                 gave += bool(images)
-                found += images
+                leads += images[:1]
+                others += images[1:]
         except httpx.HTTPError:
             continue
     out: list[str] = []
-    for u in [unescape(f) for f in found] + [t for t in thumbs if not _bing_thumb(t)]:
+    for u in [unescape(f) for f in leads + others] + [t for t in thumbs if not _bing_thumb(t)]:
         if u.startswith("http") and u not in out and u not in skip:
             out.append(u)
     log.info("snap.suggest.more_photos", query=query[:80], found=len(out))
@@ -192,24 +197,110 @@ def commons_photo_urls(query: str, http: httpx.Client) -> list[str]:
     if not query.strip():
         return []
     params: dict[str, str | int] = {
-        "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6, "gsrlimit": 8,
-        "gsrsearch": f"{query} filetype:bitmap", "prop": "imageinfo", "iiprop": "url|size|mime",
-        "iiurlwidth": 1920,
+        **IMAGE_INFO, "generator": "search", "gsrnamespace": 6, "gsrlimit": 12,
+        "gsrsearch": f"{query} filemime:image/jpeg filew:>{MIN_W - 1} fileh:>{MIN_H - 1}",
     }  # fmt: skip
     try:
         resp = ag.wiki_get(http, "https://commons.wikimedia.org/w/api.php", params)
         resp.raise_for_status()
-        pages = (resp.json().get("query") or {}).get("pages") or {}
+        answer = resp.json()
     except (httpx.HTTPError, ValueError) as exc:
         log.info("snap.suggest.commons_failed", query=query[:80], error=str(exc)[:120])
+        return openverse_photo_urls(query, http)
+    if "error" not in answer:
+        pages = sorted(_pages(answer), key=lambda p: p.get("index", 0))
+        out = [u for p in pages if (u := _big_photo(p))]
+        log.info("snap.suggest.commons_photos", query=query[:80], found=len(out))
+        return out
+    # The search answers 200 with «too busy» most of the time from a shared server, and asking again at once
+    # only earns a 50-second ban. It was read as "no pictures" until 24 Dec 2026.
+    log.info("snap.suggest.commons_busy", query=query[:80], error=str(answer["error"])[:120])
+    return openverse_photo_urls(query, http)
+
+
+MIN_W, MIN_H = 1000, 700  # smaller ones are not sharp enough for the frame
+IMAGE_INFO: dict[str, str | int] = {
+    "action": "query", "format": "json", "prop": "imageinfo", "iiprop": "url|size|mime", "iiurlwidth": 1920,
+}  # fmt: skip
+
+
+def _pages(answer: dict[str, Any]) -> list[dict[str, Any]]:
+    return list(((answer.get("query") or {}).get("pages") or {}).values())
+
+
+def _big_photo(page: dict[str, Any]) -> str | None:
+    info = (page.get("imageinfo") or [{}])[0]
+    big = info.get("width", 0) >= MIN_W and info.get("height", 0) >= MIN_H
+    return info.get("thumburl") or info["url"] if big and info.get("mime") == "image/jpeg" else None
+
+
+def openverse_photo_urls(query: str, http: httpx.Client) -> list[str]:
+    """Openverse searches Commons, Flickr and other free libraries, without a key for a few searches a day:
+    kept for when Commons' own search is busy."""
+    try:
+        resp = http.get(
+            "https://api.openverse.org/v1/images/",
+            params={"q": query, "size": "large", "page_size": 12, "license_type": "commercial"},
+            headers={**ag.WIKI_HEADERS, "Accept": "application/json"},
+        )
+        resp.raise_for_status()
+        results = resp.json().get("results") or []
+    except (httpx.HTTPError, ValueError) as exc:
+        log.info("snap.suggest.openverse_failed", query=query[:80], error=str(exc)[:120])
         return []
-    out: list[str] = []
-    for page in sorted(pages.values(), key=lambda p: p.get("index", 0)):
-        info = (page.get("imageinfo") or [{}])[0]
-        big = info.get("width", 0) >= 1000 and info.get("height", 0) >= 700
-        if big and info.get("mime") == "image/jpeg":
-            out.append(info.get("thumburl") or info["url"])
-    log.info("snap.suggest.commons_photos", query=query[:80], found=len(out))
+    out = [
+        _commons_thumb(r["url"], r["width"])
+        for r in results
+        if r.get("url") and (r.get("width") or 0) >= MIN_W and (r.get("height") or 0) >= MIN_H
+    ]
+    log.info("snap.suggest.openverse_photos", query=query[:80], found=len(out))
+    return out
+
+
+_COMMONS_FILE = re.compile(
+    r"(https://upload\.wikimedia\.org/wikipedia/commons)/(\w/\w\w/([^/?]+\.jpe?g))$", re.I
+)
+
+
+def _commons_thumb(url: str, width: int) -> str:
+    """Commons originals can be 20 MB: ask for the 1920px copy."""
+    m = _COMMONS_FILE.match(url)
+    return f"{m.group(1)}/thumb/{m.group(2)}/1920px-{m.group(3)}" if m and width > 1920 else url
+
+
+def wikipedia_photo_urls(name: str, http: httpx.Client, limit: int = 8) -> list[str]:
+    """The photos in a thing's Wikipedia article: a company's products, an airport, a trophy. Large, free, and
+    about the thing itself. It does not go through Commons' search, which is mostly too busy to answer."""
+    if not name.strip():
+        return []
+    lang = "ar" if re.search(r"[\u0600-\u06FF]", name) else "en"
+    api = f"https://{lang}.wikipedia.org/w/api.php"
+    try:
+        found = ag.wiki_get(http, api, {"action": "opensearch", "search": name, "limit": 1, "format": "json"})
+        found.raise_for_status()
+        titles = found.json()[1]
+        if not titles:
+            return []
+        resp = ag.wiki_get(
+            http,
+            api,
+            {**IMAGE_INFO, "titles": titles[0], "generator": "images", "gimlimit": 50, "redirects": 1},
+        )
+        resp.raise_for_status()
+        pages = _pages(resp.json())
+    except (httpx.HTTPError, ValueError, LookupError, AttributeError) as exc:
+        log.info("snap.suggest.wikipedia_failed", name=name[:80], error=str(exc)[:120])
+        return []
+    words = [w for w in re.findall(r"\w+", name.lower()) if len(w) > 2]
+
+    def rank(page: dict[str, Any]) -> tuple[int, int]:
+        """Files named after the thing first, then the newest (a car maker's latest model)."""
+        title = str(page.get("title", "")).lower()
+        years = [int(y) for y in re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)", title)]
+        return -sum(w in title for w in words), -max(years, default=0)
+
+    out = [u for p in sorted(pages, key=rank) if (u := _big_photo(p))][:limit]
+    log.info("snap.suggest.wikipedia_photos", name=name[:80], article=titles[0], found=len(out))
     return out
 
 
@@ -252,8 +343,16 @@ class SuggestedPost:
 
 
 def prepare_suggestion(
-    session: Session, config: Config, opts: ag.AgentOpts, deps: ag.AgentDeps, url: str, today: date
+    session: Session,
+    config: Config,
+    opts: ag.AgentOpts,
+    deps: ag.AgentDeps,
+    url: str,
+    today: date,
+    remark: str = "",
 ) -> SuggestedPost:
+    """``remark`` is what the team replied under a refused suggestion: «مو خبر هوية» was not read, and
+    the same refusal came back (23 Dec 2026)."""
     sent_urls, _, _ = ag.recently_sent(session, today, 30)
     if url in sent_urls:
         raise SuggestionError("سبق أن أرسلنا هذا الخبر خلال الأيام الماضية.")
@@ -264,10 +363,11 @@ def prepare_suggestion(
     if not (src.text or src.title):
         raise SuggestionError("لم أجد نصًا للخبر في هذا الرابط.")
     snap_editorial = ag._snapchat_yaml().get("editorial") or {}
+    system = ag.system_prompt(config.editorial_profile, snap_editorial, opts.examples)
     copy = deps.llm.parse(
         agent="snapchat_editor",
-        system=[ag.system_prompt(config.editorial_profile, snap_editorial, opts.examples)],
-        user=suggestion_prompt(src),
+        system=[system],
+        user=suggestion_prompt(src, remark),
         output_model=SuggestionCopy,
         session=session,
         run_id=None,
@@ -276,6 +376,10 @@ def prepare_suggestion(
         raise SuggestionError(
             "لم أستطع معرفة الخبر من هذا الرابط (غالبًا مقال على X لا يظهر نصه). "
             "اكتب الخبر في رد هنا بجملة، أو أرسل رابطه من موقع آخر."
+        )
+    if not copy.rebrand:  # a rebrand's headline is fixed
+        copy.headline, copy.caption = sharpen(
+            deps.llm, session, system, copy.headline, copy.caption, f"{src.title}\n{src.text}", remark
         )
     source = src.author and f"حساب {src.author} على «X»" or ag._registrable(httpx.URL(src.url).host) or ""
     designer = Designer(deps.llm, session, deps.http, max_upscale=opts.max_photo_upscale)
@@ -293,19 +397,8 @@ def prepare_suggestion(
         search=copy.search_query,
     )
     if copy.rebrand:  # Razan's rebrand template with the source's own logos, never other photos
-        from newsroom.snapchat.photos import PhotoError, prepare_photo
-        from newsroom.snapchat.rebrand import RebrandError, rebrand_photo
-
-        try:
-            photo, _ = prepare_photo(rebrand_photo(src.photo_urls, deps.http, deps.llm, session))
-        except (RebrandError, PhotoError) as exc:
-            raise SuggestionError(
-                f"هذا خبر هوية جديدة، و{exc} أرسل رابطًا فيه صورة الشعارين، أو أرفق صورتهما."
-            ) from exc
-        approved = designer.approve_rebrand(brief, photo)
-        if approved is None:
-            raise SuggestionError(NOTE_REBRAND)
-        designed = Designed(approved, src.photo_urls[0] if src.photo_urls else "", None)
+        # Without both logos: a picture of the story and a note, like the daily posts, not a refusal.
+        designed = ag.design_rebrand(designer, brief, src.photo_urls, deps, session)
     else:
         designed = design_story(designer, brief, session, deps, src, copy)
     post = OutgoingPost(
