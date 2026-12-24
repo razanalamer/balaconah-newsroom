@@ -44,8 +44,8 @@ Work in this order:
    a headline, or it moves from here to there.
    Compare it with the draft: when the draft is already clearer or catchier, keep the draft's words.
 4. caption: one sentence with the detail that completes the headline (number, date, place, reason). It never
-   repeats the headline, and it answers the first question the headline raises. It stands on its own: it does not open
-   with «و», and it has no full stop.
+   repeats the headline, and it answers the first question the headline raises.
+   It stands on its own: it does not open with «و», and it has no full stop.
 
 Examples, from posts the team did not like:
 - Vague: صفقة «Netflix» لكأس العالم تثير جدل سياسيين في أمريكا
