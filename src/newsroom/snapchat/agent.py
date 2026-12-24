@@ -22,11 +22,12 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from html import unescape
+from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlencode, urljoin, urlparse, urlunparse
@@ -735,27 +736,42 @@ def wikipedia_logo(name: str | Sequence[str], http: httpx.Client) -> bytes | Non
     return None
 
 
-def logo_for(name: str | None, domain: str | None, library: LogoLibrary, http: httpx.Client) -> bytes | None:
-    """One company's logo, searched hard (Razan, 21 Dec 2026: "it failed to find the logo of Sami
-    Electronics although it was very easy to find"): the shipped library, the company's own website
-    (SVG logos included), its Wikipedia infobox (also via a Wikipedia search when the name is not the
-    page title), its app's icon in the App Store, then Wikimedia Commons."""
+_REGION = re.compile(r"\s+(?:MENA|MEA|KSA|GCC|UAE|Middle East|Saudi Arabia|Saudi|Arabia)$", re.I)
+
+
+def found_logos(
+    name: str | None, domain: str | None, library: LogoLibrary, http: httpx.Client
+) -> Iterator[bytes]:
+    """Every logo found for one company, searched hard (Razan, 21 Dec 2026: "it failed to find the logo of
+    Sami Electronics although it was very easy to find"): the shipped library, the company's own website
+    (SVG logos included), its Wikipedia infobox (also via a Wikipedia search when the name is not the page
+    title), its app's icon in the App Store, then Wikimedia Commons. A regional office («McCann MENA») is
+    then looked up by the company's own name, whose logo it carries."""
     if (known := library.find(name, domain)) is not None:
-        return known
+        yield known
     if domain and (site := site_logo(domain, http)) is not None:
-        return site
-    if name and (wiki := wikipedia_logo(name, http)) is not None:
-        return wiki
-    if name:
-        others = [t for t in wikipedia_titles(name, http) if t.lower() != name.lower()]
+        yield site
+    names = [name, _REGION.sub("", name)] if name else []
+    for n in dict.fromkeys(names):
+        if n != name and (known := library.find(n, None)) is not None:
+            yield known
+        if (wiki := wikipedia_logo(n, http)) is not None:
+            yield wiki
+        others = [t for t in wikipedia_titles(n, http) if t.lower() != n.lower()]
         if (wiki := wikipedia_logo(others, http)) is not None:
-            return wiki
-        if (app := app_store_logo(name, http)) is not None:
-            return app
-        if (commons := commons_logo(name, http)) is not None:
-            return commons
-    log.info("snap.agent.no_logo", name=name, domain=domain)
-    return None
+            yield wiki
+        if (app := app_store_logo(n, http)) is not None:
+            yield app
+        if (commons := commons_logo(n, http)) is not None:
+            yield commons
+
+
+def logo_for(name: str | None, domain: str | None, library: LogoLibrary, http: httpx.Client) -> bytes | None:
+    """The first logo found for a company."""
+    logo = next(found_logos(name, domain, library, http), None)
+    if logo is None:
+        log.info("snap.agent.no_logo", name=name, domain=domain)
+    return logo
 
 
 def site_logo(domain: str, http: httpx.Client) -> bytes | None:
@@ -893,6 +909,9 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story
     return check.is_the_logo
 
 
+MAX_LOGO_CHECKS = 4  # each costs one small Claude call
+
+
 def checked_logo(
     name: str | None,
     domain: str | None,
@@ -903,10 +922,15 @@ def checked_logo(
     """One company's logo; with ``is_logo``, one from outside the shipped library is checked to be its own."""
     if (known := library.find(name, domain)) is not None:  # the shipped library is checked by hand
         return known
-    logo = logo_for(name, domain, library, http)
-    if logo is not None and is_logo is not None and not is_logo(logo, name or domain or ""):
-        return None
-    return logo
+    if is_logo is None:
+        return logo_for(name, domain, library, http)
+    # One wrong find is not the end: until 24 Dec 2026 a rejected logo from the company's site stopped the
+    # search, though Wikipedia had the right one.
+    for logo in islice(found_logos(name, domain, library, http), MAX_LOGO_CHECKS):
+        if is_logo(logo, name or domain or ""):
+            return logo
+    log.info("snap.agent.no_logo", name=name, domain=domain)
+    return None
 
 
 def find_logo(
@@ -1139,6 +1163,17 @@ def publisher(item: RawItemIn) -> str:
     return item.source_key
 
 
+def is_rebrand_headline(headline: str) -> bool:
+    """The fixed new-identity headline always gets the new-identity template (Google, 24 Dec 2026: the story
+    was not marked as a rebrand, so the two logos went out as an ordinary picture)."""
+    return "عن هويتها الجديدة" in headline or "عن هويته الجديدة" in headline
+
+
+def names_a_brand(pick: SnapPick) -> bool:
+    """A story about one company or a collaboration carries logos; when they are missing the team is told."""
+    return bool(pick.company_name_en) or len(pick.companies) >= 2
+
+
 def design_rebrand(
     designer: Designer, brief: Brief, photo_urls: Sequence[str], deps: AgentDeps, session: Session
 ) -> Designed:
@@ -1228,8 +1263,10 @@ def prepare_posts(
             log.info("snap.agent.page_failed", ref=pick.ref, error=str(exc)[:200])
             continue
         headline, caption = pick.headline.strip(), pick.caption.strip()
-        if not pick.rebrand:  # a rebrand's headline is fixed
+        rebrand = pick.rebrand or is_rebrand_headline(headline)
+        if not rebrand:  # a rebrand's headline is fixed
             headline, caption = sharpen(deps.llm, session, system, headline, caption, story)
+            rebrand = is_rebrand_headline(headline)
         brief = Brief(
             headline=headline,
             caption=caption,
@@ -1241,7 +1278,7 @@ def prepare_posts(
             own_upscale=opts.max_photo_upscale,
         )
         designed: Designed | None
-        if pick.rebrand:  # Razan's rebrand template, with the source's own logos (19 Dec 2026)
+        if rebrand:  # Razan's rebrand template, with the source's own logos (19 Dec 2026)
             designed = design_rebrand(designer, brief, photo_urls, deps, session)
         else:
             check = partial(logo_is, deps.llm, session, story=brief.headline)
@@ -1253,7 +1290,7 @@ def prepare_posts(
                     continue
             else:
                 designed = designer.design(brief)
-            if pick.company_name_en and brief.logo is None and not designed.note:  # rule 26: always a logo
+            if names_a_brand(pick) and brief.logo is None and not designed.note:  # rule 26: always a logo
                 designed = replace(designed, note=NOTE_NO_LOGO)
         logo = designed.logo
         out.append(
@@ -1269,7 +1306,7 @@ def prepare_posts(
                 ),
                 pick=pick,
                 photo_url=designed.photo_url,
-                logo_found=logo is not None or pick.rebrand or designed.photo_url == "logo-card",
+                logo_found=logo is not None or rebrand or designed.photo_url == "logo-card",
             )
         )
         log.info(

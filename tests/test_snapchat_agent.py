@@ -354,6 +354,32 @@ def test_wide_black_band_is_trimmed() -> None:
     assert 480 <= left <= 492 and right == 0
 
 
+def test_a_rejected_logo_is_not_the_end_of_the_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    """«McCann MENA», 24 Dec 2026: the post went out without a logo."""
+    monkeypatch.setattr(ag, "site_logo", lambda _d, _h: b"client's logo")
+    monkeypatch.setattr(ag, "wikipedia_titles", lambda _n, _h: [])
+    monkeypatch.setattr(ag, "app_store_logo", lambda _n, _h: None)
+    monkeypatch.setattr(ag, "commons_logo", lambda _n, _h: None)
+    monkeypatch.setattr(ag, "wikipedia_logo", lambda n, _h: b"mccann" if n == "McCann" else None)
+    got = ag.checked_logo(
+        "McCann MENA", "mccann.com", ag.LogoLibrary(), httpx.Client(), lambda logo, _n: logo == b"mccann"
+    )
+    assert got == b"mccann"
+
+
+def test_a_new_identity_headline_gets_the_new_identity_template() -> None:
+    assert ag.is_rebrand_headline("«Google» تكشف عن هويتها الجديدة")
+    assert not ag.is_rebrand_headline("كاميرا أفلام من «Supreme» و«Kodak» بسعر 6,998 دولار")
+
+
+def test_a_collaboration_without_its_logos_asks_for_them() -> None:
+    """«Supreme» x «Kodak» and «PSG» x «Nike», 24 Dec 2026, went out with no logos and no word about it."""
+    base = dict(ref=1, headline="h", caption="c", region="global", kind="fun", single_company=False)
+    two = [ag.CompanyRef(name_en="Supreme"), ag.CompanyRef(name_en="Kodak")]
+    assert ag.names_a_brand(ag.SnapPick(**base, companies=two))  # type: ignore[arg-type]
+    assert not ag.names_a_brand(ag.SnapPick(**base))  # type: ignore[arg-type]
+
+
 def test_several_companies_get_a_row_of_logos(tmp_path: Path) -> None:
     from newsroom.snapchat.photos import logo_row_count
 
