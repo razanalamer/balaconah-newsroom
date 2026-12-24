@@ -31,13 +31,16 @@ Work in this order:
    - CLEAR: someone who reads only the headline, in two seconds, knows what happened. Every word has one
      meaning. The verb says the real action: «يطالبون»، «تشتري»، «يعود», never a vague one («تثير جدل»، «تصل
      إلى واشنطن»، «تدخل مرحلة جديدة»).
-   - CATCHY: it opens with the most interesting thing in the story, not with the procedure. A plain fact that
-     surprises beats a clever phrase.
+   - CATCHY: it is built on the most interesting thing in the story, not on the procedure. A plain fact that
+     surprises beats a clever phrase. What pulls: a journey from a small start to a big result, a contrast, a
+     number people can picture, a return, a first, something the reader can now do. "X launches Y" is the
+     dullest shape of all: say what Y does for people, or what is new about it.
    - HUMAN: read it aloud. It sounds like a person talking, not like a press release or a translated title: no
      chains of nouns («صفقة … لكأس العالم»), no «ضمن»، «في إطار»، «بهدف»، no metaphor the reader must decode.
    - SHORT: about 5 to 9 words. Everyday Arabic, light grammar.
    - TRUE: nothing that the source does not say, and no exaggeration to make it catchier. A request is not a
      decision, a plan is not a launch, "some matches" is not "all matches".
+   Compare it with the draft: when the draft is already clearer or catchier, keep the draft's words.
 4. caption: one sentence with the detail that completes the headline (number, date, place, reason). It never
    repeats the headline, and it answers the first question the headline raises.
 
@@ -48,6 +51,11 @@ Examples, from posts the team did not like:
   Better: «PUBG» صارت تجربة حقيقية في «بوليفارد وورلد»
 - Procedure first: مصرف سورية المركزي يمنح شركة «برق» السعودية ترخيصًا أوليًا
   Better: شركة «برق» السعودية في طريقها إلى سوريا
+Headlines the team published, which show the taste:
+- «أبشر» تتيح لك اختيار حروف وأرقام لوحة سيارتك
+- «CHERY» ترجع إلى السعودية بسيارة «TIGGO V»
+- «النصر» يخطف كأس السوبر السعودي في الكويت
+- «آماد» صندوق سعودي للأفلام بـ375 مليون ريال
 Learn the way of thinking; never copy an example's words into another story.
 
 Every rule under HOW TO WRITE still applies (names in «», English brand names, one-sentence caption). The

@@ -200,22 +200,21 @@ def commons_photo_urls(query: str, http: httpx.Client) -> list[str]:
         **IMAGE_INFO, "generator": "search", "gsrnamespace": 6, "gsrlimit": 12,
         "gsrsearch": f"{query} filemime:image/jpeg filew:>{MIN_W - 1} fileh:>{MIN_H - 1}",
     }  # fmt: skip
-    for _ in range(2):
-        try:
-            resp = ag.wiki_get(http, "https://commons.wikimedia.org/w/api.php", params)
-            resp.raise_for_status()
-            answer = resp.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            log.info("snap.suggest.commons_failed", query=query[:80], error=str(exc)[:120])
-            break
-        if "error" not in answer:
-            pages = sorted(_pages(answer), key=lambda p: p.get("index", 0))
-            out = [u for p in pages if (u := _big_photo(p))]
-            log.info("snap.suggest.commons_photos", query=query[:80], found=len(out))
-            return out
-        # The search answers 200 with «too busy» most of the time from a shared server. It was read as "no
-        # pictures" until 24 Dec 2026, so Commons gave almost nothing.
-        log.info("snap.suggest.commons_busy", query=query[:80], error=str(answer["error"])[:120])
+    try:
+        resp = ag.wiki_get(http, "https://commons.wikimedia.org/w/api.php", params)
+        resp.raise_for_status()
+        answer = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        log.info("snap.suggest.commons_failed", query=query[:80], error=str(exc)[:120])
+        return openverse_photo_urls(query, http)
+    if "error" not in answer:
+        pages = sorted(_pages(answer), key=lambda p: p.get("index", 0))
+        out = [u for p in pages if (u := _big_photo(p))]
+        log.info("snap.suggest.commons_photos", query=query[:80], found=len(out))
+        return out
+    # The search answers 200 with «too busy» most of the time from a shared server, and asking again at once
+    # only earns a 50-second ban. It was read as "no pictures" until 24 Dec 2026.
+    log.info("snap.suggest.commons_busy", query=query[:80], error=str(answer["error"])[:120])
     return openverse_photo_urls(query, http)
 
 

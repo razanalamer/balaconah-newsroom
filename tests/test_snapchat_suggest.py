@@ -219,7 +219,7 @@ def test_commons_gives_only_large_photos() -> None:
 
 def test_a_busy_commons_is_not_read_as_no_pictures() -> None:
     """24 Dec 2026: Commons answered 200 with «too busy» nearly every time, and the Netflix World Cup post
-    went out as a logo card. It is asked again, then Openverse is."""
+    went out as a logo card. Openverse is asked instead."""
     asked: list[str] = []
     full = "https://upload.wikimedia.org/wikipedia/commons/a/ab/Trophy.jpg"
 
@@ -234,7 +234,7 @@ def test_a_busy_commons_is_not_read_as_no_pictures() -> None:
         return httpx.Response(200, json={"results": results})
 
     got = sg.commons_photo_urls("FIFA World Cup Trophy", httpx.Client(transport=httpx.MockTransport(respond)))
-    assert asked == ["commons.wikimedia.org"] * 2 + ["api.openverse.org"]
+    assert asked == ["commons.wikimedia.org", "api.openverse.org"]
     assert got == ["https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Trophy.jpg/1920px-Trophy.jpg"]
 
 
