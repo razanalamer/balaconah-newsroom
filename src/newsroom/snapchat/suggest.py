@@ -397,9 +397,7 @@ def prepare_suggestion(
         search=copy.search_query,
     )
     # Razan's rebrand template with the source's own logos, never other photos.
-    if copy.rebrand or ag.is_rebrand_headline(
-        copy.headline
-    ):  # Razan's rebrand template with the source's own logos, never other photos
+    if copy.rebrand or ag.is_rebrand_headline(copy.headline):
         # Without both logos: a picture of the story and a note, like the daily posts, not a refusal.
         designed = ag.design_rebrand(designer, brief, src.photo_urls, deps, session)
     else:
