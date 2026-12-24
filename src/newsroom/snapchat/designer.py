@@ -39,6 +39,8 @@ from newsroom.config import CONFIG_DIR
 from newsroom.llm import LLMError, LLMProtocol
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat.photos import (
+    PHOTO_H,
+    PHOTO_W,
     SNAP_SAFE_TOP,
     UPLOAD_UPSCALE,
     PhotoError,
