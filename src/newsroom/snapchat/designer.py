@@ -283,6 +283,25 @@ class Candidate:
     own: bool
 
 
+def _crop_share(photo: bytes) -> tuple[float, float]:
+    """How much of a picture's width and height the 1080x1150 crop keeps."""
+    with Image.open(io.BytesIO(photo)) as img:
+        ratio = PHOTO_W / PHOTO_H * img.height / img.width
+    return min(1.0, ratio), min(1.0, 1 / ratio)
+
+
+def _crop_note(photo: bytes, look: Look) -> str:
+    """Where the crop sits in the whole picture, so that a reviewer who sees only the crop can move it."""
+    w, h = _crop_share(photo)
+    x = min(max(look.focus_x, w / 2), 1 - w / 2)
+    y = min(max(look.focus_y, h / 2), 1 - h / 2)
+    return (
+        f"The crop shows {w:.0%} of the whole picture's width and {h:.0%} of its height, centred at "
+        f"focus_x={x:.2f}, focus_y={y:.2f}. For move_crop give the new centre on that same scale; a side "
+        "shown at 100% cannot move."
+    )
+
+
 class Designer:
     def __init__(
         self,
@@ -341,7 +360,7 @@ class Designer:
         for n, c in enumerate(pool, start=1):
             with Image.open(io.BytesIO(c.photo or c.raw)) as img:
                 size = f"{img.width}x{img.height}"
-                kept = min(1.0, PHOTO_W / PHOTO_H * img.height / img.width)
+            kept, _ = _crop_share(c.photo or c.raw)
             if c.photo and kept < 0.95:
                 size += f", the crop keeps {kept:.0%} of its width"
             origin = "from the story's own link" if c.own else "found by searching"
@@ -366,7 +385,8 @@ class Designer:
             "sharp, attractive picture of the topic is usable even when it does not show the event itself "
             "(rule 7), such as another product of the same company. Stay strict on rules 13 to 18: a car or "
             "building wider than the crop is cut (rule 18), so rank first the pictures it fits in. "
-            "The Holy Mosques and the Kaaba never illustrate a commercial story (rule 15). "
+            "The Holy Mosques and the Kaaba never illustrate a commercial story (rule 15), and a painting, "
+            "an old photo or a place in another country never illustrates a Saudi story of today. "
             "Prefer the link's own pictures when they work (rule 6). Rank the usable ones, best first."
         )
         try:
@@ -410,7 +430,8 @@ class Designer:
             "TASK: image 1 is the finished design; image 2 is its top strip, enlarged, which Snapchat's "
             "buttons cover. Look at it as a demanding art director and check every rule (rule 3). A missing "
             "logo box is solved elsewhere: it is never a reason for another picture. A searched picture may "
-            "show another product or place of the same company (rule 7), when it is recent and attractive. "
+            "show another product or place of the same company, or the thing or place the story is about "
+            "without the company itself (rule 7), when it is recent and attractive: that is not unrelated. "
             "The Holy Mosques and the Kaaba never illustrate a commercial story (immodest: true)."
         )
         try:
@@ -560,7 +581,9 @@ class Designer:
             if photo is None:
                 continue
             attempts += 1
-            result = self.review(brief, photo, logo, own=cand.own)
+            cropped = cand.photo is not None and look.frame == "crop"
+            where = _crop_note(cand.photo, look) if cand.photo and cropped else ""
+            result = self.review(brief, photo, logo, own=cand.own, context=where)
             if result is None:
                 continue
             review, broken = result
@@ -576,8 +599,7 @@ class Designer:
             rejected.append(review.reason)
             if "wrong_logo" in broken:
                 logo = None
-            if review.fix == "move_crop" and cand.url not in moved and look.frame == "crop" and cand.photo:
-                moved.add(cand.url)
+            if review.fix == "move_crop" and cropped:  # as often as the attempts allow: the picture is right
                 again = look.model_copy(update={"focus_x": review.focus_x, "focus_y": review.focus_y})
                 queue.insert(0, (cand, again))
             elif review.fix == "lower_subject" and cand.url not in moved and not brief.tweet_card:

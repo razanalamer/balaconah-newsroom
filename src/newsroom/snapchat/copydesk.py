@@ -40,9 +40,12 @@ Work in this order:
    - SHORT: about 5 to 9 words. Everyday Arabic, light grammar.
    - TRUE: nothing that the source does not say, and no exaggeration to make it catchier. A request is not a
      decision, a plan is not a launch, "some matches" is not "all matches".
+   A label that only names the topic («3 أجيال من عائلة … في تجارة …») is not a headline: something happens in
+   a headline, or it moves from here to there.
    Compare it with the draft: when the draft is already clearer or catchier, keep the draft's words.
 4. caption: one sentence with the detail that completes the headline (number, date, place, reason). It never
-   repeats the headline, and it answers the first question the headline raises.
+   repeats the headline, and it answers the first question the headline raises. It stands on its own: it does not open
+   with «و», and it has no full stop.
 
 Examples, from posts the team did not like:
 - Vague: صفقة «Netflix» لكأس العالم تثير جدل سياسيين في أمريكا

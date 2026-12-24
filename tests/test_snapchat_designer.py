@@ -138,10 +138,17 @@ def test_a_dull_own_picture_is_compared_with_searched_ones(searches: list[str]) 
 
 
 def test_a_bad_crop_is_moved_and_reviewed_again() -> None:
-    reviews = [review("move_crop", 0.0, cut_or_hidden=True), review()]
+    reviews = [
+        review("move_crop", 0.9, cut_or_hidden=True),
+        review("move_crop", 0.0, cut_or_hidden=True),
+        review(),
+    ]
     llm = Director(DesignReview=lambda _kw: reviews.pop(0))
     out = designer(llm).design(brief(own_urls=["https://own/1.jpg"]))
-    assert out.attempts == 2 and out.photo_url == "https://own/1.jpg"
+    assert out.attempts == 3 and out.photo_url == "https://own/1.jpg"
+    first, second, _ = (str(c["user"][-1]) for c in llm.asked(dz.DesignReview))
+    assert "70% of the whole picture's width" in first and "focus_x=0.50" in first
+    assert "focus_x=0.65" in second  # as far right as the crop goes
     assert out.photo == frame_photo(prepare_photo(PICTURES["https://own/1.jpg"], 2.0)[0], 0.0, 0.5)
 
 
