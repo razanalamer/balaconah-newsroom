@@ -4,7 +4,7 @@
 
 limits:
   max_attempts: 3          # rule 3: finished designs reviewed per post before falling back to the logo
-  max_candidates: 8        # pictures compared side by side in one look
+  max_candidates: 12       # pictures compared side by side in one look
   max_searches: 3          # picture searches per post
 
 rules:
@@ -19,8 +19,9 @@ rules:
     7: "The picture must be about the story: the company, product, campaign, place or person. Failing that, any picture related to the topic is fine."
     8: "When the team asks for a specific picture (e.g. the CEO), search for it by name."
     9: "Never say no picture was found. The last resort is the company's logo, big, on the template."
-    10: "No other brand the copy does not name may stand out (e.g. an Apple ad on an AppLovin story)."
-    11: "No prominent person whom the copy does not name. Exception: the official picture that came with the story itself, such as a match poster."
+    # 10 and 11 made clearer on 24 Dec 2026: the World Cup final's own photo was refused on a World Cup story.
+    10: "No other brand the copy does not name may stand out (e.g. an Apple ad on an AppLovin story). Sponsors on shirts and pitch boards are part of a sports picture and are fine."
+    11: "No prominent person whom the copy does not name, when a reader would think the news is about them. Fine: the official picture that came with the story itself, such as a match poster, and people doing what the story is about, such as players celebrating on a World Cup story."
     12: "No opinion columns as a source, and no pictures of their writers."
     13: "No picture carrying another media outlet's logo, watermark or design."
     14: "Real pictures, never AI-generated ones, unless the AI picture is itself the story."

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 from datetime import date
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -15,6 +16,8 @@ from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat import designer as dz
 from newsroom.snapchat import revise as rv
+from newsroom.snapchat import suggest as sg
+from newsroom.snapchat.copydesk import SharperCopy
 from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP, before_after
 from newsroom.snapchat.rebrand import BG, RebrandLayout
 from newsroom.snapchat.server import edit_reply, is_praise
@@ -57,6 +60,9 @@ class FakeLLM:
     ) -> Any:
         if agent == "snapchat_designer":
             return answer({"output_model": output_model, "user": user})
+        if output_model is SharperCopy:
+            self.draft = user
+            return SharperCopy(news="x", options=[], headline="عنوان أوضح", caption="وصف أوضح")
         assert agent == "snapchat_editor" and output_model is rv.RevisionPlan
         assert rv.REVISE_RULES in system
         self.user = user
@@ -91,6 +97,19 @@ def test_new_words_are_saved() -> None:
     photo = r.photo
     rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, "غيّر العنوان")  # type: ignore[arg-type]
     assert (r.headline, r.caption, r.photo) == ("جديد", "نص جديد", photo)
+
+
+def test_weak_wording_is_rewritten_from_the_story(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Razan, 24 Dec 2026: «صياغة الخبر مو واضحة» gave another unclear headline, written without the story."""
+    read = SimpleNamespace(title="Lawmakers write to Netflix", text="They want free matches.")
+    monkeypatch.setattr(sg, "read_source", lambda _url, _http: read)
+    plan = rv.RevisionPlan(
+        is_edit_request=True, headline="قديم", caption="نص", rewrite=True, photo="keep", reply="تم"
+    )
+    r, d = row(), deps(plan)
+    rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "صياغة الخبر مو واضحة")  # type: ignore[arg-type]
+    assert (r.headline, r.caption) == ("عنوان أوضح", "وصف أوضح")
+    assert "They want free matches." in d.llm.draft and "صياغة الخبر مو واضحة" in d.llm.draft  # type: ignore[attr-defined]
 
 
 def side_by_side() -> bytes:

@@ -317,9 +317,11 @@ WHAT TO PICK (Razan's rules)
 {ex}
 
 HOW TO WRITE (Arabic, Balaconah style)
-- headline: ALWAYS catchy, in the SIMPLEST words (Razan, 22 Dec 2026). Up to 8-10 words, at most ~60
-  characters; shorter is better. Lead with what makes a reader stop: the surprise, the big number, the first
-  of its kind, where the company is heading. Leave the official details to the caption. Name the company or
+- headline: ALWAYS clear, catchy and easy to read, in the SIMPLEST words (Razan, 22 and 24 Dec 2026). Never
+  vague, boring or mechanical: whoever reads only the headline knows what happened, and it sounds like a
+  person talking, not a translated title. Up to 8-10 words, at most ~60 characters; shorter is better. Lead
+  with what makes a reader stop: the surprise, the big number, the first of its kind, what changes for people,
+  where the company is heading. Leave the official details to the caption. Name the company or
   person. Names in «». Catchy never means exaggerated: every word must be true to the source, with no
   teasing that hides the news and no question marks or exclamation marks.
   Too heavy: مصرف سورية المركزي يمنح شركة «برق» السعودية ترخيصًا أوليًا
@@ -448,6 +450,13 @@ def is_opinion(html: str, url: str) -> bool:
         if key == "article:section" and _OPINION_SECTION.match(unescape(a.get("content", ""))):
             return True
     return False
+
+
+def article_text(html: str, limit: int = 3000) -> str:
+    """The article's own words, without menus and other stories."""
+    import trafilatura
+
+    return (trafilatura.extract(html) or "")[:limit]
 
 
 def page_images(html: str, base: str) -> list[str]:
@@ -1160,6 +1169,7 @@ def design_rebrand(
 def prepare_posts(
     session: Session, config: Config, opts: AgentOpts, deps: AgentDeps, slot: str, today: date
 ) -> list[Prepared]:
+    from newsroom.snapchat.copydesk import sharpen
     from newsroom.snapchat.designer import NOTE_NO_LOGO, Brief, Designer
 
     count = opts.posts_per_slot.get(slot, 9)
@@ -1176,10 +1186,10 @@ def prepare_posts(
     if not cands:
         log.warning("snap.agent.no_candidates")
         return []
-    snap_editorial = _snapchat_yaml().get("editorial") or {}
+    system = system_prompt(config.editorial_profile, _snapchat_yaml().get("editorial") or {}, opts.examples)
     selection = deps.llm.parse(
         agent="snapchat_editor",
-        system=[system_prompt(config.editorial_profile, snap_editorial, opts.examples)],
+        system=[system],
         user=user_prompt(
             cands, round(count * opts.picks_factor), recent, slot, team_decisions(session, today)
         ),
@@ -1202,6 +1212,7 @@ def prepare_posts(
             log.info("snap.agent.unresolved", ref=pick.ref, error=str(exc)[:200])
             continue
         photo_urls: list[str] = []
+        story = f"{item.title or ''}\n{item.body or ''}"
         try:
             photo_urls = tweet_photos(article, deps.http)
             if not photo_urls:
@@ -1212,14 +1223,18 @@ def prepare_posts(
                     log.info("snap.agent.opinion_skipped", ref=pick.ref, url=article[:200])
                     continue
                 photo_urls = page_images(page.text, article)
+                story = f"{item.title or ''}\n{article_text(page.text) or item.body or ''}"
         except Exception as exc:  # noqa: BLE001
             log.info("snap.agent.page_failed", ref=pick.ref, error=str(exc)[:200])
             continue
+        headline, caption = pick.headline.strip(), pick.caption.strip()
+        if not pick.rebrand:  # a rebrand's headline is fixed
+            headline, caption = sharpen(deps.llm, session, system, headline, caption, story)
         brief = Brief(
-            headline=pick.headline.strip(),
-            caption=pick.caption.strip(),
+            headline=headline,
+            caption=caption,
             own_urls=photo_urls,
-            story=f"{item.title or ''}\n{item.body or ''}",
+            story=story,
             company=pick.company_name_en,
             domain=pick.company_domain,
             title_work=pick.title_work,
@@ -1229,7 +1244,7 @@ def prepare_posts(
         if pick.rebrand:  # Razan's rebrand template, with the source's own logos (19 Dec 2026)
             designed = design_rebrand(designer, brief, photo_urls, deps, session)
         else:
-            check = partial(logo_is, deps.llm, session, story=pick.headline)
+            check = partial(logo_is, deps.llm, session, story=brief.headline)
             brief.logo = find_logo(pick, deps.library, deps.http, check)
             if pick.title_work:
                 designed = designer.design_poster(brief)

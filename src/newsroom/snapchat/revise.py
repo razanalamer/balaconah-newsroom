@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from newsroom.config import Config
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
+from newsroom.snapchat.copydesk import sharpen
 from newsroom.snapchat.designer import CARD_MAX_H, CARD_MAX_W, NOTE_REBRAND, Brief, Designer
 from newsroom.snapchat.photos import (
     PHOTO_H,
@@ -62,6 +63,12 @@ class RevisionPlan(BaseModel):
         description="The headline after the change; the current one if not asked to change."
     )
     caption: str = Field(description="The caption after the change; the current one if not asked to change.")
+    rewrite: bool = Field(
+        default=False,
+        description="True when the team says the WORDING is weak, unclear, boring or heavy without giving "
+        "the words they want («الصياغة ضعيفة», «العنوان مو واضح», «خله جذاب»). The post is then rewritten "
+        "from its source. False when they give the exact words.",
+    )
     photo: Literal["keep", "whole", "before_after", "attached", "first", "other"] = Field(
         description="keep = same picture. whole = show the WHOLE current picture uncropped (e.g. logos or "
         "text cut off, 'not clear', 'show all of it'). before_after = a REBRAND (new identity) post: redraw "
@@ -241,9 +248,10 @@ def revise_post(
 ) -> RevisionPlan:
     """Work out and apply the change to the row's words and photo (rendering and Slack come after)."""
     snap_editorial = ag._snapchat_yaml().get("editorial") or {}
+    system = ag.system_prompt(config.editorial_profile, snap_editorial, opts.examples)
     plan = deps.llm.parse(
         agent="snapchat_editor",
-        system=[ag.system_prompt(config.editorial_profile, snap_editorial, opts.examples), REVISE_RULES],
+        system=[system, REVISE_RULES],
         user=revision_prompt(row, request, attached, history, earlier),
         output_model=RevisionPlan,
         session=session,
@@ -253,6 +261,8 @@ def revise_post(
         return plan
     remember_first_version(row)
     before = row.photo
+    if plan.rewrite:
+        plan.headline, plan.caption = rewritten(session, deps, system, row, plan, request)
     if plan.logos and plan.photo not in ("first", "before_after"):
         row.company_logo = wished_logos(deps, session, plan)
     elif plan.drop_logo:
@@ -307,6 +317,23 @@ def revise_post(
         plan.not_done(NOTE_SAME_PICTURE)  # never «✅ غيّرت الصورة» over the same picture (Razan, 22 Dec 2026)
     row.headline, row.caption = plan.headline.strip(), plan.caption.strip()
     return plan
+
+
+def rewritten(
+    session: Session, deps: ag.AgentDeps, system: str, row: SnapPostRow, plan: RevisionPlan, request: str
+) -> tuple[str, str]:
+    """New words written from the story itself. Until 24 Dec 2026 «صياغة الخبر مو واضحة» was answered without
+    the article at hand, so the new headline was as flat as the old one."""
+    from newsroom.snapchat.suggest import read_source
+
+    story = f"{plan.headline}\n{plan.caption}"
+    if row.source_urls:
+        try:
+            src = read_source(row.source_urls[0], deps.http)
+            story = f"{src.title}\n{src.text}"
+        except httpx.HTTPError as exc:
+            log.info("snap.revise.source_unreadable", error=str(exc)[:200])
+    return sharpen(deps.llm, session, system, row.headline, row.caption, story, request)
 
 
 def wished_logos(deps: ag.AgentDeps, session: Session, plan: RevisionPlan) -> bytes:

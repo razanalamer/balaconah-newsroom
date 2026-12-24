@@ -15,9 +15,11 @@ from newsroom.snapchat import agent as ag
 from newsroom.snapchat import designer as dz
 from newsroom.snapchat import embeds
 from newsroom.snapchat import suggest as sg
+from newsroom.snapchat.copydesk import SharperCopy
 from newsroom.snapchat.photos import logo_row_count
+from newsroom.snapchat.rebrand import RebrandLayout
 from newsroom.snapchat.server import suggestion_links
-from tests.snap_design import answer, review
+from tests.snap_design import answer, review, same_words
 
 TWEET = "https://x.com/Turki_alalshikh/status/2133538947791790569"
 
@@ -56,6 +58,8 @@ class FakeLLM:
     ) -> Any:
         if agent == "snapchat_designer":
             return answer({"output_model": output_model, "user": user})
+        if output_model is SharperCopy:
+            return same_words({"user": user})
         assert agent == "snapchat_editor" and output_model is sg.SuggestionCopy
         self.user = user
         return sg.SuggestionCopy(
@@ -143,6 +147,8 @@ def test_a_book_story_uses_the_cover() -> None:
         def parse(self, **kw: Any) -> Any:
             if kw["agent"] == "snapchat_designer":
                 return answer(kw)
+            if kw["output_model"] is SharperCopy:
+                return same_words(kw)
             if kw["output_model"] is ag.PosterCheck:
                 return ag.PosterCheck(is_poster=True)
             return sg.SuggestionCopy(
@@ -211,6 +217,76 @@ def test_commons_gives_only_large_photos() -> None:
     assert sg.commons_photo_urls("جامعة", httpx.Client(transport=busy)) == []
 
 
+def test_a_busy_commons_is_not_read_as_no_pictures() -> None:
+    """24 Dec 2026: Commons answered 200 with «too busy» nearly every time, and the Netflix World Cup post
+    went out as a logo card. It is asked again, then Openverse is."""
+    asked: list[str] = []
+    full = "https://upload.wikimedia.org/wikipedia/commons/a/ab/Trophy.jpg"
+
+    def respond(req: httpx.Request) -> httpx.Response:
+        asked.append(req.url.host)
+        if req.url.host == "commons.wikimedia.org":
+            return httpx.Response(200, json={"error": {"code": "cirrussearch-too-busy-error"}})
+        results = [
+            {"url": full, "width": 5000, "height": 4000},
+            {"url": "https://flickr.example/s.jpg", "width": 500, "height": 400},
+        ]
+        return httpx.Response(200, json={"results": results})
+
+    got = sg.commons_photo_urls("FIFA World Cup Trophy", httpx.Client(transport=httpx.MockTransport(respond)))
+    assert asked == ["commons.wikimedia.org"] * 2 + ["api.openverse.org"]
+    assert got == ["https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Trophy.jpg/1920px-Trophy.jpg"]
+
+
+def test_a_things_wikipedia_article_gives_its_photos_newest_first() -> None:
+    def page(title: str, w: int = 3000) -> dict[str, Any]:
+        url = "https://w/" + title
+        return {"title": title, "imageinfo": [{"width": w, "height": w, "mime": "image/jpeg", "url": url}]}
+
+    pages = [
+        page("Factory.jpg"),
+        page("Chery Tiggo 2019.jpg"),
+        page("Chery Tiggo 2025.jpg"),
+        page("s.jpg", 90),
+    ]
+
+    def respond(req: httpx.Request) -> httpx.Response:
+        assert req.url.host == "en.wikipedia.org"
+        if req.url.params["action"] == "opensearch":
+            return httpx.Response(200, json=["Chery", ["Chery"], [""], [""]])
+        return httpx.Response(200, json={"query": {"pages": dict(enumerate(pages))}})
+
+    got = sg.wikipedia_photo_urls("Chery", httpx.Client(transport=httpx.MockTransport(respond)))
+    assert got == [
+        "https://w/Chery Tiggo 2025.jpg",
+        "https://w/Chery Tiggo 2019.jpg",
+        "https://w/Factory.jpg",
+    ]
+
+
+def test_the_teams_reply_reaches_a_retried_suggestion() -> None:
+    """Razan, 23 Dec 2026: «مو خبر هوية» under a refused link, and the same refusal came back."""
+    llm = FakeLLM(False)
+    sg.prepare_suggestion(
+        FakeSession(), load_config(), ag.AgentOpts(), deps(llm), TWEET, date(2026, 12, 24), "مو خبر هوية"
+    )  # type: ignore[arg-type]
+    assert "مو خبر هوية" in llm.user
+
+
+def test_a_rebrand_link_without_both_logos_is_designed_not_refused() -> None:
+    class Rebrand(FakeLLM):
+        def parse(self, **kw: Any) -> Any:
+            if kw["output_model"] is RebrandLayout:
+                return RebrandLayout(layout="none", image=1)
+            got = super().parse(**kw)
+            return got.model_copy(update={"rebrand": True}) if isinstance(got, sg.SuggestionCopy) else got
+
+    out = sg.prepare_suggestion(
+        FakeSession(), load_config(), ag.AgentOpts(), deps(Rebrand(False)), TWEET, date(2026, 12, 24)
+    )  # type: ignore[arg-type]
+    assert out.post.photo and out.post.note == dz.NOTE_REBRAND
+
+
 def test_people_in_the_tweets_own_picture_are_not_a_reason_to_refuse_it() -> None:
     """Razan, 21 Dec 2026: the official Super Cup image (two players and the trophy) was refused 3 times."""
 
@@ -220,6 +296,8 @@ def test_people_in_the_tweets_own_picture_are_not_a_reason_to_refuse_it() -> Non
                 return review(unnamed_person=True)
             if kw["agent"] == "snapchat_designer":
                 return answer(kw)
+            if kw["output_model"] is SharperCopy:
+                return same_words(kw)
             return sg.SuggestionCopy(
                 headline="«النصر» و«الأهلي» في نهائي «السوبر السعودي»",
                 caption="وصف قصير.",
@@ -277,7 +355,7 @@ def test_a_link_about_two_companies_gets_both_logos(monkeypatch: pytest.MonkeyPa
 
     class LLM(FakeLLM):
         def parse(self, **kw: Any) -> Any:
-            if kw["agent"] == "snapchat_editor":
+            if kw["output_model"] is sg.SuggestionCopy:
                 return sg.SuggestionCopy(
                     headline="«مطارات الرياض» توقف الحد الأدنى لأجرة لوحات «العربية»",
                     caption="وصف قصير.",

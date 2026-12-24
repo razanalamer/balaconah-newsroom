@@ -58,7 +58,8 @@ log = structlog.get_logger()
 AGENT: Literal["snapchat_designer"] = "snapchat_designer"
 CARD_MAX_W, CARD_MAX_H = 960, 760  # a graphic or logo row shown big on its own plain colour
 MIN_SIDE = 400  # a picture that is itself the news may be this small: it is shown whole, not cropped
-MAX_URLS = 24
+MAX_URLS = 36
+MAX_ROUNDS = 2  # picture searches per post, each with its own plan
 _QUOTED = re.compile(r"«([^»]{2,40})»")
 
 NOTE_LOGO = (
@@ -80,7 +81,7 @@ NOTE_REBRAND = (
 
 class DesignLimits(BaseModel):
     max_attempts: int = Field(default=3, ge=1)
-    max_candidates: int = Field(default=8, ge=1)
+    max_candidates: int = Field(default=12, ge=1)
     max_searches: int = Field(default=3, ge=0)
 
 
@@ -138,6 +139,12 @@ class PicturePlan(BaseModel):
         "about no company, person or place, it is a simple English name of a thing that stands for the topic "
         "and that photo libraries have, e.g. Arabic calligraphy."
     )
+    scenes: list[str] = Field(
+        default_factory=list,
+        description="2 or 3 concrete, photogenic things or places that illustrate this story when no news "
+        "picture works, best first, each named exactly as its English Wikipedia article: FIFA World Cup "
+        "Trophy, Keffiyeh, Hamad International Airport. Not people, companies' offices or abstract ideas.",
+    )
 
 
 class Look(BaseModel):
@@ -182,10 +189,14 @@ class DesignReview(BaseModel):
     )
     immodest: bool = Field(description="Rules 15 and 16: not suitable for a conservative Saudi audience.")
     unnamed_person: bool = Field(
-        description="Rule 11: mainly shows a person (or a few) whom the headline and caption do not name. "
-        "False for crowds and people in the background."
+        description="Rule 11: the picture presents a person whom the headline and caption do not name as if "
+        "the news were about them. False for crowds, people in the background, and people doing what the "
+        "story is about (players in a picture of the competition or club in the story)."
     )
-    other_brand: bool = Field(description="Rule 10: a brand the copy does not name stands out.")
+    other_brand: bool = Field(
+        description="Rule 10: a brand the copy does not name stands out. False for sponsors on shirts and "
+        "pitch boards in a sports picture."
+    )
     outlet_branding: bool = Field(description="Rule 13: another media outlet's logo, watermark or design.")
     ai_generated: bool = Field(
         description="Rule 14: clearly an AI-generated picture, and AI imagery is not the story. "
@@ -299,8 +310,16 @@ class Designer:
             run_id=None,
         )
 
-    def plan(self, brief: Brief) -> PicturePlan:
+    def plan(self, brief: Brief, rejected: Sequence[str] = ()) -> PicturePlan:
         task = "TASK: plan the picture for this post, before seeing any (rule 1)."
+        if rejected:
+            why = "\n".join(f"- {r}" for r in rejected[-16:])
+            task = (
+                f"The first search found nothing to publish. What was wrong with its pictures:\n{why}\n\n"
+                "TASK: plan another way to illustrate this post. Think of what the story is ABOUT, not "
+                "who is in it: the competition's trophy, the product in use, the place. Give new searches "
+                "that avoid those problems, and scenes (rules 1 and 7)."
+            )
         try:
             return self._ask(
                 [_text(f"{_describe(brief)}\nSTORY: {brief.story[:1500]}\n\n{task}")], PicturePlan
@@ -309,8 +328,11 @@ class Designer:
             log.warning("snap.design.plan_failed", error=str(exc)[:200])
             return PicturePlan(kind="event", must_show="", picture_is_news=False, searches=[])
 
-    def compare(self, brief: Brief, plan: PicturePlan, pool: Sequence[Candidate]) -> tuple[Queue, bool]:
-        """The usable pictures, best first, each with its framing; and whether the best is good enough."""
+    def compare(
+        self, brief: Brief, plan: PicturePlan, pool: Sequence[Candidate], rejected: list[str] | None = None
+    ) -> tuple[Queue, bool]:
+        """The usable pictures, best first, each with its framing; and whether the best is good enough.
+        What is wrong with the others is added to ``rejected``."""
         if not pool:
             return [], False
         blocks: list[dict[str, Any]] = []
@@ -335,6 +357,9 @@ class Designer:
             "Read any writing inside a picture, in any language, and mind its file name: a picture of "
             "a place of another religion, or with a sectarian, political or romantic slogan, is not usable "
             "unless the story is about that (rules 7 and 15). For a Saudi story, no picture of a UAE event. "
+            "If none is usable the post shows only a logo on a plain card, which the owner does not want: a "
+            "sharp, attractive picture of the topic is usable even when it does not show the event itself "
+            "(rule 7). Stay strict on rules 13 to 18. "
             "Prefer the link's own pictures when they work (rule 6). Rank the usable ones, best first."
         )
         try:
@@ -348,6 +373,8 @@ class Designer:
             look = looks.get(n)
             if 1 <= n <= len(pool) and look is not None and look.usable:
                 queue.append((pool[n - 1], look))
+        if rejected is not None:
+            rejected += [look.problem for look in got.looks if not look.usable and look.problem]
         log.info(
             "snap.design.compared",
             headline=brief.headline[:80],
@@ -374,7 +401,8 @@ class Designer:
             f"{_describe(brief)}{context and chr(10) + context}{extra}\nLogo box: {'yes' if logo else 'no'}. "
             f"Picture {'came with the story itself' if own else 'was found by searching'}.\n\n"
             "TASK: image 1 is the finished design; image 2 is its top strip, enlarged, which Snapchat's "
-            "buttons cover. Look at it as a demanding art director and check every rule (rule 3)."
+            "buttons cover. Look at it as a demanding art director and check every rule (rule 3). A missing "
+            "logo box is solved elsewhere: it is never a reason for another picture."
         )
         try:
             got = self._ask([_image(full), _image(top), _text(task)], DesignReview)
@@ -428,7 +456,12 @@ class Designer:
 
     def search_urls(self, brief: Brief, plan: PicturePlan) -> list[str]:
         """Picture links from the web for the plan's searches, taken in turn so each search gets a say."""
-        from newsroom.snapchat.suggest import commons_photo_urls, more_photo_urls, named_photo_urls
+        from newsroom.snapchat.suggest import (
+            commons_photo_urls,
+            more_photo_urls,
+            named_photo_urls,
+            wikipedia_photo_urls,
+        )
 
         quoted = _QUOTED.findall(brief.headline)
         topic = brief.company or brief.title_work or (quoted[0] if quoted else "") or brief.headline
@@ -439,7 +472,10 @@ class Designer:
         by_name = plan.kind == "person" or bool(brief.wish)
         find = named_photo_urls if by_name else more_photo_urls
         lists = [find(q, self.http, brief.own_urls) for q in queries]
-        lists.append(commons_photo_urls(queries[-1] if plan.searches else topic, self.http)[:4])
+        # Free libraries: the company, person or place itself, and the things that stand for the topic.
+        name = queries[-1] if plan.searches else topic
+        lists += [wikipedia_photo_urls(n, self.http)[:4] for n in dict.fromkeys([name, *plan.scenes[:3]])]
+        lists.append(commons_photo_urls(plan.scenes[0] if plan.scenes else name, self.http)[:4])
         # The company's or authority's own site: official, large and free of other outlets' logos.
         lists.append(ag.site_photo_urls(brief.domain, self.http)[:4])
         turns = [u for group in zip_longest(*lists) for u in group if u]
@@ -477,26 +513,38 @@ class Designer:
         own = self.gather(
             brief.own_urls, own=True, upscale=brief.own_upscale, small_ok=plan.picture_is_news, brief=brief
         )
-        queue, good = self.compare(brief, plan, own)
-        searched = False
+        rejected: list[str] = []
+        queue, good = self.compare(brief, plan, own, rejected)
+        rounds, seen = 0, set[str]()
+        spare: Designed | None = None
 
         def search(rest: Queue) -> Queue:
-            nonlocal searched
-            searched = True
+            """Round 1: the plan's searches. Round 2, only when nothing of round 1 could be published: a new
+            plan that knows what was wrong (the Netflix World Cup post, 24 Dec 2026)."""
+            nonlocal rounds, plan
+            rounds += 1
+            if rounds == 2:
+                again = self.plan(brief, rejected or ["No picture was found at all."])
+                plan = again.model_copy(update={"picture_is_news": plan.picture_is_news})
+                log.info("snap.design.replanned", headline=brief.headline[:80], searches=plan.searches,
+                         scenes=plan.scenes)  # fmt: skip
             kept = [c for c, _ in rest][: self.limits.max_candidates // 2]
+            urls = [u for u in self.search_urls(brief, plan) if u not in seen]
             found = self.gather(
-                self.search_urls(brief, plan), own=False, upscale=self.max_upscale, small_ok=False,
-                brief=brief,
+                urls, own=False, upscale=self.max_upscale, small_ok=False, brief=brief,
                 have=[*kept, *(c for c in own if c not in kept)][: self.limits.max_candidates // 2],
             )  # fmt: skip
-            return self.compare(brief, plan, [*kept, *found])[0] if found else rest
+            seen.update(urls[:MAX_URLS], (c.url for c in found))
+            return self.compare(brief, plan, [*kept, *found], rejected)[0] if found else rest
 
         if not good:
             queue = search(queue)
         attempts, moved = 0, set[str]()
         lowered: dict[str, bytes] = {}
         while attempts < self.limits.max_attempts:
-            if not queue and (searched or not (queue := search([]))):
+            while not queue and rounds < MAX_ROUNDS:
+                queue = search([])
+            if not queue:
                 break
             cand, look = queue.pop(0)
             photo = lowered.pop(cand.url, None) or self.compose(brief, plan, cand, look)
@@ -512,7 +560,11 @@ class Designer:
                 return Designed(photo, cand.url, None, NOTE_NO_LOGO, attempts)
             if not broken:
                 lost_logo = brief.logo is not None and logo is None
-                return Designed(photo, cand.url, logo, NOTE_NO_LOGO if lost_logo else "", attempts)
+                approved = Designed(photo, cand.url, logo, NOTE_NO_LOGO if lost_logo else "", attempts)
+                if review.fix != "other_picture":
+                    return approved
+                spare = spare or approved  # breaks no rule, yet the art director wants a better one
+            rejected.append(review.reason)
             if "wrong_logo" in broken:
                 logo = None
             if review.fix == "move_crop" and cand.url not in moved and look.frame == "crop" and cand.photo:
@@ -525,6 +577,8 @@ class Designer:
                 if lower is not None:
                     lowered[cand.url] = lower
                     queue.insert(0, (cand, look))
+        if spare is not None:
+            return replace(spare, attempts=attempts)
         return self.fallback(replace(brief, logo=logo), plan, attempts)
 
     def design_poster(self, brief: Brief) -> Designed | None:

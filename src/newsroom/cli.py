@@ -499,7 +499,7 @@ def snap_revise(
 
         today = datetime.now(RIYADH).date()
         try:
-            ready = prepare_suggestion(s, config, opts, deps, link, today)
+            ready = prepare_suggestion(s, config, opts, deps, link, today, remark=text)
         except (SuggestionError, PhotoError) as exc:
             say(f"لم أصمّم هذا الاقتراح: {exc}")
             raise typer.Exit(code=1) from exc
