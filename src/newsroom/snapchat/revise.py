@@ -142,7 +142,9 @@ class RevisionPlan(BaseModel):
 
 REVISE_RULES = """You are revising ONE Snapchat post that Balaconah's team already has in Slack, following a
 team member's reply in its thread. Do exactly what the reply asks and nothing else. Keep the HOW TO WRITE
-rules for any new words. If the reply is not a request to change the post, set is_edit_request to false.
+rules for any new words: light formal Arabic, even though the team's replies are in dialect; words they
+dictate for the post are used exactly as they gave them. If the reply is not a
+request to change the post, set is_edit_request to false.
 REBRAND (new identity) posts: the photo is always the rebrand template (photo before_after) made from the
 source's own logos; never "whole", "other" or "attached" for them (an image the team attaches to a rebrand
 post is an EXAMPLE of the layout, not content). Their headline is always «اسم الجهة» تكشف عن هويتها الجديدة
