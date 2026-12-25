@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import partial
 from html import unescape
@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from newsroom.config import Config
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat.copydesk import sharpen
-from newsroom.snapchat.designer import UPLOAD_UPSCALE, Brief, Designed, Designer
+from newsroom.snapchat.designer import NOTE_NO_LOGO, UPLOAD_UPSCALE, Brief, Designed, Designer
 from newsroom.snapchat.slack import OutgoingPost
 
 log = structlog.get_logger()
@@ -377,7 +377,7 @@ def prepare_suggestion(
             "لم أستطع معرفة الخبر من هذا الرابط (غالبًا مقال على X لا يظهر نصه). "
             "اكتب الخبر في رد هنا بجملة، أو أرسل رابطه من موقع آخر."
         )
-    if not copy.rebrand:  # a rebrand's headline is fixed
+    if not (copy.rebrand or ag.is_rebrand_headline(copy.headline)):  # a rebrand's headline is fixed
         copy.headline, copy.caption = sharpen(
             deps.llm, session, system, copy.headline, copy.caption, f"{src.title}\n{src.text}", remark
         )
@@ -396,7 +396,8 @@ def prepare_suggestion(
         own_upscale=UPLOAD_UPSCALE,
         search=copy.search_query,
     )
-    if copy.rebrand:  # Razan's rebrand template with the source's own logos, never other photos
+    # Razan's rebrand template with the source's own logos, never other photos.
+    if copy.rebrand or ag.is_rebrand_headline(copy.headline):
         # Without both logos: a picture of the story and a note, like the daily posts, not a refusal.
         designed = ag.design_rebrand(designer, brief, src.photo_urls, deps, session)
     else:
@@ -442,4 +443,7 @@ def design_story(
             brief.tweet_card = embeds.tweet_card(src.url)
         except Exception as exc:  # noqa: BLE001 - the post still works with the photo alone
             log.warning("snap.suggest.no_tweet_card", error=str(exc)[:200])
-    return designer.design(brief)
+    designed = designer.design(brief)
+    if ag.names_a_brand(pick) and brief.logo is None and not designed.note:  # rule 26: always a logo
+        designed = replace(designed, note=NOTE_NO_LOGO)
+    return designed
