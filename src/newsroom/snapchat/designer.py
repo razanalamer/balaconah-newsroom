@@ -490,6 +490,7 @@ class Designer:
             commons_photo_urls,
             more_photo_urls,
             named_photo_urls,
+            spa_photo_urls,
             wikipedia_photo_urls,
         )
 
@@ -506,6 +507,13 @@ class Designer:
         name = queries[-1] if plan.searches else topic
         lists += [wikipedia_photo_urls(n, self.http)[:4] for n in dict.fromkeys([name, *plan.scenes[:3]])]
         lists.append(commons_photo_urls(plan.scenes[0] if plan.scenes else name, self.http)[:4])
+        # «واس»: official photos of officials and authorities (free; Razan, 22 Dec 2026).
+        # The plain name comes last: «مجلس الشورى» found the chamber photo that «مجلس الشورى جلسة» missed.
+        for q in dict.fromkeys([*queries, topic]):  # the first search that finds an official photo
+            spa = spa_photo_urls(q, self.http, person=plan.kind == "person")
+            if spa:
+                lists.append(spa)
+                break
         # The company's or authority's own site: official, large and free of other outlets' logos.
         lists.append(ag.site_photo_urls(brief.domain, self.http)[:4])
         turns = [u for group in zip_longest(*lists) for u in group if u]
