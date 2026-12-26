@@ -392,12 +392,18 @@ def test_several_companies_get_a_row_of_logos(tmp_path: Path) -> None:
     row = ag.find_logo(pick, lib, httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404))))
     assert row is not None and logo_row_count(row) == 2
     assert Image.open(io.BytesIO(row)).size == (1040, 300)  # two 260×150 tiles at 2x (bigger, 22 Dec)
-    # A row with a missing logo looks wrong: no logos at all then.
-    gap = pick.model_copy(update={"companies": [*pick.companies, ag.CompanyRef(name_en="nobody")]})
-    assert (
-        ag.find_logo(gap, lib, httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404))))
-        is None
-    )
+    # Nike x POP MART, 26 Dec 2026: one unknown partner must not take the main company's logo away.
+    http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404)))
+    nobody = ag.CompanyRef(name_en="POP MART")
+    gap = pick.model_copy(update={"companies": [*pick.companies, nobody]})
+    missing: list[str] = []
+    row = ag.find_logo(gap, lib, http, None, missing)
+    assert row is not None and logo_row_count(row) == 2
+    assert missing == ["POP MART"] and "«POP MART»" in ag.logo_note(gap, row, missing)
+    # Without the main company's own logo, a partner's alone would tell the wrong story.
+    partner_only = pick.model_copy(update={"companies": [nobody, *pick.companies]})
+    assert ag.find_logo(partner_only, lib, http) is None
+    assert ag.logo_note(pick, row, []) == ""
 
 
 def test_film_posts_find_and_show_the_poster() -> None:
