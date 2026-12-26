@@ -387,6 +387,8 @@ class Designer:
             "building wider than the crop is cut (rule 18), so rank first the pictures it fits in. "
             "The Holy Mosques and the Kaaba never illustrate a commercial story (rule 15), and a painting, "
             "an old photo or a place in another country never illustrates a Saudi story of today. "
+            "A well-known building never stands for a different one (Diriyah's At-Turaif for someone's own "
+            "museum): readers would take it for the place in the story. "
             "Prefer the link's own pictures when they work (rule 6). Rank the usable ones, best first."
         )
         try:
