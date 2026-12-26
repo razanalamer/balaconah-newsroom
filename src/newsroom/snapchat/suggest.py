@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from newsroom.config import Config
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat.copydesk import sharpen
-from newsroom.snapchat.designer import NOTE_NO_LOGO, UPLOAD_UPSCALE, Brief, Designed, Designer
+from newsroom.snapchat.designer import UPLOAD_UPSCALE, Brief, Designed, Designer
 from newsroom.snapchat.slack import OutgoingPost
 
 log = structlog.get_logger()
@@ -431,7 +431,8 @@ def design_story(
         company_domain=copy.company_domain,
     )
     check = partial(ag.logo_is, deps.llm, session, story=pick.headline)
-    brief.logo = ag.find_logo(pick, deps.library, deps.http, check)
+    missing: list[str] = []
+    brief.logo = ag.find_logo(pick, deps.library, deps.http, check, missing)
     if copy.title_work:
         poster = designer.design_poster(brief)
         if poster is not None:
@@ -444,6 +445,6 @@ def design_story(
         except Exception as exc:  # noqa: BLE001 - the post still works with the photo alone
             log.warning("snap.suggest.no_tweet_card", error=str(exc)[:200])
     designed = designer.design(brief)
-    if ag.names_a_brand(pick) and brief.logo is None and not designed.note:  # rule 26: always a logo
-        designed = replace(designed, note=NOTE_NO_LOGO)
+    if not designed.note:
+        designed = replace(designed, note=ag.logo_note(pick, brief.logo, missing))
     return designed

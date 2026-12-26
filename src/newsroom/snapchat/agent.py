@@ -942,9 +942,12 @@ def find_logo(
     library: LogoLibrary,
     http: httpx.Client,
     is_logo: Callable[[bytes, str], bool] | None = None,
+    missing: list[str] | None = None,
 ) -> bytes | None:
     """The single company's logo, or a row of every company's logo for a story about 2-4 of them
-    (Razan, 19 Dec 2026). A row is only used when every logo was found: a row with a gap looks wrong.
+    (Razan, 19 Dec 2026). When one of them can't be found the row holds the others, as long as the story's
+    main company is there, and the missing names are added to ``missing`` so the team is asked for them:
+    until 26 Dec 2026 one unknown partner took every logo away (Nike x POP MART went out with none).
     With ``is_logo``, every logo not from the shipped library is checked to be that company's."""
 
     def one(name: str | None, domain: str | None) -> bytes | None:
@@ -953,12 +956,17 @@ def find_logo(
     if len(pick.companies) >= 2:
         logos = [one(c.name_en, c.domain) for c in pick.companies[:4]]
         found = [lg for lg in logos if lg is not None]
-        if len(found) == len(logos):
+        if missing is not None:
+            missing += [c.name_en for c, lg in zip(pick.companies, logos, strict=False) if lg is None]
+        if len(found) < len(logos):
+            log.info("snap.agent.logo_row_incomplete", found=len(found), wanted=len(logos))
+        if len(found) == 1 and logos[0] is not None:
+            return logos[0]
+        if logos[0] is not None:
             try:
                 return logo_row([prepare_logo(lg) for lg in found])
             except PhotoError:
                 return None
-        log.info("snap.agent.logo_row_incomplete", found=len(found), wanted=len(logos))
         return None
     if not pick.single_company:
         return None
@@ -1178,6 +1186,16 @@ def names_a_brand(pick: SnapPick) -> bool:
     return bool(pick.company_name_en) or len(pick.companies) >= 2
 
 
+def logo_note(pick: SnapPick, logo: bytes | None, missing: Sequence[str]) -> str:
+    """What the team is told when a logo is missing (rule 26: always a logo): which one, by name."""
+    from newsroom.snapchat.designer import NOTE_NO_LOGO
+
+    if missing:
+        names = " و".join(f"«{n}»" for n in missing)
+        return f"لم أجد شعار {names}. ارفعوا الشعارات في صورة واحدة من «تعديل»."
+    return NOTE_NO_LOGO if names_a_brand(pick) and logo is None else ""
+
+
 def design_rebrand(
     designer: Designer, brief: Brief, photo_urls: Sequence[str], deps: AgentDeps, session: Session
 ) -> Designed:
@@ -1209,7 +1227,7 @@ def prepare_posts(
     session: Session, config: Config, opts: AgentOpts, deps: AgentDeps, slot: str, today: date
 ) -> list[Prepared]:
     from newsroom.snapchat.copydesk import sharpen
-    from newsroom.snapchat.designer import NOTE_NO_LOGO, Brief, Designer
+    from newsroom.snapchat.designer import Brief, Designer
 
     count = opts.posts_per_slot.get(slot, 9)
     since = deps.now() - timedelta(hours=opts.lookback_hours)
@@ -1286,7 +1304,8 @@ def prepare_posts(
             designed = design_rebrand(designer, brief, photo_urls, deps, session)
         else:
             check = partial(logo_is, deps.llm, session, story=brief.headline)
-            brief.logo = find_logo(pick, deps.library, deps.http, check)
+            missing: list[str] = []
+            brief.logo = find_logo(pick, deps.library, deps.http, check, missing)
             if pick.title_work:
                 designed = designer.design_poster(brief)
                 if designed is None:  # a film/show post must show its real poster (Razan, 19 Dec 2026)
@@ -1294,8 +1313,8 @@ def prepare_posts(
                     continue
             else:
                 designed = designer.design(brief)
-            if names_a_brand(pick) and brief.logo is None and not designed.note:  # rule 26: always a logo
-                designed = replace(designed, note=NOTE_NO_LOGO)
+            if not designed.note:
+                designed = replace(designed, note=logo_note(pick, brief.logo, missing))
         logo = designed.logo
         out.append(
             Prepared(
