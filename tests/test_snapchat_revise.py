@@ -112,6 +112,21 @@ def test_weak_wording_is_rewritten_from_the_story(monkeypatch: pytest.MonkeyPatc
     assert "They want free matches." in d.llm.draft and "صياغة الخبر مو واضحة" in d.llm.draft  # type: ignore[attr-defined]
 
 
+def test_a_missing_logo_does_not_drop_the_rest_of_the_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Muath, 26 Dec 2026: «صياغة الخبر مو واضحة، واضف الشعارات» changed nothing because of the logos."""
+    monkeypatch.setattr(sg, "read_source", lambda _url, _http: SimpleNamespace(title="t", text="x"))
+    base = dict(is_edit_request=True, headline="قديم", caption="نص", photo="keep", reply="تم")
+    logos = [rv.LogoWish(name="Unknown Reserve")]
+    r = row()
+    plan = rv.RevisionPlan(**base, rewrite=True, logos=logos)  # type: ignore[arg-type]
+    out = rv.revise_post(None, load_config(), ag.AgentOpts(), deps(plan), r, "وضح الصياغة واضف الشعارات")  # type: ignore[arg-type]
+    assert r.headline == "عنوان أوضح"
+    assert not out.done and "Unknown Reserve" in out.reply
+    only_logo = rv.RevisionPlan(**base, logos=logos)  # type: ignore[arg-type]
+    with pytest.raises(rv.RevisionError):
+        rv.revise_post(None, load_config(), ag.AgentOpts(), deps(only_logo), row(), "اضف الشعار")  # type: ignore[arg-type]
+
+
 def side_by_side() -> bytes:
     """A rebrand picture: old logo on the left, new logo on the right, light background."""
     img = Image.new("RGB", (1200, 675), (240, 240, 235))

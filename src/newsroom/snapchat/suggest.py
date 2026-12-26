@@ -59,7 +59,9 @@ class SuggestionCopy(BaseModel):
     )
     rebrand: bool = Field(
         default=False,
-        description="True when the story is a brand/organisation unveiling a new visual identity or logo.",
+        description="True when an existing brand or organisation REPLACES its visual identity or logo. "
+        "False for the FIRST identity of something new (a national year such as «عام الماء 2027», an event, "
+        "a new company): it has no old logo to show.",
     )
     title_work: str | None = Field(
         default=None,

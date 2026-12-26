@@ -36,6 +36,8 @@ Work in this order:
    - CLEAR: someone who reads only the headline, in two seconds, knows what happened. Every word has one
      meaning. The verb says the real action: «يطالبون»، «تشتري»، «يعود», never a vague one («تثير جدل»، «تصل
      إلى واشنطن»، «تدخل مرحلة جديدة»).
+     Nobody asks "who?" or "which?" after reading it: say who does what to whom in words any reader knows, not
+     an industry term, and don't open with campaign or product names that mean nothing yet.
    - CATCHY: it is built on the most interesting thing in the story, not on the procedure. A plain fact that
      surprises beats a clever phrase. What pulls: a journey from a small start to a big result, a contrast, a
      number people can picture, a return, a first, something the reader can now do. "X launches Y" is the
@@ -61,6 +63,10 @@ Examples, from posts the team did not like:
   Better: «PUBG» تتحول إلى تجربة حقيقية في «بوليفارد وورلد»
 - Procedure first: مصرف سورية المركزي يمنح شركة «برق» السعودية ترخيصًا أوليًا
   Better: شركة «برق» السعودية في طريقها إلى سوريا
+- Who are they? «Meta» توقف روبوتات الدردشة المنافسة على «WhatsApp»
+  Better: «Meta» تمنع مساعدي الذكاء الاصطناعي من شركات أخرى من الوصول لـ «WhatsApp»
+- Unknown names first: حملتا «هذي أرضك» و«حمايتها التزام» تجمعان جهات سعودية
+  Better: جهات سعودية تشارك في حملتين لحماية الأرض
 - Dialect: رئيس «McCann MENA»: الذكاء الاصطناعي ما يغني عن الوكالات
   Better: رئيس «McCann MENA»: الذكاء الاصطناعي لا يغني عن الوكالات
 - Dialect: تقدر تطلبه الآن من تطبيق المصرف، وتدفع فيه مشترياتك بدل البطاقة
