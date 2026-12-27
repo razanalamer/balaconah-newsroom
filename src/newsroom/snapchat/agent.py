@@ -150,7 +150,9 @@ class SnapPick(BaseModel):
     )
     rebrand: bool = Field(
         default=False,
-        description="True when the story is a brand/organisation unveiling a new visual identity or logo. "
+        description="True when an existing brand or organisation REPLACES its visual identity or logo. "
+        "False for the FIRST identity of something new (a national year such as «عام الماء 2027», an event, "
+        "a new company): it has no old logo to show. "
         "The post then shows the old and new logos in the rebrand template.",
     )
 
@@ -331,6 +333,9 @@ HOW TO WRITE (Arabic, Balaconah style)
   (Razan, 25 Dec 2026). Never dialect and never an attempt to sound local, also when the source, a quote or an
   earlier post is in dialect: «لا يغني» not «ما يغني», «يمكنك» not «تقدر», «أصبح» not «صار», «لم يُعلن» not
   «ما انعلن», «يصل إلى الرياض» not «وصل الرياض». Words you put in someone's mouth follow the same rule.
+- NEVER the "not X, but Y" style, and never the word «بل» (Razan, 27 Dec 2026, a standing rule): say directly
+  what happened, without first denying something else. Not «لم تكتفِ بالرعاية، بل أطلقت منتجًا»; write
+  «أطلقت منتجًا إلى جانب الرعاية».
 - Light means simple: short everyday words that every Arab reader knows, and among correct wordings the
   simplest one. Avoid heavy tanween («ترخيص أولي», not «ترخيصًا أوليًا») by choosing a phrase that
   reads easily, and never "correct" the team's simpler wording into a formal one.
@@ -349,8 +354,11 @@ HOW TO WRITE (Arabic, Balaconah style)
 LOGOS AND POSTERS (Razan, 19 Dec 2026)
 - A story about several companies, brands or clubs shows all their logos in a row: list them in companies.
 - A story about a film, series, play, show, album or game shows its official poster: set title_work.
-- A new identity / new logo story is a rebrand: set rebrand. Its headline is ALWAYS exactly
+- A new identity that replaces an earlier one is a rebrand: set rebrand. Its headline is ALWAYS exactly
   «اسم الجهة» تكشف عن هويتها الجديدة (use يكشف for a masculine name, e.g. «المركز …» يكشف عن هويته الجديدة).
+- The first identity of something new has no old logo and is NOT a rebrand (a national year such as «عام الماء
+  2027», an event, a new company): the picture is its own new logo or artwork, and the headline says what it
+  is (e.g. الهوية المعتمدة لعام 2027 «عام الماء»).
 
 OUTPUT: a ranked list of picks, best first, each with the candidate's ref."""
 

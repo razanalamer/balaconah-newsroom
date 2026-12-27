@@ -132,7 +132,8 @@ class PicturePlan(BaseModel):
     must_show: str = Field(description="In a few English words, what the ideal picture shows.")
     picture_is_news: bool = Field(
         description="True only when one particular picture IS the news and nothing can replace it: a poster, "
-        "a tweet, an official campaign artwork or design being announced (rule 21). False for ordinary news."
+        "a tweet, an official campaign artwork or design being announced, the first identity of an event or "
+        "a national year (rule 21). False for ordinary news."
     )
     searches: list[str] = Field(
         description="Up to 3 web searches for that picture, best first, in the language it is best known in. "

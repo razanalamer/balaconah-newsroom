@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from newsroom.snapchat import copydesk
-from newsroom.snapchat.copydesk import SharperCopy, dialect_words, sharpen
+from newsroom.snapchat.copydesk import SharperCopy, dialect_words, not_but_words, sharpen
 
 
 class Desk:
@@ -76,3 +76,18 @@ def test_the_good_examples_in_the_prompt_are_free_of_dialect() -> None:
     ]
     assert len(good) >= 8
     assert [w for line in good for w in dialect_words(line)] == []
+
+
+def test_the_not_but_style_is_written_once_more() -> None:
+    """Razan, 27 Dec 2026: «ابتعد عن استخدام اسلوب النفي "بل" تمامًا»."""
+    desk = Desk(
+        ("«Nike» تطلق حذاء جديد", "الشركة لم تكتفِ بالرعاية، بل صممت الحذاء"),
+        ("«Nike» تطلق حذاء جديد", "صممته الشركة إلى جانب رعايتها للفريق"),
+    )
+    assert run(desk)[1] == "صممته الشركة إلى جانب رعايتها للفريق"
+    assert len(desk.asked) == 2 and "بل" in desk.asked[1]
+
+
+def test_only_the_word_itself_counts() -> None:
+    assert not_but_words("ليس مجرد متجر وإنما تجربة كاملة") == ["وإنما"]
+    assert not_but_words("شركة «بل» توقّع مع قبل وبلد وإبل، والذكاء الاصطناعي لا يغني عن الوكالات") == []

@@ -380,6 +380,16 @@ def test_a_collaboration_without_its_logos_asks_for_them() -> None:
     assert not ag.names_a_brand(ag.SnapPick(**base))  # type: ignore[arg-type]
 
 
+def test_a_first_identity_is_not_a_rebrand() -> None:
+    """«عام الماء 2027», 26 Dec 2026: the bot asked twice for an old logo that never existed."""
+    from newsroom.snapchat import revise, suggest
+
+    for model in (ag.SnapPick, suggest.SuggestionCopy):
+        assert "no old logo" in str(model.model_fields["rebrand"].description)
+    assert "never ask for one" in revise.REVISE_RULES
+    assert not ag.is_rebrand_headline("الهوية المعتمدة لعام 2027 «عام الماء»")
+
+
 def test_several_companies_get_a_row_of_logos(tmp_path: Path) -> None:
     from newsroom.snapchat.photos import logo_row_count
 

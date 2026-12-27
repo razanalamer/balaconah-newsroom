@@ -149,6 +149,10 @@ REBRAND (new identity) posts: the photo is always the rebrand template (photo be
 source's own logos; never "whole", "other" or "attached" for them (an image the team attaches to a rebrand
 post is an EXAMPLE of the layout, not content). Their headline is always «اسم الجهة» تكشف عن هويتها الجديدة
 (يكشف عن هويته for a masculine name), and they have no company-logo box (drop_logo true).
+Only an identity that REPLACES an older one is a rebrand. The first identity of something new (a national year
+such as «عام الماء 2027», an event, a new company) has no old logo: never ask for one. When the team says its
+picture is in the story, use photo "other" with photo_wish "the new logo or identity artwork, whole", and keep
+the headline.
 Never claim in reply a change you did not make, and never describe a new photo you have not seen (say
 "another photo from the story", not who or what is in it). If the post has no company logo box and the team
 asks for the logo, fill logo_company and logo_domain.
@@ -265,8 +269,22 @@ def revise_post(
     before = row.photo
     if plan.rewrite:
         plan.headline, plan.caption = rewritten(session, deps, system, row, plan, request)
+    more_asked = (
+        plan.rewrite
+        or plan.photo != "keep"
+        or (plan.headline, plan.caption)
+        != (
+            row.headline,
+            row.caption,
+        )
+    )
     if plan.logos and plan.photo not in ("first", "before_after"):
-        row.company_logo = wished_logos(deps, session, plan)
+        try:
+            row.company_logo = wished_logos(deps, session, plan)
+        except RevisionError as exc:  # «وضّح الصياغة وأضف الشعارات», 26 Dec 2026: the words were dropped too
+            if not more_asked:
+                raise
+            plan.not_done(f"نفّذت بقية التعديل، لكن {exc}")
     elif plan.drop_logo:
         row.company_logo = None
     elif (
@@ -274,7 +292,10 @@ def revise_post(
     ):  # before the design, so the review sees it
         row.company_logo = ag.logo_for(plan.logo_company, plan.logo_domain or None, deps.library, deps.http)
         if row.company_logo is None and plan.photo == "keep":  # the logo is what they asked for
-            raise RevisionError(f"لم أجد شعار «{plan.logo_company}». ارفع الشعار من «تعديل».")
+            no_logo = f"لم أجد شعار «{plan.logo_company}». ارفع الشعار من «تعديل»."
+            if not more_asked:
+                raise RevisionError(no_logo)
+            plan.not_done(f"نفّذت بقية التعديل، لكن {no_logo}")
     if plan.photo == "whole":
         if row.photo is None:
             raise RevisionError("انتهت مدة حفظ الصورة الأصلية لهذا المنشور. ارفع الصورة من «تعديل».")
