@@ -105,3 +105,40 @@ def test_parse_rejects_unusable_stop(session: Session, config: Config, stop: str
             run_id=None,
         )
     assert session.query(AgentCall).one().stop_reason == stop
+
+
+def test_research_resumes_a_paused_search_and_counts_it(session: Session, config: Config) -> None:
+    def result(url: str) -> SimpleNamespace:
+        return SimpleNamespace(type="web_search_tool_result", content=[SimpleNamespace(url=url)])
+
+    def message(stop: str, blocks: list[Any], searches: int) -> SimpleNamespace:
+        usage = _usage()
+        usage.server_tool_use = SimpleNamespace(web_search_requests=searches, web_fetch_requests=0)
+        return SimpleNamespace(
+            model="claude-opus-5-5", stop_reason=stop, stop_details=None, usage=usage, content=blocks
+        )
+
+    failed = SimpleNamespace(type="web_search_tool_result", content=SimpleNamespace(error_code="unavailable"))
+    page = SimpleNamespace(type="web_fetch_tool_result", content=SimpleNamespace(url="https://b.example"))
+    answers = [
+        message("pause_turn", [result("https://a.example"), failed], 2),
+        message("end_turn", [page, SimpleNamespace(type="text", text="the notes")], 1),
+    ]
+    sent: list[dict[str, Any]] = []
+
+    def stream(**kw: Any) -> _Stream:
+        sent.append({**kw, "messages": list(kw["messages"])})
+        return _Stream(answers[len(sent) - 1])
+
+    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=stream)))
+    got = LLM(config, client=client).research(  # type: ignore[arg-type]
+        agent="snapchat_stories", system=["r"], user="u", session=session, run_id=None, max_searches=5
+    )
+    assert got.notes == "the notes" and got.urls == ["https://a.example", "https://b.example"]
+    assert [len(kw["messages"]) for kw in sent] == [1, 2]
+    assert [kw["tools"][0]["max_uses"] for kw in sent] == [5, 3]
+    calls = session.query(AgentCall).order_by(AgentCall.id).all()
+    assert [c.web_searches for c in calls] == [2, 1]
+    assert calls[0].cost_usd == compute_cost(config.settings.pricing, "claude-opus-5-5", _usage()) + Decimal(
+        "0.02"
+    )

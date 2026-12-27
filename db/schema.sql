@@ -192,6 +192,67 @@ CREATE TABLE snap_posts (
 );
 CREATE INDEX snap_posts_slack_ts ON snap_posts (slack_channel, slack_ts);
 
+-- ── Snapchat brand stories (migration 0008, ADR A53) ────────────────────
+-- One row per week whose ideas were sent (or are being prepared: attempts/tried_at).
+CREATE TABLE snap_story_weeks (
+  week            date PRIMARY KEY,                    -- the Sunday, Riyadh
+  slack_channel   text,
+  slack_ts        text,                                -- the ideas message; story texts are its replies
+  refreshes       smallint NOT NULL DEFAULT 0,         -- times «أفكار جديدة» was pressed
+  picked_by       text,                                -- Slack user ID
+  picked_at       timestamptz,
+  reminded_at     timestamptz,                         -- at most one reminder
+  attempts        smallint NOT NULL DEFAULT 0,
+  tried_at        timestamptz,
+  created_at      timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE snap_stories (
+  id              bigserial PRIMARY KEY,
+  line            text NOT NULL CHECK (line IN ('how', 'tale')),
+  brand           text NOT NULL,                       -- as written on Snap 1
+  brand_en        text NOT NULL DEFAULT '',
+  region          text NOT NULL CHECK (region IN ('local', 'international')),
+  hook            text NOT NULL,                       -- one Arabic line in the ideas message
+  status          text NOT NULL DEFAULT 'idea' CHECK (status IN
+                    ('idea', 'dropped', 'picked', 'text_sent', 'approved', 'designed')),
+  week            date REFERENCES snap_story_weeks(week),  -- the last week it was offered
+  offer_position  smallint,                            -- 1-based place in that week's message
+  times_offered   smallint NOT NULL DEFAULT 0,
+  publish_date    date,
+  source_urls     text[] NOT NULL DEFAULT '{}',
+  to_confirm      text NOT NULL DEFAULT '',            -- what the team should check before publishing
+  slack_channel   text,
+  text_ts         text,                                -- the text message, a reply to the ideas
+  design_ts       text,                                -- the design message; its Snaps are its replies
+  overview_file_id text,
+  approved_by     text,                                -- who approved the text (Slack user ID)
+  approved_at     timestamptz,
+  decision        text CHECK (decision IN ('published', 'rejected')),
+  decided_by      text,
+  decided_at      timestamptz,
+  attempts        smallint NOT NULL DEFAULT 0,         -- of the current step
+  tried_at        timestamptz,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX snap_stories_status ON snap_stories (status);
+
+CREATE TABLE snap_story_snaps (
+  story_id        bigint NOT NULL REFERENCES snap_stories(id) ON DELETE CASCADE,
+  position        smallint NOT NULL,                   -- 1-based; what the team calls «رقم السنابة»
+  paragraphs      text[] NOT NULL,                     -- *…* marks the orange words
+  text_at         text NOT NULL DEFAULT 'bottom' CHECK (text_at IN ('top', 'bottom')),
+  source_urls     text[] NOT NULL DEFAULT '{}',
+  picture         text NOT NULL DEFAULT '',            -- what the ideal picture shows
+  searches        text[] NOT NULL DEFAULT '{}',
+  photo           bytea,                               -- cropped to 1080×1920; cleared after two weeks
+  photo_url       text,
+  photo_credit    text NOT NULL DEFAULT '',
+  needs_picture   boolean NOT NULL DEFAULT false,      -- a stand-in was used, the team was told
+  PRIMARY KEY (story_id, position)
+);
+
 -- ── Balaconah archive (for "already covered?" and voice examples) ────────
 CREATE TABLE balaconah_archive (
   id              bigserial PRIMARY KEY,

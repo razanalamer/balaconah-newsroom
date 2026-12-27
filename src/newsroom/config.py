@@ -29,6 +29,7 @@ AgentKey = Literal[
     "snapchat_editor",
     "snapchat_photo_check",
     "snapchat_designer",
+    "snapchat_stories",
 ]
 
 
@@ -79,6 +80,7 @@ class AnthropicOpts(BaseModel):
     use_batch_api_for_triage: bool = False
     prompt_caching: bool = True
     web_search_max_uses_per_call: int = 3
+    web_search_usd_per_1000: float = 10.0
 
 
 class Thresholds(BaseModel):

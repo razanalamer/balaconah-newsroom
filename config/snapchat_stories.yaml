@@ -1,0 +1,47 @@
+# The brand-stories line of the Snapchat bot (ADR A53). Format, wording and delivery approved by Razan on
+# 27 Dec 2026; change them here with her OK, never in code.
+
+enabled: true              # false stops the weekly ideas and everything after them
+
+lines:                     # the orange tag on Snap 1
+  how: كيف بدأت؟            # how a brand began
+  tale: حكاية علامة         # any other story behind a brand, e.g. the horse in Ferrari's logo
+
+schedule:                  # Riyadh time
+  ideas_day: sun
+  send_at: "10:00"         # ideas on Sunday; a story's text the day before it is published
+  remind_at: "17:00"       # one reminder on the same day when nobody picked; the bot never picks by itself
+  send_until: "20:00"      # never a first message late at night (after a restart or a merge)
+  publish_days: [mon, wed]
+
+limits:
+  ideas: 4                 # shown in one message; the team picks one per publish day
+  carried_ideas: 2         # at most this many were already offered in an earlier week
+  max_offers: 3            # an idea nobody picked after this many weeks is dropped
+  refreshes: 3             # times a week «أفكار جديدة» can be pressed
+  min_snaps: 5
+  max_snaps: 10
+  max_snap_chars: 190      # what fits on one Snap in the approved type size
+  idea_searches: 6         # paid web searches ($10 per 1,000) per ideas message
+  story_searches: 10       # and per story
+  page_reads: 8            # pages opened in full per story
+  design_rounds: 3         # finished designs reviewed, as for the news posts (rule 3)
+  pictures: 48             # pictures compared per story
+  max_upscale: 2.5         # old photos are small; blurry ones are refused in the review
+  tries: 3                 # a job that keeps failing is reported in the channel after this many
+  photo_retention_days: 14 # pictures kept this long for edits; the text stays
+
+used_brands:               # told before this table existed, so never offered again
+  - {brand: الخطوط السعودية, brand_en: Saudia}
+
+starter_ideas:             # found with Razan on 27 Dec 2026; offered first, before any new search
+  - {line: how, brand: البيك, brand_en: ALBAIK, region: local,
+     hook: "مطعم واحد في مستودع قديم بجدة عام 1974"}
+  - {line: tale, brand: Ferrari, brand_en: Ferrari, region: international,
+     hook: "حصان الشعار كان رمز طيار حربي إيطالي"}
+  - {line: tale, brand: أرامكو, brand_en: Aramco, region: local,
+     hook: "خميس بن رمثان، الدليل الذي رافق الباحثين عن النفط"}
+  - {line: how, brand: LEGO, brand_en: LEGO, region: international,
+     hook: "ورشة نجار دنماركي تحولت إلى أشهر مكعبات في العالم"}
+  - {line: tale, brand: Nike, brand_en: Nike, region: international,
+     hook: "طالبة صممت الشعار مقابل 35 دولارًا"}

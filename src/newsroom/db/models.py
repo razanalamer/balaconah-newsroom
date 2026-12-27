@@ -24,7 +24,7 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, ENUM, JSONB, UUID
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TIMESTAMP
 
 
@@ -247,3 +247,72 @@ class SnapPostRow(Base):
     first_logo: Mapped[bytes | None] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now(), onupdate=func.now())
+
+
+class SnapStoryWeek(Base):
+    """One week of brand stories: its ideas message and who picked (ADR A53)."""
+
+    __tablename__ = "snap_story_weeks"
+    week: Mapped[date] = mapped_column(Date, primary_key=True)  # the Sunday, Riyadh
+    slack_channel: Mapped[str | None] = mapped_column(Text)
+    slack_ts: Mapped[str | None] = mapped_column(Text)
+    refreshes: Mapped[int] = mapped_column(SmallInteger, default=0)
+    picked_by: Mapped[str | None] = mapped_column(Text)
+    picked_at: Mapped[datetime | None] = mapped_column(TZ)
+    reminded_at: Mapped[datetime | None] = mapped_column(TZ)
+    attempts: Mapped[int] = mapped_column(SmallInteger, default=0)
+    tried_at: Mapped[datetime | None] = mapped_column(TZ)
+    created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+
+
+class SnapStory(Base):
+    """A brand story, from an idea in Slack to the designed Snaps (ADR A53)."""
+
+    __tablename__ = "snap_stories"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    line: Mapped[str] = mapped_column(Text)  # how | tale, named in config/snapchat_stories.yaml
+    brand: Mapped[str] = mapped_column(Text)
+    brand_en: Mapped[str] = mapped_column(Text, default="")
+    region: Mapped[str] = mapped_column(Text)  # local | international
+    hook: Mapped[str] = mapped_column(Text)
+    # idea | dropped | picked | text_sent | approved | designed
+    status: Mapped[str] = mapped_column(Text, default="idea")
+    week: Mapped[date | None] = mapped_column(ForeignKey("snap_story_weeks.week"))
+    offer_position: Mapped[int | None] = mapped_column(SmallInteger)
+    times_offered: Mapped[int] = mapped_column(SmallInteger, default=0)
+    publish_date: Mapped[date | None] = mapped_column(Date)
+    source_urls: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    to_confirm: Mapped[str] = mapped_column(Text, default="")
+    slack_channel: Mapped[str | None] = mapped_column(Text)
+    text_ts: Mapped[str | None] = mapped_column(Text)
+    design_ts: Mapped[str | None] = mapped_column(Text)
+    overview_file_id: Mapped[str | None] = mapped_column(Text)
+    approved_by: Mapped[str | None] = mapped_column(Text)
+    approved_at: Mapped[datetime | None] = mapped_column(TZ)
+    decision: Mapped[str | None] = mapped_column(Text)  # published | rejected
+    decided_by: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(TZ)
+    attempts: Mapped[int] = mapped_column(SmallInteger, default=0)  # of the current step
+    tried_at: Mapped[datetime | None] = mapped_column(TZ)
+    created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now(), onupdate=func.now())
+    snaps: Mapped[list[SnapStorySnap]] = relationship(
+        order_by="SnapStorySnap.position", cascade="all, delete-orphan"
+    )
+
+
+class SnapStorySnap(Base):
+    """One Snap of a brand story: its words, and its picture cropped to the full screen."""
+
+    __tablename__ = "snap_story_snaps"
+    story_id: Mapped[int] = mapped_column(ForeignKey("snap_stories.id", ondelete="CASCADE"), primary_key=True)
+    position: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    paragraphs: Mapped[list[str]] = mapped_column(ARRAY(Text))  # *…* marks the orange words
+    text_at: Mapped[str] = mapped_column(Text, default="bottom")  # top | bottom
+    source_urls: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    picture: Mapped[str] = mapped_column(Text, default="")
+    searches: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    photo: Mapped[bytes | None] = mapped_column(LargeBinary)
+    photo_url: Mapped[str | None] = mapped_column(Text)
+    photo_credit: Mapped[str] = mapped_column(Text, default="")
+    needs_picture: Mapped[bool] = mapped_column(Boolean, default=False)

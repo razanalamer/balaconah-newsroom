@@ -46,7 +46,8 @@ def session(migrated_db: str) -> Iterator[Session]:
     with engine.begin() as conn:
         conn.execute(
             text(
-                "TRUNCATE feedback, agent_calls, balaconah_archive, briefings, recommendations, "
+                "TRUNCATE snap_story_snaps, snap_stories, snap_story_weeks, "
+                "feedback, agent_calls, balaconah_archive, briefings, recommendations, "
                 "evaluations, trend_signals, story_items, stories, items, raw_items, sources, runs "
                 "RESTART IDENTITY CASCADE"
             )
