@@ -263,6 +263,7 @@ def test_two_clubs_logos_go_side_by_side_in_the_box() -> None:
     plan = rv.RevisionPlan(
         is_edit_request=True, headline="قديم", caption="نص", photo="keep", reply="تم",
         logos=[rv.LogoWish(name="Al Nassr FC"), rv.LogoWish(name="Al Ahli Saudi FC")],
+        if_logo_missing="keep_box",
     )  # fmt: skip
     d = deps(plan)
     d.library.find = lambda name, domain: logo.getvalue()  # type: ignore[method-assign,assignment]
@@ -580,3 +581,73 @@ def test_a_picture_link_in_a_reply_counts_as_an_attached_picture(monkeypatch: py
     assert rv.linked_images(thumb, http) == [png]
     with pytest.raises(rv.RevisionError, match="رابط الصورة"):
         rv.linked_images("https://a.sa/p.jpg", http)
+
+
+def logo_png(tile: tuple[int, ...] = (0, 0, 0, 255), mark: tuple[int, ...] = (255, 255, 255, 255)) -> bytes:
+    img = Image.new("RGBA", (400, 400), tile)
+    img.paste(mark, (60, 150, 340, 250))
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
+KEEP = dict(is_edit_request=True, headline="قديم", caption="نص", photo="keep", reply="تم")
+
+
+def with_logos(plan: rv.RevisionPlan, r: SnapPostRow, known: dict[str, bytes]) -> rv.RevisionPlan:
+    d = deps(plan)
+    d.library.find = lambda name, domain: known.get(str(name))  # type: ignore[method-assign,assignment]
+    return rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "x")  # type: ignore[arg-type]
+
+
+def test_the_logo_box_can_be_made_bigger_and_stays_so() -> None:
+    """Razan, 27 Dec 2026: «شعارهم صغير مرة» got "I can't change the size of the box"."""
+    from newsroom.snapchat.photos import is_big_logo, logo_row_count, prepare_logo
+
+    r = row()
+    r.company_logo = prepare_logo(logo_png((20, 60, 200, 255)))
+    out = with_logos(rv.RevisionPlan(**KEEP, logo_size="bigger"), r, {})  # type: ignore[arg-type]
+    assert out.done and is_big_logo(r.company_logo) and is_big_logo(prepare_logo(r.company_logo))
+    two = [rv.LogoWish(name="A"), rv.LogoWish(name="B")]
+    known = {"A": logo_png(), "B": logo_png()}
+    with_logos(rv.RevisionPlan(**KEEP, logos=two), r, known)  # type: ignore[arg-type]
+    assert logo_row_count(r.company_logo) == 2 and is_big_logo(r.company_logo)
+    with_logos(rv.RevisionPlan(**KEEP, logo_size="normal"), r, {})  # type: ignore[arg-type]
+    assert logo_row_count(r.company_logo) == 2 and not is_big_logo(r.company_logo)
+
+
+def test_a_logo_is_taken_off_its_black_square() -> None:
+    """Razan, 27 Dec 2026: «لا تحط الشعار بخلفية» about the X logo."""
+    from newsroom.snapchat.photos import is_badge
+
+    r = row()
+    r.company_logo = logo_png()
+    assert is_badge(r.company_logo)
+    out = with_logos(rv.RevisionPlan(**KEEP, plain_logo=True), r, {})  # type: ignore[arg-type]
+    plain = Image.open(io.BytesIO(r.company_logo)).convert("RGBA")
+    assert out.done and plain.width < 300 and plain.getpixel((plain.width // 2, 50)) == (0, 0, 0, 255)
+
+
+def test_a_condition_on_a_missing_logo_is_followed() -> None:
+    """Razan, 27 Dec 2026: «ابحث عنه وبتحصله واذا ما حصلته شيل شعار الهلال» was refused altogether."""
+    two = [rv.LogoWish(name="Al Hilal"), rv.LogoWish(name="Unknown")]
+    r = row()
+    r.company_logo = logo_png()
+    plan = rv.RevisionPlan(**KEEP, logos=two, if_logo_missing="drop_box")  # type: ignore[arg-type]
+    assert with_logos(plan, r, {"Al Hilal": logo_png()}).done and r.company_logo is None
+    plan = rv.RevisionPlan(**KEEP, logos=two)  # type: ignore[arg-type]
+    out = with_logos(plan, r, {"Al Hilal": logo_png()})
+    assert r.company_logo is not None and not out.done and "Unknown" in out.reply
+
+
+def test_a_new_identity_without_its_logos_gets_a_real_picture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Razan, 27 Dec 2026: «ابحث عن صورة، كيف حصلت خبر الهوية بدون صورة؟» was refused without a search."""
+    from newsroom.snapchat.suggest import Source
+
+    monkeypatch.setattr(sg, "read_source", lambda _u, _h: Source("t", "x", "u"))
+    monkeypatch.setattr(sg, "more_photo_urls", lambda *_a, **_k: [])
+    found = dz.Designed(jpeg(PHOTO_W, PHOTO_H, (9, 90, 9)), "https://web/1.jpg", None)
+    monkeypatch.setattr(rv.Designer, "design", lambda self, brief: found)
+    r = row()
+    out = with_logos(rv.RevisionPlan(**(KEEP | {"photo": "before_after"})), r, {})  # type: ignore[arg-type]
+    assert out.done and r.photo == found.photo and out.reply == rv.NOTE_REBRAND_PICTURE

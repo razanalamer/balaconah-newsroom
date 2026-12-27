@@ -113,7 +113,7 @@ class FakeLLM:
             return ag.LogoCheck(is_the_logo=not self.wrong_logo)
         if kw["agent"] == "snapchat_designer":
             if kw["output_model"] is DesignReview:
-                self.reviews.append(kw["user"][2]["text"])
+                self.reviews.append(kw["user"][-1]["text"])
             return answer(kw, **self.faults)
         assert kw["agent"] == "snapchat_editor" and "UAE" in kw["system"][0]
         if kw["output_model"] is SharperCopy:
@@ -664,3 +664,44 @@ def test_a_rebrand_without_its_logos_never_shows_a_typeset_logo(
     got = ag.design_rebrand(designer, brief, [], SimpleNamespace(http=None, llm=None), None)  # type: ignore[arg-type]
     assert got.note == NOTE_REBRAND and got.logo is None
     assert (got.photo, named) == ((b"card", ["«أجفند»"]) if stand_in else (b"photo", []))
+
+
+def test_a_club_crest_is_found_whatever_its_file_is_called() -> None:
+    """«Al Shabab FC», 27 Dec 2026: its crest is «Al Shabab FC (Riyadh).svg», with no "logo" in the name."""
+    assert ag.infobox_logo_file("| image = Al Shabab FC (Riyadh).svg") == "Al Shabab FC (Riyadh).svg"
+    assert (
+        ag.infobox_logo_file("| logo = {{dark mode switch|[[File:YouTube 2024.svg|x]]") == "YouTube 2024.svg"
+    )
+    assert ag.infobox_logo_file("| logo = Omnicom_logo.webp") == "Omnicom_logo.webp"
+    assert ag.infobox_logo_file("| logo = \n| image = Tower in Riyadh.jpg") is None
+
+
+def test_wikidata_gives_the_current_logo() -> None:
+    def reply(r: httpx.Request) -> httpx.Response:
+        if "FilePath" in str(r.url):
+            assert "New_logo.svg" in str(r.url) and "width=960" in str(r.url)
+            return httpx.Response(200, content=png_logo(), headers={"content-type": "image/png"})
+        if r.url.params["action"] == "wbsearchentities":
+            return httpx.Response(200, json={"search": [{"id": "Q1"}]})
+        claims = [
+            {"rank": k, "mainsnak": {"datavalue": {"value": v}}}
+            for k, v in (("preferred", "New logo.svg"), ("normal", "Old logo.svg"))
+        ]
+        return httpx.Response(200, json={"entities": {"Q1": {"claims": {"P154": claims}}}})
+
+    http = httpx.Client(transport=httpx.MockTransport(reply))
+    assert ag.wikidata_logo("Dar Al Arkan", http) is not None
+
+
+def test_a_logo_drawn_in_the_page_is_read() -> None:
+    page = '<header><a class="site-logo" href="/"><svg viewBox="0 0 9 3"><path d="M0 0h9v3z"/></svg></a>'
+    assert len(ag.inline_logos(page)) == 1 and b"xmlns" in ag.inline_logos(page)[0]
+    assert ag.inline_logos('<div class="logo"><svg><use href="#a"/></svg></div>') == []
+
+
+def test_every_shipped_logo_opens_and_is_big_enough() -> None:
+    from newsroom.snapchat.photos import prepare_logo
+
+    files = {p for p in ag.LogoLibrary.load().by_key.values()}
+    assert all(p.exists() for p in files)
+    assert all(prepare_logo(p.read_bytes()) for p in files)

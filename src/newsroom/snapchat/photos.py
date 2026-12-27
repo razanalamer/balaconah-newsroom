@@ -178,6 +178,15 @@ def is_framed(data: bytes) -> bool:
         return False
 
 
+def enlargement(data: bytes) -> float:
+    """How much a downloaded picture must be enlarged to fill the photo area; 1.0 when it is big enough."""
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            return max(1.0, PHOTO_W / img.width, PHOTO_H / img.height)
+    except Exception:  # noqa: BLE001
+        return 1.0
+
+
 def plain_background(data: bytes, tolerance: int = 24, share: float = 0.9) -> bool:
     """True for a graphic on a plain background (logos side by side, a poster on white): most of its edge
     is one colour. Such a picture is shown whole by enlarging its content on that colour, not by padding
@@ -318,12 +327,110 @@ def logo_row_count(data: bytes) -> int:
     return int(value) if value.isdigit() else 0
 
 
+LOGO_SIZE_KEY = "balaconah-logo-size"
+
+
+def big_logo(data: bytes) -> bytes:
+    """The same logo (or row of logos) marked to be shown in a bigger box, for «كبّر الشعار» (27 Dec 2026)."""
+    from PIL import PngImagePlugin
+
+    img = Image.open(io.BytesIO(prepare_logo(data)))
+    meta = PngImagePlugin.PngInfo()
+    if (count := logo_row_count(data)) > 1:
+        meta.add_text(LOGO_ROW_KEY, str(count))
+    meta.add_text(LOGO_SIZE_KEY, "big")
+    out = io.BytesIO()
+    img.save(out, format="PNG", pnginfo=meta)
+    return out.getvalue()
+
+
+def normal_logo(data: bytes) -> bytes:
+    """The same logo without the mark of ``big_logo``."""
+    from PIL import PngImagePlugin
+
+    img = Image.open(io.BytesIO(data))
+    meta = PngImagePlugin.PngInfo()
+    if (count := logo_row_count(data)) > 1:
+        meta.add_text(LOGO_ROW_KEY, str(count))
+    img.info.clear()
+    out = io.BytesIO()
+    img.save(out, format="PNG", pnginfo=meta)
+    return out.getvalue()
+
+
+def is_big_logo(data: bytes) -> bool:
+    try:
+        return str(Image.open(io.BytesIO(data)).info.get(LOGO_SIZE_KEY, "")) == "big"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _tile_colour(img: Image.Image) -> tuple[int, int, int] | None:
+    """The colour behind a logo that comes on its own coloured tile (an app icon); None for one on white or on
+    nothing. The middle of all four sides must have that colour."""
+    w, h = img.size
+    spots = [(w // 2, 1), (w // 2, h - 2), (1, h // 2), (w - 2, h // 2)]
+    seen = [img.getpixel((min(max(x, 0), w - 1), min(max(y, 0), h - 1))) for x, y in spots]
+    first = seen[0]
+    if not isinstance(first, tuple):
+        return None
+    for p in seen:
+        if not isinstance(p, tuple) or p[3] < 250 or max(abs(p[i] - first[i]) for i in range(3)) > 24:
+            return None
+    return None if min(first[:3]) > 240 else (int(first[0]), int(first[1]), int(first[2]))
+
+
+def is_badge(logo: bytes) -> bool:
+    """True for an app icon or a small mark inside a circle or square: about square, with the shape's own
+    colour in the middle of all four sides."""
+    try:
+        img = Image.open(io.BytesIO(logo)).convert("RGBA")
+    except Exception:  # noqa: BLE001
+        return False
+    return 0.9 < img.width / img.height < 1.1 and _tile_colour(img) is not None
+
+
+def without_tile(logo: bytes) -> bytes | None:
+    """A logo taken off its coloured tile, for «الشعار بدون خلفية» (27 Dec 2026). A white mark on a one-colour
+    tile is drawn in the tile's colour, as brands themselves do on white paper: the black X, not a white one
+    that would vanish in the white box. None when the tile and the mark can't be told apart cleanly."""
+    if logo_row_count(logo) > 1:
+        return None
+    img = Image.open(io.BytesIO(logo)).convert("RGBA")
+    tile = _tile_colour(img)
+    if tile is None:
+        return None
+    diff = ImageChops.difference(img.convert("RGB"), Image.new("RGB", img.size, tile))
+    r, g, b = diff.split()
+    far = ImageChops.lighter(ImageChops.lighter(r, g), b)  # how unlike the tile each pixel is
+    # Only what lies inside the tile: with a rounded tile the empty corners are not part of the mark.
+    far = ImageChops.multiply(far, img.getchannel("A").filter(ImageFilter.MinFilter(3)))
+    mark = far.point(lambda v: 255 if v > 96 else 0)
+    share = ImageStat.Stat(mark).mean[0] / 255
+    if not 0.01 < share < 0.8:
+        return None
+    colour = ImageStat.Stat(img.convert("RGB"), mask=mark).mean
+    if min(colour) > 225:  # a white mark
+        shape = far.point(lambda v: min(255, round(v * 255 / max(1, 255 - min(tile)))))
+        out_img = Image.new("RGBA", img.size, (*tile, 0))
+        out_img.putalpha(shape)
+    else:
+        out_img = img.copy()
+        out_img.putalpha(far.point(lambda v: min(255, v * 3)))
+    out = io.BytesIO()
+    out_img.save(out, format="PNG")
+    try:
+        return prepare_logo(out.getvalue())
+    except PhotoError:
+        return None
+
+
 def prepare_logo(data: bytes) -> bytes:
     """Trim the transparent or white margin around a logo so it fills its white box; returns PNG.
 
     A ``logo_row`` is returned as it is: re-saving it dropped the count of its logos, so the template drew
     two logos squeezed into one small box (AppLovin and Criteo, 22 Dec 2026)."""
-    if logo_row_count(data) > 1:
+    if logo_row_count(data) > 1 or is_big_logo(data):
         return data
     try:
         opened = Image.open(io.BytesIO(data))

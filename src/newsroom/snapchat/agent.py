@@ -55,6 +55,7 @@ from newsroom.snapchat.photos import (
     SNAP_SAFE_TOP,
     PhotoError,
     frame_photo,
+    is_badge,
     logo_row,
     prepare_logo,
     prepare_photo,
@@ -627,7 +628,8 @@ def svg_to_png(svg: bytes, width: int = 900) -> bytes:
 
 def usable_logo(data: bytes, content_type: str, url: str) -> bytes | None:
     try:
-        if "svg" in content_type or url.lower().split("?")[0].endswith(".svg"):
+        named_svg = url.lower().split("?")[0].endswith(".svg") and not content_type.startswith("image/")
+        if "svg" in content_type or named_svg:
             # Many brand sites only have an SVG logo (Razan, 21 Dec 2026: the bot missed Sami Electronics'
             # logo). Suggestions, edits and the story run all work in a child process, one at a time, so
             # rasterising with the lean Chromium fits in Render's 512 MB.
@@ -648,13 +650,15 @@ def usable_logo(data: bytes, content_type: str, url: str) -> bytes | None:
     return logo
 
 
-_INFOBOX_LOGO = re.compile(
-    r"\|\s*logo\s*=\s*(?:\[\[)?(?:File:|Image:)?\s*([^|\]\n{}]+?\.(?:svg|png|jpe?g|gif))", re.I
-)
-_INFOBOX_IMAGE = re.compile(
-    r"\|\s*(?:image|crest)\s*=\s*(?:\[\[)?(?:File:|Image:)?\s*([^|\]\n{}]+?\.(?:svg|png|jpe?g|gif))", re.I
-)
-_CREST_NAME = re.compile(r"logo|crest|badge|emblem|شعار", re.I)
+_INFOBOX_LOGO = re.compile(r"\|\s*logo\s*=[ \t]*([^\n]+)", re.I)
+_INFOBOX_IMAGE = re.compile(r"\|\s*(?:image|crest)\s*=[ \t]*([^\n]+)", re.I)
+# The first file named in a field, bare or inside a link or template: "[[File:X.svg|250px]]".
+_FILE_NAME = re.compile(r"(?:(?:File|Image):\s*)?([^|\[\]\n{}=:<>]+?\.(?:svg|png|webp|jpe?g|gif))\b", re.I)
+# A photo is never an SVG, so an SVG there is the crest whatever its name: «Al Shabab FC (Riyadh).svg» was
+# passed over on 27 Dec 2026, and the team was told that the club's logo could not be found.
+_CREST_NAME = re.compile(r"logo|crest|badge|emblem|شعار|\.svg$", re.I)
+# Wikimedia serves previews in a few fixed widths and refuses (429) shared servers that ask for others.
+LOGO_WIDTH = 960
 WIKI_HEADERS = {"User-Agent": "BalaconahNewsroom/1.0 (automated newsroom; logo lookup)"}
 WIKI_GAP_S = 0.5  # pause between two Wikimedia requests
 WIKI_WAIT_BUDGET_S = 360.0  # a whole run waits this long at most, so the send is never very late
@@ -685,16 +689,18 @@ def wiki_get(http: httpx.Client, url: str, params: Mapping[str, str | int]) -> h
 
 def infobox_logo_file(wikitext: str) -> str | None:
     """The file named in a Wikipedia infobox's ``logo =`` field, e.g. "McDonald's Golden Arches.svg"."""
-    m = _INFOBOX_LOGO.search(wikitext)
-    if m:
-        return m.group(1).strip()
-    # Sports clubs keep their crest in ``image =`` (e.g. "Nassr FC Logo.svg"); take it only when named so.
-    m = _INFOBOX_IMAGE.search(wikitext)
-    return m.group(1).strip() if m and _CREST_NAME.search(m.group(1)) else None
+    for value in _INFOBOX_LOGO.findall(wikitext):
+        if m := _FILE_NAME.search(value):
+            return m.group(1).strip()
+    # Sports clubs keep their crest in ``image =`` (e.g. "Nassr FC Logo.svg").
+    for value in _INFOBOX_IMAGE.findall(wikitext):
+        if (m := _FILE_NAME.search(value)) and _CREST_NAME.search(m.group(1)):
+            return m.group(1).strip()
+    return None
 
 
 def wikipedia_logo(name: str | Sequence[str], http: httpx.Client) -> bytes | None:
-    """The company's logo from its English Wikipedia infobox, rendered to PNG by Wikimedia (800px wide).
+    """The company's logo from its English Wikipedia infobox, rendered to PNG by Wikimedia.
 
     Most company sites block bots or hide the logo in CSS; Wikipedia's infobox is a steadier source. All the
     page titles worth trying (best first) are read in one request, to stay within Wikimedia's limits.
@@ -737,7 +743,7 @@ def wikipedia_logo(name: str | Sequence[str], http: httpx.Client) -> bytes | Non
             img = wiki_get(
                 http,
                 f"https://en.wikipedia.org/wiki/Special:FilePath/{quote(file.replace(' ', '_'))}",
-                {"width": 800},
+                {"width": LOGO_WIDTH},
             )
         except httpx.HTTPError:
             continue
@@ -757,12 +763,18 @@ def found_logos(
     """Every logo found for one company, searched hard (Razan, 21 Dec 2026: "it failed to find the logo of
     Sami Electronics although it was very easy to find"): the shipped library, the company's own website
     (SVG logos included), its Wikipedia infobox (also via a Wikipedia search when the name is not the page
-    title), its app's icon in the App Store, then Wikimedia Commons. A regional office («McCann MENA») is
-    then looked up by the company's own name, whose logo it carries."""
+    title), Wikidata, Wikimedia Commons, then its app's icon in the App Store. A regional office
+    («McCann MENA») is also looked up by the company's own name, whose logo it carries."""
     if (known := library.find(name, domain)) is not None:
         yield known
+    # An app icon or a small round badge is only used when nothing better is found: in the logo box the mark
+    # inside it is tiny (VML and X, 27 Dec 2026: «شعارهم صغير مرة»، «لا تحط الشعار بخلفية»).
+    badges: list[bytes] = []
     if domain and (site := site_logo(domain, http)) is not None:
-        yield site
+        if is_badge(site):
+            badges.append(site)
+        else:
+            yield site
     names = [name, _REGION.sub("", name)] if name else []
     for n in dict.fromkeys(names):
         if n != name and (known := library.find(n, None)) is not None:
@@ -772,10 +784,14 @@ def found_logos(
         others = [t for t in wikipedia_titles(n, http) if t.lower() != n.lower()]
         if (wiki := wikipedia_logo(others, http)) is not None:
             yield wiki
-        if (app := app_store_logo(n, http)) is not None:
-            yield app
+        if (wiki := wikidata_logo(n, http)) is not None:
+            yield wiki
         if (commons := commons_logo(n, http)) is not None:
             yield commons
+    yield from badges
+    for n in dict.fromkeys(names):
+        if (app := app_store_logo(n, http)) is not None:
+            yield app
 
 
 def logo_for(name: str | None, domain: str | None, library: LogoLibrary, http: httpx.Client) -> bytes | None:
@@ -784,6 +800,27 @@ def logo_for(name: str | None, domain: str | None, library: LogoLibrary, http: h
     if logo is None:
         log.info("snap.agent.no_logo", name=name, domain=domain)
     return logo
+
+
+def inline_logos(html: str) -> list[bytes]:
+    """Logos drawn inside the page itself (<svg> in the header's logo link): most new company sites have no
+    logo file at all."""
+    out: list[bytes] = []
+    for m in re.finditer(r"<(?:a|div|span|h1|svg)\b[^>]*logo[^>]*>", html[:400_000], re.I):
+        start = (
+            m.start() if m.group(0).lower().startswith("<svg") else html.find("<svg", m.end(), m.end() + 600)
+        )
+        end = html.find("</svg>", start) if start >= 0 else -1
+        if start < 0 or not 0 < end - start < 200_000:
+            continue
+        svg = html[start : end + 6]
+        if "var(--" in svg or "<use" in svg:
+            continue  # its colours or shapes are defined elsewhere in the page: it would come out wrong
+        if "xmlns=" not in svg:
+            svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
+        if svg.encode() not in out:
+            out.append(svg.encode())
+    return out[:3]
 
 
 def site_logo(domain: str, http: httpx.Client) -> bytes | None:
@@ -802,6 +839,9 @@ def site_logo(domain: str, http: httpx.Client) -> bytes | None:
                 return logo
         except httpx.HTTPError:
             continue
+    for svg in inline_logos(page.text):
+        if (logo := usable_logo(svg, "image/svg+xml", "")) is not None:
+            return logo
     return None
 
 
@@ -817,6 +857,46 @@ def wikipedia_titles(name: str, http: httpx.Client) -> list[str]:
     except (httpx.HTTPError, ValueError):
         return []
     return [str(h.get("title")) for h in hits if h.get("title")]
+
+
+def wikidata_logo(name: str, http: httpx.Client) -> bytes | None:
+    """The logo recorded for the company on Wikidata, which knows many Saudi companies and clubs that have no
+    English Wikipedia article. The name is searched in the language it is written in."""
+    api = "https://www.wikidata.org/w/api.php"
+    lang = "ar" if re.search(r"[\u0600-\u06FF]", name) else "en"
+    try:
+        resp = wiki_get(
+            http, api,
+            {"action": "wbsearchentities", "search": name, "language": lang, "limit": 3, "format": "json"},
+        )  # fmt: skip
+        ids = [str(h["id"]) for h in resp.json().get("search", [])] if resp.status_code == 200 else []
+        if not ids:
+            return None
+        resp = wiki_get(
+            http, api, {"action": "wbgetentities", "ids": "|".join(ids), "props": "claims", "format": "json"}
+        )
+        entities = resp.json().get("entities", {}) if resp.status_code == 200 else {}
+        for i in ids:
+            claims = entities.get(i, {}).get("claims", {}).get("P154", [])
+            # The preferred one, else the last added: earlier ones are often the old logos.
+            claims = [c for c in claims if c.get("rank") == "preferred"] or claims[-1:]
+            file = claims[0].get("mainsnak", {}).get("datavalue", {}).get("value") if claims else None
+            if file and (logo := commons_file_logo(str(file), http)) is not None:
+                return logo
+    except (httpx.HTTPError, ValueError, KeyError, AttributeError) as exc:
+        log.info("snap.agent.wikidata_failed", name=name[:80], error=str(exc)[:120])
+    return None
+
+
+def commons_file_logo(file: str, http: httpx.Client) -> bytes | None:
+    img = wiki_get(
+        http,
+        f"https://commons.wikimedia.org/wiki/Special:FilePath/{quote(file.replace(' ', '_'))}",
+        {"width": LOGO_WIDTH},
+    )
+    if img.status_code != 200:
+        return None
+    return usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))
 
 
 def app_store_logo(name: str, http: httpx.Client) -> bytes | None:
@@ -866,14 +946,7 @@ def commons_logo(name: str, http: httpx.Client) -> bytes | None:
         if "logo" not in low or not all(w in low for w in words):
             continue
         try:
-            img = wiki_get(
-                http,
-                f"https://commons.wikimedia.org/wiki/Special:FilePath/{quote(title.removeprefix('File:'))}",
-                {"width": 800},
-            )
-            if img.status_code == 200 and (
-                logo := usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))
-            ):
+            if (logo := commons_file_logo(title.removeprefix("File:"), http)) is not None:
                 return logo
         except httpx.HTTPError:
             continue
@@ -894,7 +967,9 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story
     emblem of an armed group in Iraq instead of the Saudi council's)."""
     about = (
         f" The name comes from a news story, Saudi Arabia first: «{story}». Say yes only for the "
-        "logo of the exact body in that story, not of another one with a similar name or in another country."
+        "logo of the body in that story, not of another one with a similar name or in another country. Any "
+        "current version of it is right: Arabic or English, the symbol alone, with a tagline, in one colour, "
+        "or the parent brand's logo for its regional office."
         if story
         else ""
     )
@@ -921,7 +996,7 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story
     return check.is_the_logo
 
 
-MAX_LOGO_CHECKS = 4  # each costs one small Claude call
+MAX_LOGO_CHECKS = 6  # each costs one small Claude call
 
 
 def checked_logo(
@@ -1200,7 +1275,7 @@ def logo_note(pick: SnapPick, logo: bytes | None, missing: Sequence[str]) -> str
 
     if missing:
         names = " و".join(f"«{n}»" for n in missing)
-        return f"لم أجد شعار {names}. ارفعوا الشعارات في صورة واحدة من «تعديل»."
+        return f"ينقص المنشور شعار {names}. أرسلوه في رد هنا وسأضيفه."
     return NOTE_NO_LOGO if names_a_brand(pick) and logo is None else ""
 
 

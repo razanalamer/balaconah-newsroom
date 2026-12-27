@@ -44,6 +44,7 @@ from newsroom.snapchat.photos import (
     SNAP_SAFE_TOP,
     UPLOAD_UPSCALE,
     PhotoError,
+    enlargement,
     frame_photo,
     logo_row_count,
     looks_same,
@@ -61,18 +62,21 @@ AGENT: Literal["snapchat_designer"] = "snapchat_designer"
 CARD_MAX_W, CARD_MAX_H = 960, 760  # a graphic or logo row shown big on its own plain colour
 MIN_SIDE = 400  # a picture that is itself the news may be this small: it is shown whole, not cropped
 MAX_URLS = 36
-MAX_ROUNDS = 2  # picture searches per post, each with its own plan
+MAX_ROUNDS = 3  # picture searches per post, each with its own plan
+SOFT = 1.5  # a picture enlarged more than this looks soft on a phone: a sharper one is looked for first
+VERY_SOFT = 2.0  # and beyond this it is only used when nothing else works
 _QUOTED = re.compile(r"«([^»]{2,40})»")
 
 NOTE_LOGO = (
-    "هذا المنشور يحتاج صورة. حطيت شعار الشركة مؤقتًا، لأن الصور المتوفرة ما كانت مناسبة. "
-    "أرفقوا صورة في رد هنا وأركّبها، أو ارفعوها من «تعديل»."
+    "هذا المنشور يحتاج صورة. وضعت شعار الشركة مؤقتًا، لأن الصور المتوفرة لم تكن بالجودة المطلوبة. "
+    "اكتبوا في رد هنا ما تريدونه في الصورة وسأبحث عنه، أو أرسلوا صورة وسأضيفها."
 )
 NOTE_NAME = (
-    "هذا المنشور يحتاج صورة. حطيت الاسم مؤقتًا، لأن الصور المتوفرة ما كانت مناسبة. "
-    "أرفقوا صورة في رد هنا وأركّبها، أو ارفعوها من «تعديل»."
+    "هذا المنشور يحتاج صورة. وضعت الاسم مؤقتًا، لأن الصور المتوفرة لم تكن بالجودة المطلوبة. "
+    "اكتبوا في رد هنا ما تريدونه في الصورة وسأبحث عنه، أو أرسلوا صورة وسأضيفها."
 )
-NOTE_NO_LOGO = "هذا المنشور يحتاج شعار الشركة. ارفعوه من «تعديل»."
+NOTE_NO_LOGO = "ينقص المنشور شعار الشركة. أرسلوه في رد هنا وسأضيفه."
+NOTE_NEAREST = "هذه أقرب صورة جيدة وجدتها لما طلبتم. إذا لم تناسبكم، صفوا لي الصورة أكثر وسأبحث من جديد."
 NOTE_REBRAND = (
     "هذا خبر هوية جديدة، ويحتاج الشعارين القديم والجديد بصورة واضحة. أرفقوا رابطًا أو صورة فيها الشعاران."
 )
@@ -207,7 +211,8 @@ class DesignReview(BaseModel):
     )
     unrelated: bool = Field(description="Rule 7: the picture has nothing to do with the story or its topic.")
     poor_quality: bool = Field(
-        description="Rule 17: blurry, pixelated, badly compressed, dull, amateurish or mostly empty."
+        description="Rule 17: blurry, pixelated, smeared by enlarging, badly compressed, dull, amateurish or "
+        "mostly empty. Judge sharpness on image 3, which shows the picture at its real size."
     )
     wrong_logo: bool = Field(
         description="Rules 28 and 29: the logo box shows another company's logo, or a distorted or "
@@ -282,6 +287,7 @@ class Candidate:
     raw: bytes
     photo: bytes | None  # trimmed and sharp enough to fill the frame; None = only fit to be shown whole
     own: bool
+    scale: float = 1.0  # how much it was enlarged to fill the frame
 
 
 def _crop_share(photo: bytes) -> tuple[float, float]:
@@ -332,9 +338,17 @@ class Designer:
             run_id=None,
         )
 
-    def plan(self, brief: Brief, rejected: Sequence[str] = ()) -> PicturePlan:
+    def plan(self, brief: Brief, rejected: Sequence[str] = (), last: bool = False) -> PicturePlan:
         task = "TASK: plan the picture for this post, before seeing any (rule 1)."
-        if rejected:
+        if last:
+            task = (
+                "Two searches found nothing to publish. TASK: plan one last, easy search. Choose simple "
+                "things that stand for the topic and that free photo libraries surely have in high quality: "
+                "a payment terminal for a payments story, a football stadium for a club, the Riyadh "
+                "skyline for a Saudi authority, a laptop for software. Short, plain English searches of 1 to "
+                "3 words, no brand or company names, and scenes that have an English Wikipedia article."
+            )
+        elif rejected:
             why = "\n".join(f"- {r}" for r in rejected[-16:])
             task = (
                 f"The first search found nothing to publish. What was wrong with its pictures:\n{why}\n\n"
@@ -364,6 +378,8 @@ class Designer:
             kept, _ = _crop_share(c.photo or c.raw)
             if c.photo and kept < 0.95:
                 size += f", the crop keeps {kept:.0%} of its width"
+            if c.scale > SOFT:
+                size = f"{size}, a small file enlarged {c.scale:.1f} times, so it is soft"
             origin = "from the story's own link" if c.own else "found by searching"
             whole = "" if c.photo else ", too small to crop: can only be shown whole"
             blocks += [
@@ -390,7 +406,9 @@ class Designer:
             "an old photo or a place in another country never illustrates a Saudi story of today. "
             "A well-known building never stands for a different one (Diriyah's At-Turaif for someone's own "
             "museum): readers would take it for the place in the story. "
-            "Prefer the link's own pictures when they work (rule 6). Rank the usable ones, best first."
+            "Prefer the link's own pictures when they work (rule 6). Sharpness matters (rule 17): of two "
+            "pictures that suit the story equally, the soft one always comes after the sharp one. "
+            "Rank the usable ones, best first."
         )
         try:
             got = self._ask([*blocks, _text(task)], Comparison)
@@ -413,7 +431,8 @@ class Designer:
             good_enough=got.best_is_good_enough,
             problems=[f"{look.n}: {look.problem[:60]}" for look in got.looks if not look.usable],
         )
-        return queue, got.best_is_good_enough and bool(queue)
+        queue.sort(key=lambda q: q[0].scale > VERY_SOFT)  # stable: her ranking, very soft ones last
+        return queue, got.best_is_good_enough and bool(queue) and queue[0][0].scale <= SOFT
 
     def review(
         self, brief: Brief, photo: bytes, logo: bytes | None, *, own: bool, context: str = ""
@@ -425,20 +444,21 @@ class Designer:
         except Exception as exc:  # noqa: BLE001 - one crashed render must not lose the whole batch
             log.warning("snap.design.render_failed", error=str(exc)[:200])
             return None
-        full, top = _review_images(png)
+        full, top, detail = _review_images(png)
         extra = "\nThe picture carries a screenshot of the tweet, on purpose." if brief.tweet_card else ""
         task = (
             f"{_describe(brief)}{context and chr(10) + context}{extra}\nLogo box: {'yes' if logo else 'no'}. "
             f"Picture {'came with the story itself' if own else 'was found by searching'}.\n\n"
             "TASK: image 1 is the finished design; image 2 is its top strip, enlarged, which Snapchat's "
-            "buttons cover. Look at it as a demanding art director and check every rule (rule 3). A missing "
+            "buttons cover; image 3 is the middle of the picture at its real size, to judge sharpness. "
+            "Look at the design as a demanding art director and check every rule (rule 3). A missing "
             "logo box is solved elsewhere: it is never a reason for another picture. A searched picture may "
             "show another product or place of the same company, or the thing or place the story is about "
             "without the company itself (rule 7), when it is recent and attractive: that is not unrelated. "
             "The Holy Mosques and the Kaaba never illustrate a commercial story (immodest: true)."
         )
         try:
-            got = self._ask([_image(full), _image(top), _text(task)], DesignReview)
+            got = self._ask([_image(full), _image(top), _image(detail), _text(task)], DesignReview)
         except LLMError as exc:
             log.warning("snap.design.review_failed", error=str(exc)[:200])
             return None
@@ -460,16 +480,25 @@ class Designer:
     ) -> list[Candidate]:  # fmt: skip
         """Download candidates: sharp enough, not the same picture twice, not the one being replaced."""
         out: list[Candidate] = []
+        soft: list[Candidate] = []  # searched pictures that need much enlarging only fill the places left
         for u in list(dict.fromkeys(urls))[:MAX_URLS]:
             if len(out) + len(have) >= self.limits.max_candidates:
                 break
             got = self._fetch(u, own=own, upscale=upscale, small_ok=small_ok)
             if got is None:
                 continue
-            seen = [c.photo or c.raw for c in (*have, *out)] + ([brief.avoid] if brief.avoid else [])
-            if not any(looks_same(got.photo or got.raw, s) for s in seen):
-                out.append(got)
-        return out
+            if brief.avoid and looks_same(got.photo or got.raw, brief.avoid):
+                continue
+            twin = next(
+                (c for c in (*have, *out, *soft) if looks_same(got.photo or got.raw, c.photo or c.raw)), None
+            )
+            if twin is not None and (twin not in soft or got.scale >= twin.scale):
+                continue
+            if twin is not None:  # a bigger copy of the same picture
+                soft.remove(twin)
+            (soft if got.scale > SOFT and not own else out).append(got)
+        room = max(0, self.limits.max_candidates - len(out) - len(have))
+        return out + sorted(soft, key=lambda c: c.scale > VERY_SOFT)[:room]
 
     def _fetch(self, url: str, *, own: bool, upscale: float, small_ok: bool) -> Candidate | None:
         small: Candidate | None = None
@@ -479,7 +508,7 @@ class Designer:
                 if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image"):
                     continue
                 photo, _ = prepare_photo(resp.content, max_upscale=upscale)
-                return Candidate(v, resp.content, photo, own)
+                return Candidate(v, resp.content, photo, own, enlargement(resp.content))
             except httpx.HTTPError:
                 continue
             except PhotoError:
@@ -493,6 +522,7 @@ class Designer:
             commons_photo_urls,
             more_photo_urls,
             named_photo_urls,
+            pexels_photo_urls,
             spa_photo_urls,
             wikipedia_photo_urls,
         )
@@ -510,6 +540,7 @@ class Designer:
         name = queries[-1] if plan.searches else topic
         lists += [wikipedia_photo_urls(n, self.http)[:4] for n in dict.fromkeys([name, *plan.scenes[:3]])]
         lists.append(commons_photo_urls(plan.scenes[0] if plan.scenes else name, self.http)[:4])
+        lists.append(pexels_photo_urls(plan.scenes[0] if plan.scenes else name, self.http)[:4])
         # «واس»: official photos of officials and authorities (free; Razan, 22 Dec 2026).
         # The plain name comes last: «مجلس الشورى» found the chamber photo that «مجلس الشورى جلسة» missed.
         for q in dict.fromkeys([*queries, topic]):  # the first search that finds an official photo
@@ -558,14 +589,16 @@ class Designer:
         queue, good = self.compare(brief, plan, own, rejected)
         rounds, seen = 0, set[str]()
         spare: Designed | None = None
+        near: Designed | None = None  # good, but not quite what the team asked to see
 
         def search(rest: Queue) -> Queue:
             """Round 1: the plan's searches. Round 2, only when nothing of round 1 could be published: a new
-            plan that knows what was wrong (the Netflix World Cup post, 24 Dec 2026)."""
+            plan that knows what was wrong (the Netflix World Cup post, 24 Dec 2026). Round 3: a simple thing
+            that stands for the topic, before giving up on a photo (SDAIA and Geidea, 27 Dec 2026)."""
             nonlocal rounds, plan
             rounds += 1
-            if rounds == 2:
-                again = self.plan(brief, rejected or ["No picture was found at all."])
+            if rounds >= 2:
+                again = self.plan(brief, rejected or ["No picture was found at all."], last=rounds == 3)
                 plan = again.model_copy(update={"picture_is_news": plan.picture_is_news})
                 log.info("snap.design.replanned", headline=brief.headline[:80], searches=plan.searches,
                          scenes=plan.scenes)  # fmt: skip
@@ -607,6 +640,8 @@ class Designer:
                 if review.fix != "other_picture":
                     return approved
                 spare = spare or approved  # breaks no rule, yet the art director wants a better one
+            if broken == ["misses_wish"]:
+                near = near or Designed(photo, cand.url, logo, NOTE_NEAREST, attempts)
             rejected.append(review.reason)
             if "wrong_logo" in broken:
                 logo = None
@@ -621,6 +656,8 @@ class Designer:
                     queue.insert(0, (cand, look))
         if spare is not None:
             return replace(spare, attempts=attempts)
+        if near is not None:  # better than answering that nothing could be done (27 Dec 2026)
+            return replace(near, attempts=attempts)
         return self.fallback(replace(brief, logo=logo), plan, attempts)
 
     def design_poster(self, brief: Brief) -> Designed | None:
@@ -803,17 +840,19 @@ def render_design(photo: bytes, brief: Brief, logo: bytes | None) -> bytes:
         return render_post(post, load_settings().templates[0], folder / "post.png").read_bytes()
 
 
-def _review_images(png: bytes) -> tuple[bytes, bytes]:
-    """The whole design at a readable size, and the strip under Snapchat's buttons at full size."""
+def _review_images(png: bytes) -> tuple[bytes, bytes, bytes]:
+    """The whole design at a readable size, the strip under Snapchat's buttons at full size, and the middle of
+    the picture at full size: scaled down, an enlarged photo looks sharp, so blur went unseen (27 Dec)."""
     img = Image.open(io.BytesIO(png)).convert("RGB")
     out: list[bytes] = []
     whole = img.copy()
     whole.thumbnail((810, 1440), Image.Resampling.LANCZOS)
-    for part in (whole, img.crop((0, 0, img.width, SNAP_SAFE_TOP))):
+    middle = img.crop((190, 260, 890, 960))
+    for part in (whole, img.crop((0, 0, img.width, SNAP_SAFE_TOP)), middle):
         buf = io.BytesIO()
         part.save(buf, format="JPEG", quality=88)
         out.append(buf.getvalue())
-    return out[0], out[1]
+    return out[0], out[1], out[2]
 
 
 def _shows_whole(data: bytes) -> bool:
