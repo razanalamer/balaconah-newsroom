@@ -569,7 +569,8 @@ class LogoLibrary:
         return lib
 
     def find(self, name: str | None, domain: str | None) -> bytes | None:
-        for k in (domain, _registrable(domain), name):
+        # The name first: an event on its owner's site (fifa.com) is not the owner.
+        for k in (name, domain, _registrable(domain)):
             if k and (p := self.by_key.get(_logo_key(k))) and p.exists():
                 return p.read_bytes()
         return None

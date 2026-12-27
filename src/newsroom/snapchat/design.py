@@ -20,6 +20,7 @@ from string import Template
 from typing import Literal
 
 import yaml
+from PIL import Image
 from pydantic import BaseModel, Field
 
 from newsroom.config import CONFIG_DIR
@@ -199,6 +200,15 @@ def resolve_font(role: str, faces: list[FontFace]) -> ResolvedFont:
     raise FileNotFoundError(f"No font files found for the {role!r} role; check config/snapchat.yaml")
 
 
+def _is_square(logo: Path) -> bool:
+    """A crest or symbol about as high as it is wide: it gets less margin, so that it is not tiny."""
+    try:
+        with Image.open(logo) as img:
+            return img.width < 1.4 * img.height
+    except OSError:
+        return False
+
+
 def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None = None) -> str:
     settings = settings or load_settings()
     if template not in settings.templates:
@@ -215,7 +225,8 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
             size = f"width:{round(n * ROW_CELL_W * k)}px;height:{round(ROW_CELL_H * k)}px"
             attrs = f'class="co-logo row" style="{size}"'
         else:
-            attrs = f'class="co-logo{" big" if big else ""}"'
+            square = _is_square(post.company_logo)
+            attrs = f'class="co-logo{" big" if big else ""}{" square" if square else ""}"'
         co_logo = f'<div {attrs}><img src="{data_uri(post.company_logo)}" alt=""></div>'
 
     page = Template((TEMPLATES_DIR / "page.html").read_text(encoding="utf-8"))

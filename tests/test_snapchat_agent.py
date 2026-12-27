@@ -360,6 +360,7 @@ def test_a_rejected_logo_is_not_the_end_of_the_search(monkeypatch: pytest.Monkey
     monkeypatch.setattr(ag, "wikipedia_titles", lambda _n, _h: [])
     monkeypatch.setattr(ag, "app_store_logo", lambda _n, _h: None)
     monkeypatch.setattr(ag, "commons_logo", lambda _n, _h: None)
+    monkeypatch.setattr(ag, "wikidata_logo", lambda _n, _h: None)
     monkeypatch.setattr(ag, "wikipedia_logo", lambda n, _h: b"mccann" if n == "McCann" else None)
     got = ag.checked_logo(
         "McCann MENA", "mccann.com", ag.LogoLibrary(), httpx.Client(), lambda logo, _n: logo == b"mccann"
