@@ -398,8 +398,10 @@ def without_tile(logo: bytes) -> bytes | None:
         return None
     img = Image.open(io.BytesIO(logo)).convert("RGBA")
     tile = _tile_colour(img)
-    if tile is None:
-        return None
+    w, h = img.size
+    corner = img.getpixel((round(w * 0.1), round(h * 0.1)))
+    if tile is None or not isinstance(corner, tuple) or corner[3] < 250:
+        return None  # a round crest or badge: its ring is part of the logo
     diff = ImageChops.difference(img.convert("RGB"), Image.new("RGB", img.size, tile))
     r, g, b = diff.split()
     far = ImageChops.lighter(ImageChops.lighter(r, g), b)  # how unlike the tile each pixel is

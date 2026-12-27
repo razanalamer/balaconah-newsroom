@@ -591,12 +591,19 @@ def _registrable(domain: str | None) -> str | None:
 def site_logo_urls(html: str, base: str) -> list[str]:
     """Logo candidates on a company homepage: JSON-LD logo, header <img> named logo, SVG favicon."""
     out: list[str] = []
+    html = html.replace("\\/", "/")  # most sites escape the slashes in their structured data
     out += re.findall(r'"logo"\s*:\s*"(https?://[^"]+)"', html)
     out += re.findall(r'"logo"\s*:\s*\{[^{}]*"url"\s*:\s*"(https?://[^"]+)"', html)
+    # WordPress sites name the logo apart from the organisation (Cenomi Centers, 27 Dec 2026).
+    out += re.findall(
+        r'/schema/logo/image/"[^{}]*?"(?:contentUrl|url)"\s*:\s*"(https?://[^"]+\.\w{3,4})"', html
+    )
     for tag in _IMG.findall(html)[:80]:
         a = _attrs(tag)
-        blob = " ".join(a.get(k, "") for k in ("class", "id", "alt", "src")).lower()
-        src = a.get("src") or a.get("data-src") or ""
+        # A picture loaded late has a blank in ``src`` and its address elsewhere.
+        late = [a.get(k, "") for k in ("src", "data-src", "data-lazy-src", "data-original")]
+        src = next((u for u in late if u and not u.startswith("data:")), "")
+        blob = " ".join([*(a.get(k, "") for k in ("class", "id", "alt")), src]).lower()
         if "logo" in blob and src and not src.startswith("data:"):
             out.append(src)
     for tag in _LINK.findall(html):
@@ -662,6 +669,7 @@ _CREST_NAME = re.compile(r"logo|crest|badge|emblem|شعار|\.svg$", re.I)
 LOGO_WIDTH = 960
 WIKI_HEADERS = {"User-Agent": "BalaconahNewsroom/1.0 (automated newsroom; logo lookup)"}
 WIKI_GAP_S = 0.5  # pause between two Wikimedia requests
+WIKI_TRIES = 4
 WIKI_WAIT_BUDGET_S = 360.0  # a whole run waits this long at most, so the send is never very late
 _wiki_last = 0.0
 _wiki_waited = 0.0
@@ -672,16 +680,19 @@ def wiki_get(http: httpx.Client, url: str, params: Mapping[str, str | int]) -> h
     of 22 Dec 2026 lost the Jahez, Miniso and SPICE logos to it: requests are spaced out, and a 429 is
     retried after the wait the server asks for."""
     global _wiki_last, _wiki_waited
-    for attempt in range(3):
+    for attempt in range(WIKI_TRIES):
         time.sleep(max(0.0, _wiki_last + WIKI_GAP_S - time.monotonic()))
         resp = http.get(url, params=params, headers=WIKI_HEADERS, follow_redirects=True)
         _wiki_last = time.monotonic()
         if resp.status_code != 429:
             break
         asked = resp.headers.get("retry-after", "")
-        wait = int(asked) if asked.isdigit() else 5 * (attempt + 1)
+        # It often asks for one second and then refuses again: wait a little longer each time.
+        wait = max(int(asked), 3 * (attempt + 1)) if asked.isdigit() else 5 * (attempt + 1)
         log.info("snap.agent.wiki_busy", wait=wait, attempt=attempt + 1)
-        if attempt == 2 or wait > 65 or _wiki_waited + wait > WIKI_WAIT_BUDGET_S:  # limits are per minute
+        if (
+            attempt == WIKI_TRIES - 1 or wait > 65 or _wiki_waited + wait > WIKI_WAIT_BUDGET_S
+        ):  # limits are per minute
             break
         _wiki_waited += wait
         time.sleep(wait if WIKI_GAP_S else 0)
@@ -741,17 +752,10 @@ def wikipedia_logo(name: str | Sequence[str], http: httpx.Client) -> bytes | Non
         if not file:
             continue
         try:
-            img = wiki_get(
-                http,
-                f"https://en.wikipedia.org/wiki/Special:FilePath/{quote(file.replace(' ', '_'))}",
-                {"width": LOGO_WIDTH},
-            )
+            if (logo := wiki_file_logo("en.wikipedia.org", file, http)) is not None:
+                return logo
         except httpx.HTTPError:
             continue
-        if img.status_code == 200 and (
-            logo := usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))
-        ):
-            return logo
     return None
 
 
@@ -882,22 +886,24 @@ def wikidata_logo(name: str, http: httpx.Client) -> bytes | None:
             # The preferred one, else the last added: earlier ones are often the old logos.
             claims = [c for c in claims if c.get("rank") == "preferred"] or claims[-1:]
             file = claims[0].get("mainsnak", {}).get("datavalue", {}).get("value") if claims else None
-            if file and (logo := commons_file_logo(str(file), http)) is not None:
+            if file and (logo := wiki_file_logo("commons.wikimedia.org", str(file), http)) is not None:
                 return logo
     except (httpx.HTTPError, ValueError, KeyError, AttributeError) as exc:
         log.info("snap.agent.wikidata_failed", name=name[:80], error=str(exc)[:120])
     return None
 
 
-def commons_file_logo(file: str, http: httpx.Client) -> bytes | None:
-    img = wiki_get(
-        http,
-        f"https://commons.wikimedia.org/wiki/Special:FilePath/{quote(file.replace(' ', '_'))}",
-        {"width": LOGO_WIDTH},
-    )
-    if img.status_code != 200:
-        return None
-    return usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))
+def wiki_file_logo(host: str, file: str, http: httpx.Client) -> bytes | None:
+    """A logo file from Wikipedia or Commons. A PNG narrower than the width asked for is answered with its
+    original, which shared servers are refused, so smaller previews are tried after it."""
+    url = f"https://{host}/wiki/Special:FilePath/{quote(file.replace(' ', '_'))}"
+    for width in (LOGO_WIDTH,) if file.lower().endswith(".svg") else (LOGO_WIDTH, 500, 250):
+        img = wiki_get(http, url, {"width": width})
+        if img.status_code == 200:
+            return usable_logo(img.content, img.headers.get("content-type", ""), str(img.url))
+        if img.status_code != 429:
+            break
+    return None
 
 
 def app_store_logo(name: str, http: httpx.Client) -> bytes | None:
@@ -947,7 +953,9 @@ def commons_logo(name: str, http: httpx.Client) -> bytes | None:
         if "logo" not in low or not all(w in low for w in words):
             continue
         try:
-            if (logo := commons_file_logo(title.removeprefix("File:"), http)) is not None:
+            if (
+                logo := wiki_file_logo("commons.wikimedia.org", title.removeprefix("File:"), http)
+            ) is not None:
                 return logo
         except httpx.HTTPError:
             continue
