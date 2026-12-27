@@ -6,6 +6,7 @@ newsroom snap render ...        design one Snapchat news post as a 1080×1920 PN
 newsroom snap send --posts F   check, design and send a batch of Snapchat posts to Slack
 newsroom snap serve            web service for the «تعديل» button in Slack
 newsroom snap prune            drop old photo bytes kept for «تعديل»
+newsroom snap story --job J      one step of the brand stories: ideas, text, design (A53)
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import typer
 
 from newsroom.collectors.balaconah_site import ArchiveEntry, enrich_titles, fetch_archive
 from newsroom.config import get_env, load_config
+from newsroom.db.models import SnapStoryWeek
 from newsroom.db.session import session_scope
 from newsroom.llm import LLM
 from newsroom.orchestration.editor_in_chief import EditorInChief, RunDeps, build_collectors
@@ -397,11 +399,17 @@ def snap_prune() -> None:
     """Drop photo and logo bytes older than slack.photo_retention_days (the text is kept)."""
     from newsroom.snapchat.design import load_settings
     from newsroom.snapchat.slack import prune_photos
+    from newsroom.snapchat.stories import load_stories
+    from newsroom.snapchat.story_slack import prune_story_photos
 
     days = load_settings().slack.photo_retention_days
     with session_scope() as s:
         n = prune_photos(s, days, datetime.now(RIYADH))
     typer.echo(f"pruned photos from {n} posts older than {days} days")
+    keep = load_stories().limits.photo_retention_days
+    with session_scope() as s:
+        n = prune_story_photos(s, keep, datetime.now(RIYADH).date())
+    typer.echo(f"pruned {n} brand-story pictures published more than {keep} days ago")
 
 
 # Last, so every command above is registered (`snap run` starts `python -m newsroom.cli snap prepare`).
@@ -476,6 +484,8 @@ def snap_revise(
         thread_ts_list,
     )
     from newsroom.snapchat.slack import EditRequest, apply_edit, fetch_slack_file, reply_with_design
+    from newsroom.snapchat.stories import StoryError
+    from newsroom.snapchat.story_slack import story_thread
 
     env = get_env()
     if not env.slack_bot_token:
@@ -493,6 +503,26 @@ def snap_revise(
     opts = load_agent_opts()
     deps = default_deps(config, opts, LLM(config), None)
 
+    def answer_story(s: Any, thread: Any) -> None:
+        """A reply under a brand story's ideas, text or design (ADR A53)."""
+        from newsroom.snapchat.stories import load_stories
+        from newsroom.snapchat.story_slack import handle_reply
+
+        token = str(env.slack_bot_token)
+        pictures = [fetch_slack_file(u, token, deps.http) for u in file or []]
+        pictures += linked_images(text, deps.http)
+        history = thread_history(thread_messages(client, channel, thread_ts), ts)
+        now = datetime.now(UTC)
+        action = handle_reply(
+            s, client, deps.llm, deps.http, load_stories(), thread, text, user, history, pictures, say, now
+        )
+        if action == "praise":  # ❤ instead of 👀, as under a news post
+            for call, name in ((client.reactions_remove, "eyes"), (client.reactions_add, "heart")):
+                with contextlib.suppress(Exception):
+                    call(channel=channel, timestamp=ts, name=name)
+            typer.echo(REPLIED)
+        typer.echo(f"story reply: {action}")
+
     def retry_suggestion(s: Any, link: str, suggested_by: str) -> None:
         from newsroom.snapchat.slack import send_suggestion
         from newsroom.snapchat.suggest import SuggestionError, prepare_suggestion
@@ -508,6 +538,10 @@ def snap_revise(
 
     try:
         with session_scope() as s:
+            thread = story_thread(s, channel, thread_ts)
+            if thread is not None:
+                answer_story(s, thread)
+                return
             messages = thread_messages(client, channel, thread_ts)
             row = post_in_thread(s, channel, thread_ts, thread_ts_list(messages))
             if row is None:
@@ -580,12 +614,91 @@ def snap_revise(
         typer.echo(f"revised post {row.id}\n{REPLIED}")
     except typer.Exit:  # already answered in the thread (a refused retry): don't add an error message
         raise
+    except StoryError as exc:
+        say(str(exc))
     except (RevisionError, PhotoError) as exc:
         say(f"لم أعدّل المنشور: {exc}")
         raise typer.Exit(code=1) from exc
     except Exception:
         say("حدث خطأ أثناء تعديل المنشور. جرّب مرة أخرى بعد قليل، أو استخدم «تعديل».")
         raise
+
+
+@snap_app.command("story")
+def snap_story(
+    job: Annotated[str, typer.Option(help="ideas, refresh, remind, text or design.")],
+    week: Annotated[str, typer.Option(help="For ideas, refresh and remind: the Sunday, YYYY-MM-DD.")] = "",
+    story: Annotated[int, typer.Option(help="For text and design: the story's id.")] = 0,
+    force: Annotated[bool, typer.Option(help="Run it now, even when it is not due.")] = False,
+) -> None:
+    """Do one step of the brand stories (run by the web service, ADR A53)."""
+    from datetime import date
+    from typing import cast, get_args
+
+    from slack_sdk import WebClient
+
+    from newsroom.snapchat import story_slack as sl
+    from newsroom.snapchat.agent import BROWSER_HEADERS
+    from newsroom.snapchat.fetch import CappedClient
+    from newsroom.snapchat.slack import resolve_channel
+    from newsroom.snapchat.stories import Job, JobKind, StoryError, due, load_stories
+    from newsroom.snapchat.story_design import StoryDesigner
+
+    env = get_env()
+    if not env.slack_bot_token:
+        raise typer.BadParameter("SLACK_BOT_TOKEN is not set.")
+    client = WebClient(token=env.slack_bot_token)
+    cfg = load_stories()
+    llm = LLM(load_config(env=env))
+    sunday = date.fromisoformat(week) if week else None
+
+    if job == "refresh":  # asked for by a button, so it is answered in the thread whatever happens
+        assert sunday is not None
+        with session_scope() as s:
+            row = s.get(SnapStoryWeek, sunday)
+            channel, ts = (str(row.slack_channel), str(row.slack_ts)) if row else ("", "")
+        try:
+            with session_scope() as s:
+                sl.refresh_ideas(s, client, llm, cfg, sunday)
+        except Exception as exc:
+            known = (
+                str(exc)
+                if isinstance(exc, StoryError)
+                else "تعذّر البحث عن أفكار جديدة. اضغطوا الزر مرة أخرى."
+            )
+            client.chat_postMessage(channel=channel, thread_ts=ts, text=known)
+            typer.echo(REPLIED)
+            raise
+        typer.echo(REPLIED)
+        return
+
+    if job not in get_args(JobKind):
+        raise typer.BadParameter(f"job must be refresh or one of {get_args(JobKind)}")
+    task = Job(cast(JobKind, job), week=sunday, story_id=story or None)
+    now = datetime.now(UTC)
+    if job == "remind":
+        with session_scope() as s:
+            if sunday is not None and (force or task in due(s, now, cfg)):
+                sl.remind(s, client, sunday, now)
+        return
+    with session_scope() as s:
+        if not sl.claim(s, task, now, cfg, force):
+            typer.echo("not due, or already being done")
+            return
+    try:
+        with session_scope() as s:
+            if job == "ideas" and sunday is not None:
+                sl.send_ideas(s, client, llm, cfg, resolve_channel(env.slack_snapchat_channel), sunday)
+            elif job == "text":
+                sl.send_text(s, client, llm, cfg, story, now)
+            elif job == "design":
+                with CappedClient(timeout=25.0, follow_redirects=True, headers=BROWSER_HEADERS) as http:
+                    sl.send_design(s, client, StoryDesigner(llm, s, http, cfg), cfg, story, now)
+    except Exception as exc:
+        with session_scope() as s:
+            sl.failed(s, task, datetime.now(UTC), cfg, final=isinstance(exc, StoryError))
+        raise
+    typer.echo(f"story job done: {job}")
 
 
 if __name__ == "__main__":

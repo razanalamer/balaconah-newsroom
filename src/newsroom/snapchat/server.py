@@ -12,13 +12,15 @@ import contextlib
 import os
 import re
 import threading
-from datetime import UTC, datetime
+from collections.abc import Callable
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 import structlog
 from slack_bolt import Ack, App
 from slack_sdk import WebClient
+from sqlalchemy.orm import Session
 
 from newsroom.config import get_env
 from newsroom.db.models import SnapPostRow
@@ -32,6 +34,7 @@ from newsroom.snapchat.slack import (
     PUBLISHED,
     REJECT_ACTION,
     REJECT_CALLBACK,
+    REJECTED,
     UNDO_ACTION,
     DecisionRequest,
     apply_decision,
@@ -42,6 +45,24 @@ from newsroom.snapchat.slack import (
     permalink_from_blocks,
     reject_modal,
 )
+from newsroom.snapchat.stories import StoryError, due, load_stories
+from newsroom.snapchat.story_slack import (
+    APPROVE_ACTION,
+    CHOICE_ACTION,
+    NEW_IDEAS_ACTION,
+    PICK_ACTION,
+    PUBLISHED_ACTION,
+    REJECTED_ACTION,
+    RETRY_ACTION,
+    approve_text,
+    ask_new_ideas,
+    chosen_ids,
+    pick,
+    report_given_up,
+    retry,
+)
+from newsroom.snapchat.story_slack import UNDO_ACTION as STORY_UNDO_ACTION
+from newsroom.snapchat.story_slack import decide as decide_story
 from newsroom.snapchat.suggest import links_in
 
 log = structlog.get_logger()
@@ -107,25 +128,33 @@ _IN_FLIGHT: set[str] = set()  # ts of the Slack messages being handled right now
 
 
 def run_child(
-    cmd: list[str], client: WebClient | None, channel: str, thread_ts: str, event: str, ts: str = ""
+    cmd: list[str],
+    client: WebClient | None,
+    channel: str,
+    thread_ts: str,
+    event: str,
+    ts: str = "",
+    timeout: float = 600,
 ) -> None:
     """Run a ``newsroom snap …`` child process and make sure the team always gets an answer
     (Razan, 21 Dec 2026: "the bot gives us the eyes and does nothing")."""
     key = ts or thread_ts
     _IN_FLIGHT.add(key)
     try:
-        _run_child(cmd, client, channel, thread_ts, event)
+        _run_child(cmd, client, channel, thread_ts, event, timeout)
     finally:
         _IN_FLIGHT.discard(key)
 
 
-def _run_child(cmd: list[str], client: WebClient | None, channel: str, thread_ts: str, event: str) -> None:
+def _run_child(
+    cmd: list[str], client: WebClient | None, channel: str, thread_ts: str, event: str, timeout: float
+) -> None:
     import subprocess
 
     for attempt in (1, 2):  # a child killed before answering (memory, restart) gets one more try
         with _ONE_AT_A_TIME:
             try:
-                result = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
                 code, out, err = result.returncode, result.stdout or "", result.stderr or ""
             except subprocess.TimeoutExpired as exc:
                 code, out, err = -1, str(exc.stdout or ""), "timeout"
@@ -303,6 +332,50 @@ def watchdog(client: WebClient, channel: str, every: float = 600.0, min_age: flo
             run_revision(event, client)
 
 
+# ── Brand stories (ADR A53): the web service is always on, so it also keeps their weekly schedule ──
+
+STORY_TIMEOUT = 1500.0  # research, or nine designed Snaps, take longer than one post
+
+
+def run_story_job(
+    job: str,
+    week: str = "",
+    story: int | None = None,
+    client: WebClient | None = None,
+    channel: str = "",
+    thread_ts: str = "",
+) -> None:
+    import sys
+
+    cmd = [sys.executable, "-m", "newsroom.cli", "snap", "story", "--job", job]
+    cmd += ["--week", week] if week else []
+    cmd += ["--story", str(story)] if story else []
+    key = f"story:{job}:{week or story}"
+    run_child(cmd, client, channel, thread_ts, "snap.story.done", key, STORY_TIMEOUT)
+
+
+def story_tick(client: WebClient, channel: str, now: datetime) -> None:
+    """Run what the brand stories need now. Which jobs are due is worked out from the database each time, so a
+    restart loses nothing; a job that failed for good is reported in the channel."""
+    cfg = load_stories()
+    with session_scope() as s:
+        jobs = due(s, now, cfg)
+        report_given_up(s, client, channel, now, cfg)
+    for job in jobs:
+        run_story_job(job.kind, str(job.week or ""), job.story_id)
+
+
+def story_loop(client: WebClient, channel: str, every: float = 60.0) -> None:
+    import time
+
+    while True:
+        try:
+            story_tick(client, channel, datetime.now(UTC))
+        except Exception as exc:  # noqa: BLE001 - try again next minute
+            log.warning("snap.stories.tick_failed", error=str(exc)[:200])
+        time.sleep(every)
+
+
 def build_app(
     token: str, signing_secret: str, verify_token: bool = True, snap_channel: str | None = None
 ) -> App:
@@ -428,6 +501,79 @@ def build_app(
         for url in links:
             run_suggestion(url, str(event["channel"]), str(event["ts"]), str(event.get("user", "")), client)
 
+    # ── Brand stories: pick ideas, approve the text, record what was published (ADR A53) ──
+
+    @app.action(CHOICE_ACTION)
+    def ticked(ack: Ack) -> None:
+        ack()  # the choice is read when «اعتماد القصتين» is pressed
+
+    def story_click(body: dict[str, Any], client: WebClient, act: Callable[[Session, str, str], Any]) -> bool:
+        """Run one button's work; a refusal or an error is told only to whoever pressed it."""
+        user = str(body["user"]["id"])
+        try:
+            with session_scope() as s:
+                act(s, str(body["actions"][0]["value"]), user)
+            return True
+        except StoryError as exc:
+            text = str(exc)
+        except Exception as exc:  # noqa: BLE001
+            log.error("snap.stories.click_failed", error=str(exc)[:300])
+            text = "لم يُحفظ الاختيار. حاولوا مرة أخرى."
+        channel = str(body.get("channel", {}).get("id", ""))
+        thread = str((body.get("message") or {}).get("thread_ts") or "") or None
+        client.chat_postEphemeral(channel=channel, user=user, text=text, thread_ts=thread)
+        return False
+
+    @app.action(PICK_ACTION)
+    def pick_ideas(ack: Ack, body: dict[str, Any], client: WebClient) -> None:
+        ack()
+        now, cfg, ids = datetime.now(UTC), load_stories(), chosen_ids(body)
+        story_click(body, client, lambda s, v, u: pick(s, client, cfg, date.fromisoformat(v), ids, u, now))
+
+    @app.action(NEW_IDEAS_ACTION)
+    def new_ideas(ack: Ack, body: dict[str, Any], client: WebClient) -> None:
+        ack()
+        week = str(body["actions"][0]["value"])
+        if not story_click(
+            body, client, lambda s, v, _: ask_new_ideas(s, load_stories(), date.fromisoformat(v))
+        ):
+            return
+        channel = str(body.get("channel", {}).get("id", ""))
+        ts = str((body.get("message") or {}).get("ts") or "")
+        client.chat_postMessage(
+            channel=channel,
+            thread_ts=ts,
+            text="أبحث عن أفكار جديدة، وستظهر في الرسالة الأصلية خلال دقائق.",
+        )
+        run_story_job("refresh", week, client=client, channel=channel, thread_ts=ts)
+
+    @app.action(APPROVE_ACTION)
+    def approve(ack: Ack, body: dict[str, Any], client: WebClient) -> None:
+        ack()
+        now, cfg = datetime.now(UTC), load_stories()
+        story_click(body, client, lambda s, v, u: approve_text(s, client, cfg, int(v), u, now))
+
+    @app.action(RETRY_ACTION)
+    def retry_job(ack: Ack, body: dict[str, Any], client: WebClient) -> None:
+        ack()
+        if story_click(body, client, lambda s, v, _: retry(s, v)):
+            message, channel = body.get("message") or {}, str(body.get("channel", {}).get("id", ""))
+            client.chat_update(
+                channel=channel, ts=str(message.get("ts")), text="أحاول مرة أخرى الآن.", blocks=[]
+            )
+
+    def story_decision(action: str, decision: str | None) -> None:
+        def on_click(ack: Ack, body: dict[str, Any], client: WebClient) -> None:
+            ack()
+            now, cfg = datetime.now(UTC), load_stories()
+            story_click(body, client, lambda s, v, u: decide_story(s, client, cfg, int(v), decision, u, now))
+
+        app.action(action)(on_click)
+
+    story_decision(PUBLISHED_ACTION, PUBLISHED)
+    story_decision(REJECTED_ACTION, REJECTED)
+    story_decision(STORY_UNDO_ACTION, None)
+
     @app.view(REJECT_CALLBACK)
     def save_rejection(ack: Ack, body: dict[str, Any], client: WebClient) -> None:
         ack()
@@ -468,6 +614,7 @@ def serve() -> None:
     if channel and channel.startswith(("C", "G")):
         threading.Thread(target=catch_up, args=(app.client, channel), daemon=True).start()
         threading.Thread(target=watchdog, args=(app.client, channel), daemon=True).start()
+        threading.Thread(target=story_loop, args=(app.client, channel), daemon=True).start()
     make_server("0.0.0.0", port, wsgi, server_class=Server).serve_forever()
 
 
