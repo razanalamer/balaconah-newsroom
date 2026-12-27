@@ -46,6 +46,7 @@ Work in this order:
      chains of nouns («صفقة … لكأس العالم»), no «ضمن»، «في إطار»، «بهدف»، no metaphor the reader must decode.
    - LIGHT FORMAL ARABIC (فصحى خفيفة): the simple, correct Arabic of a good news app. No dialect, and no
      attempt to sound local: it reads as fake. The pull comes from the story, never from slang.
+   - DIRECT: never "not X, but Y" («ليس … بل»، «لم … بل»، «ليس مجرد … وإنما»): state the news itself.
    - SHORT: about 5 to 9 words, light grammar.
    - TRUE: nothing that the source does not say, and no exaggeration to make it catchier. A request is not a
      decision, a plan is not a launch, "some matches" is not "all matches".
@@ -91,10 +92,22 @@ _DIALECT = re.compile(
 )
 
 
+# «بل» and the same "not X, but Y" turn with «وإنما» (Razan, 27 Dec 2026: never use it).
+_NOT_BUT = re.compile(r"(?<!\w)(?:بل|وإنما)(?!\w)")
+
+
+def not_but_words(text: str) -> list[str]:
+    """The words that turn a sentence into "not X, but Y", ignoring names in «»."""
+    return _NOT_BUT.findall(_plain(text))
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[\u064b-\u0652]", "", re.sub(r"«[^»]*»", "«»", text))
+
+
 def dialect_words(text: str) -> list[str]:
     """The dialect words in a post's copy, ignoring names in «» (a show may be called «وش السالفة»)."""
-    plain = re.sub(r"[\u064b-\u0652]", "", re.sub(r"«[^»]*»", "«»", text))
-    return [m.group(0).strip() for m in _DIALECT.finditer(plain)]
+    return [m.group(0).strip() for m in _DIALECT.finditer(_plain(text))]
 
 
 class SharperCopy(BaseModel):
@@ -131,11 +144,17 @@ def sharpen(
 
     try:
         got = write(draft)
-        if slang := dialect_words(f"{got.headline}\n{got.caption}"):
-            log.info("snap.copy.dialect", words=slang, headline=got.headline[:90])
+        words = f"{got.headline}\n{got.caption}"
+        faults = []
+        if slang := dialect_words(words):
+            faults.append(f"It has dialect in it: {'، '.join(slang)}.")
+        if turns := not_but_words(words):
+            faults.append(f'It uses the "not X, but Y" style: {"، ".join(turns)}. Say the news directly.')
+        if faults:
+            log.info("snap.copy.rewrite", faults=faults, headline=got.headline[:90])
             got = write(
                 f"{draft}\n\nYOUR LAST VERSION\nheadline: {got.headline}\ncaption: {got.caption}\n"
-                f"It has dialect in it: {'، '.join(slang)}. Write it again in light formal Arabic, as clear"
+                f"{' '.join(faults)} Write it again in light formal Arabic, as clear"
                 " and as catchy."
             )
     except LLMError as exc:  # the draft is publishable: never lose a post for its polish

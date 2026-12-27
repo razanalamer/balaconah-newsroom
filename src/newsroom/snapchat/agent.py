@@ -333,6 +333,9 @@ HOW TO WRITE (Arabic, Balaconah style)
   (Razan, 25 Dec 2026). Never dialect and never an attempt to sound local, also when the source, a quote or an
   earlier post is in dialect: «لا يغني» not «ما يغني», «يمكنك» not «تقدر», «أصبح» not «صار», «لم يُعلن» not
   «ما انعلن», «يصل إلى الرياض» not «وصل الرياض». Words you put in someone's mouth follow the same rule.
+- NEVER the "not X, but Y" style, and never the word «بل» (Razan, 27 Dec 2026, a standing rule): say directly
+  what happened, without first denying something else. Not «لم تكتفِ بالرعاية، بل أطلقت منتجًا»; write
+  «أطلقت منتجًا إلى جانب الرعاية».
 - Light means simple: short everyday words that every Arab reader knows, and among correct wordings the
   simplest one. Avoid heavy tanween («ترخيص أولي», not «ترخيصًا أوليًا») by choosing a phrase that
   reads easily, and never "correct" the team's simpler wording into a formal one.
