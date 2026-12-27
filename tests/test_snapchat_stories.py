@@ -239,17 +239,17 @@ def test_failing_job_is_reported_once_and_can_be_retried(session: Session, slack
 
 
 def idea(brand: str, en: str = "", region: str = "local", urls: Sequence[str] = (SITE,)) -> st.Idea:
-    return st.Idea(line="how", brand=brand, brand_en=en, region=region, hook="بداية", source_urls=list(urls))  # type: ignore[arg-type]
+    return st.Idea(brand=brand, brand_en=en, region=region, hook="بداية", source_urls=list(urls))  # type: ignore[arg-type]
 
 
 def test_starter_ideas_first_then_unpicked_ones_with_new_ones(session: Session, slack: Any) -> None:
     llm = FakeLLM(IdeaList=st.IdeaList(ideas=[idea("كودو", "Kudu"), idea("IKEA", "IKEA", "international")]))
     first = st.weekly_ideas(session, llm, CFG, SUNDAY_ROW(session, SUNDAY))
-    assert [s.brand for s in first] == ["البيك", "Ferrari", "أرامكو", "LEGO"] and llm.researched == 0
+    assert [s.brand for s in first] == ["البيك", "LEGO", "أرامكو", "Nike"] and llm.researched == 0
     for s in first[:2]:
         s.status = "picked"
     second = st.weekly_ideas(session, llm, CFG, SUNDAY_ROW(session, SUNDAY + timedelta(days=7)))
-    assert [s.brand for s in second] == ["أرامكو", "LEGO", "Nike", "كودو"] and llm.researched == 1
+    assert [s.brand for s in second] == ["أرامكو", "Nike", "IKEA", "كودو"] and llm.researched == 1
 
 
 def SUNDAY_ROW(session: Session, week: date) -> date:  # noqa: N802
@@ -301,7 +301,7 @@ def test_pick_needs_exactly_two_and_happens_once(session: Session, slack: Any) -
     chosen = sl.pick(session, slack, CFG, week.week, ids, "U1", now)
     assert [s.id for s in chosen] == ids
     done = slack.of("chat_update")[-1]["blocks"]
-    assert buttons(done) == [] and "الاثنين: «Ferrari» · الأربعاء: «أرامكو»" in done[1]["text"]["text"]
+    assert buttons(done) == [] and "الاثنين: «LEGO» · الأربعاء: «أرامكو»" in done[1]["text"]["text"]
     with pytest.raises(StoryError):
         sl.pick(session, slack, CFG, week.week, ids, "U2", now)
 
@@ -578,12 +578,12 @@ def test_pick_by_reply(session: Session, slack: Any) -> None:
         slack,
         FakeLLM(StoryReply=st.StoryReply(action="pick", picks=[4, 1])),
         week.slack_ts,
-        "LEGO ثم البيك",
+        "Nike ثم البيك",
     )
     picked = session.scalars(
         select(SnapStory).where(SnapStory.status == "picked").order_by(SnapStory.publish_date)
     )
-    assert [s.brand for s in picked] == ["LEGO", "البيك"] and "«LEGO»" in said[0]
+    assert [s.brand for s in picked] == ["Nike", "البيك"] and "«Nike»" in said[0]
 
 
 def test_other_threads_are_not_stories(session: Session, slack: Any) -> None:

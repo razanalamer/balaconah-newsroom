@@ -78,7 +78,7 @@ def _cut(text: str) -> str:
 
 
 def story_title(story: SnapStory, cfg: StoryConfig) -> str:
-    return f"{cfg.lines['how' if story.line == 'how' else 'tale']} · «{story.brand}»"
+    return f"{cfg.line} · «{story.brand}»"
 
 
 def day_phrase(day: date | None, today: date) -> str:

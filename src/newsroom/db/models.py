@@ -270,7 +270,7 @@ class SnapStory(Base):
 
     __tablename__ = "snap_stories"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    line: Mapped[str] = mapped_column(Text)  # how | tale, named in config/snapchat_stories.yaml
+    line: Mapped[str] = mapped_column(Text, default="how")  # «كيف بدأت؟», the only line so far
     brand: Mapped[str] = mapped_column(Text)
     brand_en: Mapped[str] = mapped_column(Text, default="")
     region: Mapped[str] = mapped_column(Text)  # local | international

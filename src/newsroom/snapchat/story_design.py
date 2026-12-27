@@ -224,7 +224,7 @@ def views_of(story: SnapStory, cfg: StoryConfig, only: Iterable[int] | None = No
 
 
 def view_of(story: SnapStory, snap: SnapStorySnap, cfg: StoryConfig, photo: bytes) -> SnapView:
-    tag = cfg.lines["how" if story.line == "how" else "tale"] if snap.position == 1 else ""
+    tag = cfg.line if snap.position == 1 else ""
     return SnapView(list(snap.paragraphs), photo, snap.text_at, tag)
 
 

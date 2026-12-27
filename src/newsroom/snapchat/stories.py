@@ -1,7 +1,7 @@
 """Brand stories for Snapchat: finding ideas, writing the text, and changing it on request (ADR A53).
 
-Two lines, both approved by Razan on 27 Dec 2026: «كيف بدأت؟» (how a brand began) and «حكاية علامة» (any other
-story behind a brand). A story is 5 to 10 full-screen Snaps. Its text is approved by the team before anything
+One line, «كيف بدأت؟»: how a brand began. Other stories behind brands («حكاية علامة») are a separate line
+that is not automated. A story is 5 to 10 full-screen Snaps. Its text is approved by the team before anything
 is designed, so this module only deals with words: ``story_design`` makes the pictures and ``story_slack``
 does the talking.
 
@@ -41,7 +41,6 @@ WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 RETRY_AFTER = timedelta(minutes=40)  # longer than a job may run, so one that is still working is left alone
 REMIND_AFTER = timedelta(hours=3)  # ideas sent late in the day are not followed by a reminder at once
 
-Line = Literal["how", "tale"]
 Region = Literal["local", "international"]
 JobKind = Literal["ideas", "remind", "text", "design"]
 
@@ -85,10 +84,6 @@ class UsedBrand(BaseModel):
 
 
 class Idea(UsedBrand):
-    line: Line = Field(
-        description="how = how the brand began (founding). tale = any other story behind it: its logo, its "
-        "name, a product, a turning point."
-    )
     brand: str = Field(description="The name as Saudi readers know it: Arabic, or English for Nike, LEGO.")
     brand_en: str = Field(default="", description="The brand's name in English letters.")
     region: Region = Field(description="local = Saudi. international = known to everyone in Saudi Arabia.")
@@ -101,7 +96,7 @@ class Idea(UsedBrand):
 
 class StoryConfig(BaseModel):
     enabled: bool
-    lines: dict[Line, str]
+    line: str  # its name, on the orange tag of Snap 1
     schedule: StorySchedule
     limits: StoryLimits
     used_brands: list[UsedBrand] = Field(default_factory=list)
@@ -203,13 +198,14 @@ to 10 full-screen pictures with a few words on each.
 
 A GOOD IDEA
 - A brand everyone in Saudi Arabia knows: a well-loved Saudi one, or a VERY well-known international one.
-- One real, surprising, human story: a founder, an accident, a logo's origin, a name, a turning point. Not
-  a company profile and not this week's news.
+- The story is how the brand BEGAN, for the line «كيف بدأت؟»: the founder, the first shop, the first
+  product, the first customer, the accident that started it. The origin of a logo or a name, a famous
+  product or a later turning point is not this line, unless it is part of the beginning itself.
+- One real, surprising, human story. Not a company profile and not this week's news.
 - Told by reliable sources: the brand's own site or museum, Saudipedia, encyclopedias, established
   newspapers, interviews with the founders. Popular myths about a logo are out, unless the source says
   they are myths.
-- Real pictures of it must exist: old photos, first shops, first products, the people, the logo's
-  versions.
+- Real pictures of it must exist: old photos, first shops, first products, the people.
 - Right for a conservative Saudi audience: no alcohol, tobacco, gambling, nightlife, revealing fashion,
   politics, war crimes, religion or living people's scandals.
 
@@ -248,7 +244,6 @@ def pool(session: Session, cfg: StoryConfig) -> list[SnapStory]:
 
 def _story(idea: Idea) -> SnapStory:
     return SnapStory(
-        line=idea.line,
         brand=clean_text(idea.brand).strip("«» "),
         brand_en=idea.brand_en.strip(),
         region=idea.region,
@@ -304,9 +299,7 @@ def find_ideas(session: Session, llm: LLMProtocol, cfg: StoryConfig, count: int)
     known: list[UsedBrand | SnapStory] = [*cfg.used_brands, *session.scalars(select(SnapStory))]
     names = "، ".join(sorted({f"{k.brand} ({k.brand_en})" if k.brand_en else k.brand for k in known}))
     ask = (
-        f"Find {count + 2} brand stories. Mix Saudi and international brands about equally, and both lines: "
-        f"how "
-        "a brand began, and any other story behind a brand (its logo, name or turning point).\n"
+        f"Find {count + 2} stories of how a brand began. Mix Saudi and international brands about equally.\n"
         f"Never these brands, already told or offered: {names}"
     )
     found = llm.research(
@@ -368,7 +361,7 @@ COPY_RULES = """COPY RULES (Razan's; every one is standing)
   «طويلًا». A brand's look is «الهوية», not «الشكل».
 - True to the source: no exaggeration, no guess, no invented quote, number or date."""
 
-STORY_ROLE = """You tell brand stories on the Snapchat account of Balaconah (بلكونة), a Saudi media brand
+STORY_ROLE = """You tell how brands began on the Snapchat account of Balaconah (بلكونة), a Saudi media brand
 about marketing and brands. A story is a series of full-screen pictures (Snaps). On each, one or two short
 pieces of text sit in boxes over the picture. People tap through quickly: every Snap must make them want
 the next one.
@@ -376,8 +369,7 @@ the next one.
 HOW A STORY IS BUILT
 - 5 to 10 Snaps, as many as the story deserves. Specific, little-known details beat general ones.
 - Snap 1 has exactly two pieces: the brand's name alone in «», then a short, intriguing answer of 3 to 7
-  words. The name of the line («كيف بدأت؟» or «حكاية علامة») is printed above them by the template: never
-  write it.
+  words. The name of the line («كيف بدأت؟») is printed above them by the template: never write it.
 - Then the story itself, in order, one moment per Snap: 1 or 2 pieces, each one short sentence, together
   at most 160 characters. No titles for the parts. Pieces and Snaps connect naturally («ثم»، «وبعدها»،
   «لكن»).
@@ -435,7 +427,7 @@ def write_story(session: Session, llm: LLMProtocol, cfg: StoryConfig, story: Sna
     """Research one picked idea and write its Snaps; checked by code and by a second reading, then corrected
     once. Raises StoryError when it still has no usable shape."""
     subject = (
-        f"BRAND: {story.brand} ({story.brand_en or story.brand})\nLINE: «{cfg.lines[_line(story)]}»\n"
+        f"BRAND: {story.brand} ({story.brand_en or story.brand})\nLINE: «{cfg.line}», how the brand began\n"
         f"THE IDEA THE TEAM PICKED: {story.hook}"
     )
     found = llm.research(
@@ -474,10 +466,6 @@ def write_story(session: Session, llm: LLMProtocol, cfg: StoryConfig, story: Sna
             numbers = "، ".join(str(n) for n in unsourced)
             text.to_confirm = f"{text.to_confirm} لم أجد مصدرًا مؤكدًا للسنابة رقم {numbers}.".strip()
     return text
-
-
-def _line(story: SnapStory) -> Line:
-    return "how" if story.line == "how" else "tale"
 
 
 def _write(session: Session, llm: LLMProtocol, ask: str) -> StoryText:
