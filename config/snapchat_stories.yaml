@@ -3,9 +3,7 @@
 
 enabled: true              # false stops the weekly ideas and everything after them
 
-lines:                     # the orange tag on Snap 1
-  how: كيف بدأت؟            # how a brand began
-  tale: حكاية علامة         # any other story behind a brand, e.g. the horse in Ferrari's logo
+line: كيف بدأت؟            # how a brand began; the orange tag on Snap 1. Other lines are not automated yet
 
 schedule:                  # Riyadh time
   ideas_day: sun
@@ -34,14 +32,14 @@ limits:
 used_brands:               # told before this table existed, so never offered again
   - {brand: الخطوط السعودية, brand_en: Saudia}
 
-starter_ideas:             # found with Razan on 27 Dec 2026; offered first, before any new search
-  - {line: how, brand: البيك, brand_en: ALBAIK, region: local,
+starter_ideas:             # beginnings only; offered first, before any new search
+  - {brand: البيك, brand_en: ALBAIK, region: local,
      hook: "مطعم واحد في مستودع قديم بجدة عام 1974"}
-  - {line: tale, brand: Ferrari, brand_en: Ferrari, region: international,
-     hook: "حصان الشعار كان رمز طيار حربي إيطالي"}
-  - {line: tale, brand: أرامكو, brand_en: Aramco, region: local,
-     hook: "خميس بن رمثان، الدليل الذي رافق الباحثين عن النفط"}
-  - {line: how, brand: LEGO, brand_en: LEGO, region: international,
+  - {brand: LEGO, brand_en: LEGO, region: international,
      hook: "ورشة نجار دنماركي تحولت إلى أشهر مكعبات في العالم"}
-  - {line: tale, brand: Nike, brand_en: Nike, region: international,
-     hook: "طالبة صممت الشعار مقابل 35 دولارًا"}
+  - {brand: أرامكو, brand_en: Aramco, region: local,
+     hook: "سنوات من البحث، ثم تدفق النفط من البئر رقم 7"}
+  - {brand: Nike, brand_en: Nike, region: international,
+     hook: "أحذية كان المؤسس يبيعها من صندوق سيارته"}
+  - {brand: IKEA, brand_en: IKEA, region: international,
+     hook: "شاب سويدي عمره 17 سنة بدأ ببيع الأقلام"}
