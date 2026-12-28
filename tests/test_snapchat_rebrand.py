@@ -99,3 +99,28 @@ def test_a_finished_rebrand_post_is_cut_down_to_its_two_logos() -> None:
     assert old.getpixel((old.width // 2, old.height // 2))[0] > 150
     assert new.getpixel((new.width // 2, new.height // 2))[2] > 150
     assert old.height < 330 and new.height < 260  # no divider, no headline box
+
+
+def test_a_before_and_after_card_is_read_by_its_boxes() -> None:
+    """AdssPlus, 28 Dec 2026: labels, an arrow, two grounds and a yellow footer round the two logos."""
+    img = Image.new("RGB", (1000, 1250), (255, 255, 255))
+    d = ImageDraw.Draw(img)
+    d.rectangle((0, 440, 1000, 880), fill=(40, 60, 150))
+    d.rectangle((0, 880, 1000, 1250), fill=(250, 230, 70))
+    for y in (30, 480):
+        d.rectangle((870, y, 970, y + 60), fill=(0, 0, 0))  # قبل / بعد
+    d.ellipse((440, 380, 560, 500), fill=(250, 230, 70))
+    d.rectangle((200, 100, 800, 340), fill=(200, 20, 20))  # old
+    d.rectangle((150, 580, 850, 800), fill=(255, 255, 255))  # new
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    # The old logo's box is read a little too small: it grows until nothing crosses it.
+    plan = RebrandLayout(
+        layout="stacked", image=1, old_side="top", old_box=[21, 7, 79, 28], new_box=[13, 45, 86, 66]
+    )
+    made = Image.open(io.BytesIO(from_images([out.getvalue()], plan))).convert("RGB")
+    colours = {c for _, c in made.getcolors(maxcolors=2**24) or []}
+    assert not [c for c in colours if c[0] > 230 and c[1] > 200 and c[2] < 100]  # no yellow
+    column = [made.getpixel((made.width // 2, y)) for y in range(made.height)]
+    red = [y for y, c in enumerate(column) if c[0] > 150 > c[1]]
+    assert red and max(red) < made.height // 2 + 150  # old on top

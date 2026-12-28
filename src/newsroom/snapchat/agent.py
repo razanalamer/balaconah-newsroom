@@ -594,6 +594,10 @@ def _registrable(domain: str | None) -> str | None:
     return parts[0] if parts else None
 
 
+# Other bodies' logos on a company's page: McCann's site gave «Gerety Awards» first (28 Dec 2026).
+_OTHERS_LOGO = re.compile(r"award|client|partner|sponsor|certificat|payment|visa|app-?store|google-?play")
+
+
 def site_logo_urls(html: str, base: str) -> list[str]:
     """Logo candidates on a company homepage: JSON-LD logo, header <img> named logo, SVG favicon."""
     out: list[str] = []
@@ -610,7 +614,7 @@ def site_logo_urls(html: str, base: str) -> list[str]:
         late = [a.get(k, "") for k in ("src", "data-src", "data-lazy-src", "data-original")]
         src = next((u for u in late if u and not u.startswith("data:")), "")
         blob = " ".join([*(a.get(k, "") for k in ("class", "id", "alt")), src]).lower()
-        if "logo" in blob and src and not src.startswith("data:"):
+        if "logo" in blob and src and not src.startswith("data:") and not _OTHERS_LOGO.search(blob):
             out.append(src)
     for tag in _LINK.findall(html):
         a = _attrs(tag)
@@ -793,11 +797,12 @@ def found_logos(
     # An app icon or a small round badge is only used when nothing better is found: in the logo box the mark
     # inside it is tiny (VML and X, 27 Dec 2026: «شعارهم صغير مرة»، «لا تحط الشعار بخلفية»).
     badges: list[bytes] = []
-    if domain and (site := site_logo(domain, http)) is not None:
-        if is_badge(site):
-            badges.append(site)
-        else:
-            yield site
+    if domain:
+        for site in islice(site_logos(domain, http), 2):
+            if is_badge(site):
+                badges.append(site)
+            else:
+                yield site
     for n in dict.fromkeys(names):
         if n != name and (known := library.find(n, None)) is not None:
             yield known
@@ -808,6 +813,12 @@ def found_logos(
             yield wiki
         if (wiki := wikidata_logo(n, http)) is not None:
             yield wiki
+        if domain and n == name:
+            for shown in rendered_logos(n, domain, http):
+                if is_badge(shown):
+                    badges.append(shown)
+                else:
+                    yield shown
         if (commons := commons_logo(n, http)) is not None:
             yield commons
     yield from badges
@@ -913,26 +924,111 @@ def inline_logos(html: str) -> list[bytes]:
     return out[:3]
 
 
+def _home(domain: str) -> str:
+    return f"https://{domain.removeprefix('https://').removeprefix('http://').strip('/')}"
+
+
 def site_logo(domain: str, http: httpx.Client) -> bytes | None:
-    home = f"https://{domain.removeprefix('https://').removeprefix('http://').strip('/')}"
+    return next(site_logos(domain, http), None)
+
+
+def site_logos(domain: str, http: httpx.Client) -> Iterator[bytes]:
+    """The logos on a company's homepage, likeliest first: the first one can be someone else's."""
     try:
-        page = http.get(home, headers=BROWSER_HEADERS)
+        page = http.get(_home(domain), headers=BROWSER_HEADERS)
         page.raise_for_status()
     except httpx.HTTPError:
-        return None
+        return
     for u in site_logo_urls(page.text, str(page.url))[:8]:
         try:
             resp = http.get(u, headers=BROWSER_HEADERS)
             if resp.status_code == 200 and (
                 logo := usable_logo(resp.content, resp.headers.get("content-type", ""), u)
             ):
-                return logo
+                yield logo
         except httpx.HTTPError:
             continue
     for svg in inline_logos(page.text):
         if (logo := usable_logo(svg, "image/svg+xml", "")) is not None:
-            return logo
-    return None
+            yield logo
+
+
+# Runs in the page: its likely logos, best first. A drawing takes the colours the page gives it.
+_FIND_LOGOS = """(brand) => {
+  const home = new Set([location.origin, location.origin + '/', location.href]);
+  const found = [];
+  for (const el of document.querySelectorAll('img, svg')) {
+    if (el.parentElement && el.parentElement.closest('svg')) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 24 || r.height < 12 || r.top > 900) continue;
+    const link = el.closest('a');
+    const text = [el, el.parentElement, link].filter(Boolean).map(e => [e.id, e.getAttribute('class'),
+      e.getAttribute('alt'), e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('src')]
+      .join(' ')).join(' ').toLowerCase();
+    if (/award|client|partner|sponsor/.test(text)) continue;
+    let score = 0;
+    if (text.includes('logo')) score += 3;
+    if (brand && text.replace(/[^a-z0-9]/g, '').includes(brand)) score += 2;
+    if (link && home.has(link.href)) score += 3;
+    if (el.closest('h1')) score += 2;
+    if (el.closest('header, nav')) score += 1;
+    if (r.width / r.height > 1.5) score += 1;
+    if (score < 3) continue;
+    if (el.tagName === 'IMG') { found.push([score, 'url', el.currentSrc || el.src]); continue; }
+    if (el.querySelector('use')) continue;
+    const copy = el.cloneNode(true);
+    const from = [el, ...el.querySelectorAll('*')], to = [copy, ...copy.querySelectorAll('*')];
+    from.forEach((e, i) => { const s = getComputedStyle(e);
+      for (const k of ['fill', 'stroke', 'stroke-width', 'fill-rule', 'opacity'])
+        to[i].style.setProperty(k, s.getPropertyValue(k)); });
+    if (!copy.getAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
+    copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    found.push([score, 'svg', copy.outerHTML]);
+  }
+  return found.sort((a, b) => b[0] - a[0]).slice(0, 4).map(f => [f[1], f[2]]);
+}"""
+
+
+def rendered_logos(name: str, domain: str, http: httpx.Client) -> Iterator[bytes]:
+    """The logo at the top of the company's homepage as a browser shows it: many new sites draw it with a
+    script or colour it with CSS, so it is not in the page's source («McCann», 28 Dec 2026)."""
+    from playwright.sync_api import Error, sync_playwright
+
+    got: list[list[str]] = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                executable_path=os.environ.get("CHROMIUM_EXECUTABLE") or None, args=list(LEAN_CHROMIUM_ARGS)
+            )
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 900})
+                page.route(
+                    "**/*",
+                    lambda r: r.abort() if r.request.resource_type in ("media", "font") else r.continue_(),
+                )
+                page.goto(_home(domain), wait_until="domcontentloaded", timeout=20_000)
+                page.wait_for_timeout(2500)
+                got = page.evaluate(_FIND_LOGOS, re.sub(r"[^a-z0-9]", "", name.lower()))
+            finally:
+                browser.close()
+    except Error as exc:
+        log.info("snap.agent.rendered_logo_failed", domain=domain, error=str(exc)[:120])
+        return
+    log.info("snap.agent.rendered_logos", domain=domain, found=len(got))
+    for kind, value in got:
+        if kind == "svg":
+            logo = usable_logo(value.encode(), "image/svg+xml", "")
+        elif value.startswith("https://"):
+            try:
+                resp = http.get(value, headers=BROWSER_HEADERS)
+            except httpx.HTTPError:
+                continue
+            kind_of = resp.headers.get("content-type", "")
+            logo = usable_logo(resp.content, kind_of, value) if resp.status_code == 200 else None
+        else:
+            continue
+        if logo is not None:
+            yield logo
 
 
 def wikipedia_titles(name: str, http: httpx.Client) -> list[str]:
@@ -957,7 +1053,7 @@ def wikidata_logo(name: str, http: httpx.Client) -> bytes | None:
     try:
         resp = wiki_get(
             http, api,
-            {"action": "wbsearchentities", "search": name, "language": lang, "limit": 3, "format": "json"},
+            {"action": "wbsearchentities", "search": name, "language": lang, "limit": 10, "format": "json"},
         )  # fmt: skip
         ids = [str(h["id"]) for h in resp.json().get("search", [])] if resp.status_code == 200 else []
         if not ids:
@@ -1090,7 +1186,7 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story
     return check.is_the_logo
 
 
-MAX_LOGO_CHECKS = 6  # each costs one small Claude call
+MAX_LOGO_CHECKS = 8  # each costs one small Claude call
 
 
 def checked_logo(

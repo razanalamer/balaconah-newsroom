@@ -52,6 +52,15 @@ class RebrandLayout(BaseModel):
     old_side: Literal["left", "right", "top", "bottom"] = Field(
         default="right", description="side_by_side / stacked: where the OLD logo is in that image."
     )
+    old_box: list[float] = Field(
+        default_factory=list,
+        description="The box around the OLD logo in its image: [left, top, right, bottom], each in percent "
+        "(0-100) of the image's width or height. The whole logo with its small print, a little loose; "
+        "without labels (قبل/بعد, old/new), arrows, titles or another outlet's name.",
+    )
+    new_box: list[float] = Field(
+        default_factory=list, description="The box around the NEW logo in its image, in the same way."
+    )
 
 
 LAYOUT_PROMPT = """These images come from a news story about a brand changing its visual identity (logo).
@@ -286,17 +295,55 @@ def template(old: Image.Image, new: Image.Image) -> bytes:
     return out.getvalue()
 
 
+def boxed_logo(img: Image.Image, box: Sequence[float]) -> Image.Image | None:
+    """The logo inside a box given in percent, on the ground it stands on; None when the box is no use. The
+    box is a reading by eye, so each side moves out while the logo still crosses it."""
+    if len(box) != 4 or not (0 <= box[0] < box[2] <= 100 and 0 <= box[1] < box[3] <= 100):
+        return None
+    w, h = img.size
+    x0, y0 = round(box[0] * w / 100), round(box[1] * h / 100)
+    x1, y1 = round(box[2] * w / 100), round(box[3] * h / 100)
+    if x1 - x0 < 40 or y1 - y0 < 20:
+        return None
+    mask = _mask(img, _edge_colour(img.crop((x0, y0, x1, y1))))
+    step = max(2, round(0.004 * max(w, h)))
+    for _ in range(12):  # at most about 5% of the picture
+        left, top = mask.crop((x0, y0, x0 + 2, y1)), mask.crop((x0, y0, x1, y0 + 2))
+        right, bottom = mask.crop((x1 - 2, y0, x1, y1)), mask.crop((x0, y1 - 2, x1, y1))
+        moved = (
+            max(0, x0 - step) if left.getbbox() else x0,
+            max(0, y0 - step) if top.getbbox() else y0,
+            min(w, x1 + step) if right.getbbox() else x1,
+            min(h, y1 + step) if bottom.getbbox() else y1,
+        )
+        if moved == (x0, y0, x1, y1):
+            break
+        x0, y0, x1, y1 = moved
+    else:
+        return None  # what crosses the edge is not a logo on a plain ground
+    part = img.crop((x0, y0, x1, y1))
+    return cut_logo(part, _edge_colour(part))
+
+
 def from_images(images: Sequence[bytes], plan: RebrandLayout) -> bytes:
     """Build the template from the source images and Claude's reading of where each logo is."""
     if plan.layout == "none":
         raise RebrandError("صور الخبر لا تُظهر الشعار القديم والجديد معًا.")
     try:
-        pics = [trim_panels(_open(d)) for d in images]
+        whole = [_open(d) for d in images]
+        pics = [trim_panels(img) for img in whole]
     except Exception as exc:  # noqa: BLE001
         raise RebrandError("تعذّر فتح صور الخبر.") from exc
     pick = plan.image - 1
     if not 0 <= pick < len(pics):
         raise RebrandError("لم أجد صورة الشعارات في الخبر.")
+    # The boxes first: a «قبل / بعد» card has labels, an arrow, a colour for each half and the outlet's
+    # footer, and cutting it down the middle gave half an arrow (AdssPlus, 28 Dec 2026).
+    other = plan.new_image - 1 if plan.layout == "two_images" and plan.new_image else pick
+    if 0 <= other < len(whole):
+        boxed = boxed_logo(whole[pick], plan.old_box), boxed_logo(whole[other], plan.new_box)
+        if boxed[0] is not None and boxed[1] is not None:
+            return template(boxed[0], boxed[1])
     if plan.layout == "two_images":
         new_i = plan.new_image - 1 if 0 < plan.new_image <= len(pics) else (1 if pick == 0 else 0)
         if new_i == pick or new_i >= len(pics):
@@ -344,9 +391,9 @@ def rebrand_photo(
     if sent:
         prompt += (
             f"\nImages 1 to {len(sent)} were sent by the publisher's team, usually to give the logos: when "
-            "they show them, use those rather than the story's own. The team may send the two in any order: tell "
-            "the old from the new by the story's words. One logo may come from the team and the other from "
-            "the story's images. A sample design about another brand is not a logo of this one."
+            "they show them, use those rather than the story's own. The team may send the two in any order: "
+            "tell the old from the new by the story's words. One logo may come from the team and the "
+            "other from the story's images. A sample design about another brand is not a logo of this one."
         )
     plan = llm.parse(  # type: ignore[attr-defined]
         agent="snapchat_photo_check",
