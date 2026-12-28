@@ -346,7 +346,8 @@ class Designer:
                 "things that stand for the topic and that free photo libraries surely have in high quality: "
                 "a payment terminal for a payments story, a football stadium for a club, the Riyadh "
                 "skyline for a Saudi authority, a laptop for software. Short, plain English searches of 1 to "
-                "3 words, no brand or company names, and scenes that have an English Wikipedia article."
+                "3 words, no brand or company names, and scenes that have an English Wikipedia article. Prefer "
+                "a scene in use today (gamers at their computers) to an object (a game controller)."
             )
         elif rejected:
             why = "\n".join(f"- {r}" for r in rejected[-16:])
@@ -404,6 +405,8 @@ class Designer:
             "building wider than the crop is cut (rule 18), so rank first the pictures it fits in. "
             "The Holy Mosques and the Kaaba never illustrate a commercial story (rule 15), and a painting, "
             "an old photo or a place in another country never illustrates a Saudi story of today. "
+            "The same goes for an outdated or museum object (a 1980s game console or phone), and a lone "
+            "object cut out on white comes after any real scene with people or a place in use. "
             "A well-known building never stands for a different one (Diriyah's At-Turaif for someone's own "
             "museum): readers would take it for the place in the story. "
             "Prefer the link's own pictures when they work (rule 6). Sharpness matters (rule 17): of two "
