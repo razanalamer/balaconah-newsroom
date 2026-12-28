@@ -973,6 +973,7 @@ _FIND_LOGOS = """(brand) => {
     if (el.closest('h1')) score += 2;
     if (el.closest('header, nav')) score += 1;
     if (r.width / r.height > 1.5) score += 1;
+    if (el.tagName === 'svg' && r.width > 100 && r.width / r.height > 1.5) score += 2;  // a drawn name
     if (score < 3) continue;
     if (el.tagName === 'IMG') { found.push([score, 'url', el.currentSrc || el.src]); continue; }
     if (el.querySelector('use')) continue;
