@@ -531,12 +531,6 @@ class Designer:
             wikipedia_photo_urls,
         )
 
-        if last:  # a simple thing that stands for the topic: only libraries of clean, sharp photos have it
-            names = list(dict.fromkeys(n.strip() for n in [*plan.scenes, *plan.searches] if n.strip()))[:4]
-            libraries = (wikipedia_photo_urls, commons_photo_urls, pexels_photo_urls)
-            free = [library(n, self.http)[:6] for n in names for library in libraries]
-            if any(free):  # the day's news about «IMAX screen» was film stills and other sites' logos
-                return list(dict.fromkeys(u for group in zip_longest(*free) for u in group if u))
         quoted = _QUOTED.findall(brief.headline)
         topic = brief.company or brief.title_work or (quoted[0] if quoted else "") or brief.headline
         # What the team asked for is searched first; otherwise the plan's short searches are.
@@ -568,6 +562,13 @@ class Designer:
                 f"{brief.headline}. {brief.caption}", self.llm, self.session, self.http, brief.own_urls,
             )  # fmt: skip
             turns = [u for pair in zip_longest(pages, turns) for u in pair if u]
+        if last:  # half from the free libraries, for several simple things: the news about «IMAX screen» was
+            # film stills and other sites' logos. Not only them: Mobily's one good photo came from the news.
+            names = list(dict.fromkeys(n.strip() for n in [*plan.scenes, *plan.searches] if n.strip()))[:4]
+            libraries = (wikipedia_photo_urls, commons_photo_urls, pexels_photo_urls)
+            free = [library(n, self.http)[:6] for n in names for library in libraries]
+            clean = [u for group in zip_longest(*free) for u in group if u]
+            turns = [u for pair in zip_longest(turns, clean) for u in pair if u]
         if topic not in queries:  # any picture related to the topic beats none (rule 7)
             turns += more_photo_urls(topic, self.http, brief.own_urls)
         return list(dict.fromkeys(turns))

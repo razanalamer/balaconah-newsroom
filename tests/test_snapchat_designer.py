@@ -440,10 +440,12 @@ def test_web_photos_come_from_the_pages_the_search_returned() -> None:
     ]
 
 
-def test_the_last_search_uses_only_the_free_photo_libraries(monkeypatch: pytest.MonkeyPatch) -> None:
-    news: list[str] = []
-    monkeypatch.setattr(sg, "more_photo_urls", lambda q, *_a: news.append(q) or [])
-    monkeypatch.setattr(sg, "wikipedia_photo_urls", lambda q, _h: ["https://web/3.jpg"] * (q == "Cinema"))
-    plan = dz.PicturePlan(kind="place", must_show="", picture_is_news=False, searches=[], scenes=["Cinema"])
+def test_the_last_search_mixes_in_the_free_photo_libraries(monkeypatch: pytest.MonkeyPatch) -> None:
+    news = ["https://web/1.jpg", "https://web/2.jpg"]
+    monkeypatch.setattr(sg, "more_photo_urls", lambda *_a: news)
+    monkeypatch.setattr(sg, "commons_photo_urls", lambda q, _h: ["https://web/3.jpg"] * (q == "Hall"))
+    plan = dz.PicturePlan(
+        kind="place", must_show="", picture_is_news=False, searches=[], scenes=["Cinema", "Hall"]
+    )
     urls = designer(Director()).search_urls(brief(), plan, last=True)
-    assert urls == ["https://web/3.jpg"] and not news
+    assert urls == [news[0], "https://web/3.jpg", news[1]]
