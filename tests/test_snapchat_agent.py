@@ -752,3 +752,4 @@ def test_wasmenia_is_searched_by_the_telling_word_of_a_ministry() -> None:
         find_wasmenia(name, http)
     assert asked == ["Interior", "داخلية", "Sport"]
     assert ag._company_key("Ministry of Sport") == ag._company_key("Ministry of Sports")
+    assert ag._company_key("Cover Development and Care") == ag._company_key("cover development & care")

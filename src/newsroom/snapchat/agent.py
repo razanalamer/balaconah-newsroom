@@ -852,8 +852,8 @@ _BODY_WORDS = re.compile(
 
 
 def _company_key(name: str) -> str:
-    # «Ministry of Sport» and «Ministry of Sports» are the same.
-    name = re.sub(r"(?<=[a-z]{4})s\b", "", name.lower())
+    # «Ministry of Sport» and «Ministry of Sports» are the same, as are «and» and «&».
+    name = re.sub(r"(?<=[a-z]{4})s\b|\b(?:and|of|the)\b", "", name.lower())
     key = _logo_key(_KIND_WORDS.sub(" ", name)) or _logo_key(name)
     return re.sub(r"^(?:al(?=\w{4})|ال(?=\w{3}))", "", re.sub("[أإآ]", "ا", key))
 
