@@ -737,3 +737,18 @@ def test_wasmenia_gives_the_current_logo_of_exactly_that_company() -> None:
     bank = [{"title": "مصرف الراجحي", "engtitle": "alrajhi bank", "logo": {"url": "/uploads/current.png"}}]
     assert find_wasmenia("Al Rajhi Bank", _wasmenia(bank)) is not None
     assert find_wasmenia("Sulaiman Al Rajhi Foundation", _wasmenia(bank)) is None
+
+
+def test_wasmenia_is_searched_by_the_telling_word_of_a_ministry() -> None:
+    """29 Dec 2026: it was asked for «Ministry», whose first page held other ministries only."""
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params["filters[$or][0][title][$containsi]"])
+        return httpx.Response(200, json={"data": []})
+
+    http = httpx.Client(transport=httpx.MockTransport(answer))
+    for name in ("Ministry of Interior", "وزارة الداخلية", "Ministry of Sport"):
+        find_wasmenia(name, http)
+    assert asked == ["Interior", "داخلية", "Sport"]
+    assert ag._company_key("Ministry of Sport") == ag._company_key("Ministry of Sports")

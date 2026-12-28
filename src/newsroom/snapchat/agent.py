@@ -843,7 +843,17 @@ _KIND_WORDS = re.compile(
 )
 
 
+# Too common in names to search for: «Ministry» fills the first page with other ministries (29 Dec 2026).
+_BODY_WORDS = re.compile(
+    r"\b(?:ministry|authority|commission|council|national|general|royal|center|centre|development|saudi)\b"
+    r"|(?<!\w)(?:وزارة|الوزارة|هيئة|الهيئة|مركز|المركز|مجلس|العامة|الوطني|الوطنية|الملكية)(?!\w)",
+    re.I,
+)
+
+
 def _company_key(name: str) -> str:
+    # «Ministry of Sport» and «Ministry of Sports» are the same.
+    name = re.sub(r"(?<=[a-z]{4})s\b", "", name.lower())
     key = _logo_key(_KIND_WORDS.sub(" ", name)) or _logo_key(name)
     return re.sub(r"^(?:al(?=\w{4})|ال(?=\w{3}))", "", re.sub("[أإآ]", "ا", key))
 
@@ -855,7 +865,8 @@ def wasmenia_logo(name: str, http: httpx.Client) -> bytes | None:
     words = re.findall(r"[^\W_]+", _KIND_WORDS.sub(" ", name)) or re.findall(r"[^\W_]+", name)
     if not words:
         return None
-    term = re.sub(r"^(?:al(?=\w{4})|ال(?=\w{3}))", "", max(words, key=len), flags=re.I)
+    telling = [w for w in words if not _BODY_WORDS.fullmatch(w)] or words
+    term = re.sub(r"^(?:al(?=\w{4})|ال(?=\w{3}))", "", max(telling, key=len), flags=re.I)
     try:
         resp = http.get(
             f"{WASMENIA}/api/logos",
