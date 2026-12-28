@@ -200,7 +200,8 @@ def more_photo_urls(
 
 
 WEB_SEARCH_ROLE = """You find pictures for a Saudi news brand's posts by searching the web. You never answer
-from memory: you search, and the pages your searches return are opened by a program that takes their pictures."""
+from memory: you search, and the pages your searches return are opened by a program that takes
+their pictures."""
 
 
 def web_photo_urls(
