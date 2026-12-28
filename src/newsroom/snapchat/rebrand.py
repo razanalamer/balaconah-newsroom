@@ -306,15 +306,26 @@ def boxed_logo(img: Image.Image, box: Sequence[float]) -> Image.Image | None:
     if x1 - x0 < 40 or y1 - y0 < 20:
         return None
     mask = _mask(img, _edge_colour(img.crop((x0, y0, x1, y1))))
-    sides = [x0, y0, x1, y1]
+    # A label in a corner can only be left out from one direction, so both orders are tried.
+    for order in ((1, 3, 0, 2), (0, 2, 1, 3)):
+        clear = _clear_box(mask, [x0, y0, x1, y1], order)
+        if clear is not None:
+            part = img.crop(clear)
+            return cut_logo(part, _edge_colour(part))
+    return None  # what crosses the edge is not a logo on a plain ground
+
+
+def _clear_box(mask: Image.Image, sides: list[int], order: Sequence[int]) -> tuple[int, int, int, int] | None:
+    """The box with each side moved to the nearest line that crosses nothing."""
+    w, h = mask.size
 
     def crossed(side: int, at: int) -> bool:
         a, b, c, d = sides
         line = (at, b, at + 2, d) if side in (0, 2) else (a, at, c, at + 2)
         return mask.crop(line).getbbox() is not None
 
-    for side in (0, 2, 1, 3, 0, 2, 1, 3):  # twice: moving one side changes what the others cross
-        size, out = (w, -1 if side < 2 else 1) if side in (0, 2) else (h, -1 if side < 2 else 1)
+    for side in (*order, *order):  # twice: moving one side changes what the others cross
+        size, out = (w if side in (0, 2) else h), (-1 if side < 2 else 1)
         step = max(1, size // 300)
         # Outwards first (the box cut the logo), but only a little; else inwards (it took in a label's edge).
         tries = [out * step * n for n in range(0, 9)] + [-out * step * n for n in range(1, 16)]
@@ -322,12 +333,11 @@ def boxed_logo(img: Image.Image, box: Sequence[float]) -> Image.Image | None:
             (at for t in tries if 0 <= (at := sides[side] + t) <= size - 2 and not crossed(side, at)), None
         )
         if spot is None:
-            return None  # what crosses the edge is not a logo on a plain ground
+            return None
         sides[side] = spot
     if sides[2] - sides[0] < 40 or sides[3] - sides[1] < 20:
         return None
-    part = img.crop((sides[0], sides[1], sides[2], sides[3]))
-    return cut_logo(part, _edge_colour(part))
+    return sides[0], sides[1], sides[2], sides[3]
 
 
 def from_images(images: Sequence[bytes], plan: RebrandLayout) -> bytes:
