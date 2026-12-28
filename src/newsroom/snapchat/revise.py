@@ -12,6 +12,7 @@ import contextlib
 import html
 import io
 import re
+import time
 from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Any, Literal
@@ -88,7 +89,9 @@ class RevisionPlan(BaseModel):
         "the words they want («الصياغة ضعيفة», «العنوان مو واضح», «خله جذاب»). The post is then rewritten "
         "from its source. False when they give the exact words.",
     )
-    photo: Literal["keep", "whole", "before_after", "attached", "first", "other", "logos"] = Field(
+    photo: Literal[
+        "keep", "whole", "before_after", "attached", "first", "other", "logos", "other_or_logos"
+    ] = Field(
         description="keep = same picture. whole = show the WHOLE current picture uncropped (e.g. logos or "
         "text cut off, 'not clear', 'show all of it'). before_after = a REBRAND (new identity) post: redraw "
         "it in the rebrand template from the source's own logo images, old logo on top, new below, divider "
@@ -97,7 +100,9 @@ class RevisionPlan(BaseModel):
         "say so) AS the post's photo; never just because an image was attached earlier. first = go back to "
         "the post's FIRST version (e.g. «رجع أول نسخة», 'undo all'). other = use a different photo of the "
         "story (e.g. 'change the photo', 'wrong person', «ابحث»). logos = the logos named in ``logos`` "
-        "take the place of the photo, big, with no logo box («حط شعارات الوكالات بدل الصورة»)."
+        "take the place of the photo, big, with no logo box («حط شعارات الوكالات بدل الصورة»). "
+        "other_or_logos = the team asks for another photo OR a logo, whichever is found («صورة ثانية أو "
+        "شعار الوزارة»): as other, with that logo named in ``logos``."
     )
     picture: int = Field(
         default=0,
@@ -328,9 +333,12 @@ def revise_post(
     )
     had_logo = row.company_logo
     sent = [*earlier, *attached]
+    or_logos = plan.photo == "other_or_logos"
+    if or_logos:
+        plan.photo = "other"
     if plan.photo == "logos":
         logos_as_photo(deps, session, row, plan, sent)
-    elif plan.logos and plan.photo not in ("first", "before_after"):
+    elif plan.logos and not or_logos and plan.photo not in ("first", "before_after"):
         more_asked = more_asked or (had_logo is not None and (plan.logo_size != "same" or plan.plain_logo))
         try:
             row.company_logo = wished_logos(deps, session, plan, sent)
@@ -392,7 +400,13 @@ def revise_post(
         row.photo, row.company_logo = row.first_photo, row.first_logo
         plan.headline, plan.caption = row.first_headline or plan.headline, row.first_caption or plan.caption
     elif plan.photo == "other":
+        answer = plan.reply
         row.photo = other_photo(session, deps, row, plan)
+        if not plan.done and or_logos and plan.logos:  # «أو شعار وزارة التجارة»: their own second choice
+            plan._done, plan.reply = True, answer
+            logos_as_photo(deps, session, row, plan, sent)
+            if plan.done:
+                plan.reply = NOTE_LOGO_INSTEAD
     elif plan.photo == "keep" and plan.enlarge and row.photo is not None:
         brief = Brief(headline=plan.headline, caption=plan.caption, logo=row.company_logo, official=True)
         closer = Designer(deps.llm, session, deps.http).closer(brief, row.photo, CLOSER)
@@ -570,6 +584,11 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
         keep_out=row.photo,
     )
     designed = Designer(deps.llm, session, deps.http).design(brief)
+    if designed.is_card and not designed.attempts:
+        # Not one picture came back: the free libraries answer «too busy» for a moment (29 Dec 2026, the
+        # Ministry of Commerce post: a car was found in one try and nothing in the next).
+        time.sleep(LIBRARIES_REST)
+        designed = Designer(deps.llm, session, deps.http).design(brief)
     if designed.is_card and row.photo is not None:
         # A real picture is never traded for a name or logo card (Razan, 22 Dec 2026: asking for a better
         # picture of the Barq story got the company's name on a plain card, three times)
@@ -581,6 +600,7 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
     return designed.photo
 
 
+LIBRARIES_REST = 25.0  # seconds
 CLOSER = 1.25  # how much bigger «كبر الصورة» shows a picture
 LOGO_BOX_H = 150
 
@@ -588,6 +608,7 @@ NOTE_KEPT_PICTURE = (
     "أبقيت الصورة الحالية، لأن الصور الأخرى التي وجدتها أقل جودة منها. "
     "صفوا لي الصورة المطلوبة وسأبحث عنها، أو أرسلوا رابطها."
 )
+NOTE_LOGO_INSTEAD = "وضعت الشعار بدل الصورة كما اقترحتم. إذا أردتم صورة محددة، صفوها لي وسأبحث عنها."
 NOTE_SAME_PICTURE = (
     "هذه الصورة نفسها الموجودة في المنشور، فلم يتغير شيء. حددوا لي الصورة المطلوبة أو أرسلوها في رد."
 )

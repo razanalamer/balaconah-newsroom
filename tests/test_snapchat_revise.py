@@ -423,6 +423,26 @@ def test_a_picture_is_never_traded_for_a_name_card(monkeypatch: pytest.MonkeyPat
     assert not plan.done and plan.reply == rv.NOTE_KEPT_PICTURE
 
 
+def test_a_logo_the_team_offered_stands_in_when_no_photo_is_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    """«جب لي صورة ثانية يا شعار وزارة التجارة او سيارة سعودية» kept the old picture (28 Dec 2026); the photo
+    libraries are also asked a second time when the first try brought nothing back."""
+    card = dz.Designed(b"card", "logo-card", None, dz.NOTE_LOGO)
+    tries: list[int] = []
+
+    def design(_self: Any, _brief: Any) -> dz.Designed:
+        tries.append(1)
+        return card
+
+    monkeypatch.setattr(rv.Designer, "design", design)
+    monkeypatch.setattr(rv.ag, "checked_logo", lambda *_a: png(600, 300, (9, 90, 9)))
+    r = row()
+    before = r.photo
+    wish = rv.LogoWish(name="Ministry of Commerce")
+    plan = revise(PLAN.model_copy(update={"photo": "other_or_logos", "logos": [wish]}), r, "صورة أو شعار")
+    assert len(tries) == 2
+    assert plan.done and plan.reply == rv.NOTE_LOGO_INSTEAD and r.photo != before
+
+
 def test_the_same_picture_again_is_never_called_a_change() -> None:
     r = row()
     mine = png(1920, 1080, (9, 90, 9))
