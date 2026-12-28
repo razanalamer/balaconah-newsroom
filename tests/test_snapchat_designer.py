@@ -449,3 +449,14 @@ def test_the_last_search_mixes_in_the_free_photo_libraries(monkeypatch: pytest.M
     )
     urls = designer(Director()).search_urls(brief(), plan, last=True)
     assert urls == [news[0], "https://web/3.jpg", news[1]]
+
+
+def test_member_agency_carries_its_network_logo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """29 Dec 2026: «Impact BBDO» was found in one try and not in the next; «FP7 McCann» never was."""
+    for source in ("wikipedia_logo", "wikidata_logo", "commons_logo", "app_store_logo"):
+        monkeypatch.setattr(ag, source, lambda *_a: None)
+    monkeypatch.setattr(ag, "wikipedia_titles", lambda *_a: [])
+    library = ag.LogoLibrary.load()
+    http = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(404)))
+    assert library.find("Impact BBDO", None) == library.find("BBDO", None)
+    assert list(ag.found_logos("FP7 McCann", None, library, http)) == [library.find("McCann", None)]

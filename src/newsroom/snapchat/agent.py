@@ -821,6 +821,11 @@ def found_logos(
                     yield shown
         if (commons := commons_logo(n, http)) is not None:
             yield commons
+    # A member agency carries its network's name and logo («Impact BBDO», «FP7 McCann»): 29 Dec 2026.
+    words = (name or "").split()
+    for w in dict.fromkeys([words[-1], words[0]] if len(words) > 1 else []):
+        if len(w) > 3 and (network := library.find(w, None)) is not None:
+            yield network
     yield from badges
     for n in dict.fromkeys(names):
         if (app := app_store_logo(n, http)) is not None:
@@ -1166,7 +1171,8 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story
         f" The name comes from a news story, Saudi Arabia first: «{story}». Say yes only for the "
         "logo of the body in that story, not of another one with a similar name or in another country. Any "
         "current version of it is right: Arabic or English, the symbol alone, with a tagline, in one colour, "
-        "or the parent brand's logo for its regional office."
+        "the parent brand's logo for its regional office, or an agency network's logo for a member agency "
+        "that has the network's name in its own (BBDO's for Impact BBDO)."
         if story
         else ""
     )
