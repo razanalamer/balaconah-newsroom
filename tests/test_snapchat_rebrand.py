@@ -114,9 +114,9 @@ def test_a_before_and_after_card_is_read_by_its_boxes() -> None:
     d.rectangle((150, 580, 850, 800), fill=(255, 255, 255))  # new
     out = io.BytesIO()
     img.save(out, format="PNG")
-    # The old logo's box is read a little too small: it grows until nothing crosses it.
+    # The old logo's box is read a little too small, and the new one's takes in a corner of the label.
     plan = RebrandLayout(
-        layout="stacked", image=1, old_side="top", old_box=[21, 7, 79, 28], new_box=[13, 45, 86, 66]
+        layout="stacked", image=1, old_side="top", old_box=[21, 7, 79, 28], new_box=[13, 42, 89, 66]
     )
     made = Image.open(io.BytesIO(from_images([out.getvalue()], plan))).convert("RGB")
     colours = {c for _, c in made.getcolors(maxcolors=2**24) or []}

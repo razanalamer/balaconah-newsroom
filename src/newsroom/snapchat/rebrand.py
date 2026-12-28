@@ -297,7 +297,7 @@ def template(old: Image.Image, new: Image.Image) -> bytes:
 
 def boxed_logo(img: Image.Image, box: Sequence[float]) -> Image.Image | None:
     """The logo inside a box given in percent, on the ground it stands on; None when the box is no use. The
-    box is a reading by eye, so each side moves out while the logo still crosses it."""
+    box is a reading by eye, so each side is moved to the nearest line that crosses nothing."""
     if len(box) != 4 or not (0 <= box[0] < box[2] <= 100 and 0 <= box[1] < box[3] <= 100):
         return None
     w, h = img.size
@@ -306,22 +306,27 @@ def boxed_logo(img: Image.Image, box: Sequence[float]) -> Image.Image | None:
     if x1 - x0 < 40 or y1 - y0 < 20:
         return None
     mask = _mask(img, _edge_colour(img.crop((x0, y0, x1, y1))))
-    step = max(2, round(0.004 * max(w, h)))
-    for _ in range(12):  # at most about 5% of the picture
-        left, top = mask.crop((x0, y0, x0 + 2, y1)), mask.crop((x0, y0, x1, y0 + 2))
-        right, bottom = mask.crop((x1 - 2, y0, x1, y1)), mask.crop((x0, y1 - 2, x1, y1))
-        moved = (
-            max(0, x0 - step) if left.getbbox() else x0,
-            max(0, y0 - step) if top.getbbox() else y0,
-            min(w, x1 + step) if right.getbbox() else x1,
-            min(h, y1 + step) if bottom.getbbox() else y1,
+    sides = [x0, y0, x1, y1]
+
+    def crossed(side: int, at: int) -> bool:
+        a, b, c, d = sides
+        line = (at, b, at + 2, d) if side in (0, 2) else (a, at, c, at + 2)
+        return mask.crop(line).getbbox() is not None
+
+    for side in (0, 2, 1, 3, 0, 2, 1, 3):  # twice: moving one side changes what the others cross
+        size, out = (w, -1 if side < 2 else 1) if side in (0, 2) else (h, -1 if side < 2 else 1)
+        step = max(1, size // 300)
+        # Outwards first (the box cut the logo), but only a little; else inwards (it took in a label's edge).
+        tries = [out * step * n for n in range(0, 9)] + [-out * step * n for n in range(1, 16)]
+        spot = next(
+            (at for t in tries if 0 <= (at := sides[side] + t) <= size - 2 and not crossed(side, at)), None
         )
-        if moved == (x0, y0, x1, y1):
-            break
-        x0, y0, x1, y1 = moved
-    else:
-        return None  # what crosses the edge is not a logo on a plain ground
-    part = img.crop((x0, y0, x1, y1))
+        if spot is None:
+            return None  # what crosses the edge is not a logo on a plain ground
+        sides[side] = spot
+    if sides[2] - sides[0] < 40 or sides[3] - sides[1] < 20:
+        return None
+    part = img.crop((sides[0], sides[1], sides[2], sides[3]))
     return cut_logo(part, _edge_colour(part))
 
 
