@@ -75,6 +75,34 @@ def dark_band_edges(img: Image.Image, step: int = 2, max_fraction: float = 0.35)
     return left, top, right, bottom
 
 
+def light_line_edges(img: Image.Image) -> tuple[int, int, int, int]:
+    """Pixels to trim at each edge (left, top, right, bottom) for a thin white line left by a site's bad crop
+    (Apple post, 28 Dec 2026). A picture that is itself light at the edge (sky, studio) is left alone."""
+    gray = img.convert("L")
+    w, h = gray.size
+
+    def scan(side: int, box_at: Callable[[int], tuple[int, int, int, int]]) -> int:
+        limit = max(3, round(side * 0.012))
+        for n in range(limit + 1):
+            stat = ImageStat.Stat(gray.crop(box_at(n)))
+            if stat.mean[0] < 215 or stat.stddev[0] > 18:
+                break
+        else:
+            return 0
+        if n == 0:
+            return 0
+        # one or two rows are half line, half picture: they go too
+        after = _mean(gray, box_at(n + 3))
+        return n + 2 if after < 150 else 0
+
+    return (
+        scan(w, lambda n: (n, 0, n + 1, h)),
+        scan(h, lambda n: (0, n, w, n + 1)),
+        scan(w, lambda n: (w - n - 1, 0, w - n, h)),
+        scan(h, lambda n: (0, h - n - 1, w, h - n)),
+    )
+
+
 def prepare_photo(data: bytes, max_upscale: float = 1.0) -> tuple[bytes, PhotoInfo]:
     """Trim dark edge bands, then make sure the photo covers 1080×1150.
 
@@ -106,6 +134,8 @@ def prepare_photo(data: bytes, max_upscale: float = 1.0) -> tuple[bytes, PhotoIn
     if shrink < 1.0:  # still at least twice the photo area, plenty for trimming margins and cropping
         img = img.resize((round(img.width * shrink), round(img.height * shrink)), Image.Resampling.LANCZOS)
     left, top, right, bottom = dark_band_edges(img)
+    if not any((left, top, right, bottom)):
+        left, top, right, bottom = light_line_edges(img)
     if any((left, top, right, bottom)):
         img = img.crop((left, top, img.width - right, img.height - bottom))
     scale = max(PHOTO_W / img.width, PHOTO_H / img.height)

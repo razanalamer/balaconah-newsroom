@@ -113,7 +113,10 @@ def load_agent_opts(path: Path | None = None) -> AgentOpts:
 
 
 class CompanyRef(BaseModel):
-    name_en: str = Field(description="Usual Latin-script name, as on its English Wikipedia page.")
+    name_en: str = Field(
+        description="Usual Latin-script name, as on its English Wikipedia page. Never spell an Arabic name "
+        "out in Latin letters yourself: when unsure of the official spelling, give the Arabic name."
+    )
     domain: str | None = Field(default=None, description="Its own website domain, or null if unsure.")
 
 
@@ -132,7 +135,10 @@ class SnapPick(BaseModel):
         "own survey, report or statement."
     )
     company_name_en: str | None = Field(
-        default=None, description="That company's usual Latin-script name (for its logo), or null."
+        default=None,
+        description="That company's usual Latin-script name (for its logo), or null. Never spell an "
+        "Arabic name out in Latin letters yourself: when unsure of the official spelling, give the Arabic "
+        "name.",
     )
     company_domain: str | None = Field(
         default=None, description="That company's own website domain, e.g. kfc.com.sa, or null if unsure."

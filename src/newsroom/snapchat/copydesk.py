@@ -56,6 +56,8 @@ Work in this order:
 4. caption: one sentence with the detail that completes the headline (number, date, place, reason). It never
    repeats the headline, and it answers the first question the headline raises.
    It stands on its own: it does not open with «و», and it has no full stop.
+   In a deal, nobody can mistake who buys what from whom: a percentage stands next to the company it is a
+   share OF, and the seller comes after «من» with a word that says it is the seller.
 
 Examples, from posts the team did not like:
 - Vague: صفقة «Netflix» لكأس العالم تثير جدل سياسيين في أمريكا
@@ -72,6 +74,8 @@ Examples, from posts the team did not like:
   Better: رئيس «McCann MENA»: الذكاء الاصطناعي لا يغني عن الوكالات
 - Dialect: تقدر تطلبه الآن من تطبيق المصرف، وتدفع فيه مشترياتك بدل البطاقة
   Better: يمكنك طلبه الآن من تطبيق المصرف والدفع به بدل البطاقة
+- Wrong meaning: تشمل الصفقة حصة 96% من «Beyon» البحرينية (reads as a share of «Beyon», the seller)
+  Better: ستملك «stc» 96% من «أمنية» بعد شراء الحصة من مالكتها «Beyon» البحرينية
 Headlines the team published, which show the taste:
 - «أبشر» تتيح لك اختيار حروف وأرقام لوحة سيارتك
 - «مصرف الراجحي» يحوّل بطاقة مدى إلى خاتم

@@ -395,3 +395,16 @@ def test_the_last_search_is_for_a_simple_thing() -> None:
     designer(llm).design(brief(own_urls=["https://own/1.jpg"]))
     plans = llm.asked(dz.PicturePlan)
     assert len(plans) == dz.MAX_ROUNDS and "one last, easy search" in str(plans[-1]["user"])
+
+
+def test_the_name_card_never_shows_a_guessed_english_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """«سين سينما» was set as "Sin Cinema" (28 Dec 2026); the company is Scene Cinemas."""
+    shown: list[str] = []
+    card = photo((90, 90, 90), PHOTO_W, PHOTO_H)
+    monkeypatch.setattr(ag, "name_card", lambda name: shown.append(name) or card)
+    maker = designer(Director())
+    maker.fallback(
+        brief(headline="«سين سينما» تفتح قاعات «IMAX» في الرياض", company="Sin Cinema", logo=None), None, 3
+    )
+    maker.fallback(brief(headline="صفقة جديدة لـ «Netflix»", company="Netflix", logo=None), None, 3)
+    assert shown == ["سين سينما", "Netflix"]

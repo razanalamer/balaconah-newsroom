@@ -455,7 +455,8 @@ class Designer:
             "logo box is solved elsewhere: it is never a reason for another picture. A searched picture may "
             "show another product or place of the same company, or the thing or place the story is about "
             "without the company itself (rule 7), when it is recent and attractive: that is not unrelated. "
-            "The Holy Mosques and the Kaaba never illustrate a commercial story (immodest: true)."
+            "The Holy Mosques and the Kaaba never illustrate a commercial story (immodest: true). Passers-by "
+            "and crowds count as well: a visitor in shorts or a sleeveless top is immodest: true."
         )
         try:
             got = self._ask([_image(full), _image(top), _image(detail), _text(task)], DesignReview)
@@ -779,7 +780,10 @@ class Designer:
             except OSError as exc:
                 log.info("snap.design.logo_card_failed", error=str(exc)[:200])
         quoted = _QUOTED.findall(brief.headline)
-        name = brief.company or brief.title_work or (quoted[0] if quoted else "") or brief.headline
+        # The name as the headline writes it: an English name worked out from the Arabic can be wrong, and
+        # set this big it is the post («سين سينما» became "Sin Cinema", 28 Dec 2026; it is Scene Cinemas).
+        known = [n for n in (brief.company, brief.title_work) if n and n.lower() in brief.headline.lower()]
+        name = (known or quoted or [brief.headline])[0]
         return Designed(frame_photo(ag.name_card(name)), "name-card", None, NOTE_NAME, attempts)
 
 
