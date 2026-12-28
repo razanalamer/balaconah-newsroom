@@ -650,4 +650,56 @@ def test_a_new_identity_without_its_logos_gets_a_real_picture(monkeypatch: pytes
     monkeypatch.setattr(rv.Designer, "design", lambda self, brief: found)
     r = row()
     out = with_logos(rv.RevisionPlan(**(KEEP | {"photo": "before_after"})), r, {})  # type: ignore[arg-type]
-    assert out.done and r.photo == found.photo and out.reply == rv.NOTE_REBRAND_PICTURE
+    assert not out.done and r.photo == found.photo and out.reply == rv.NOTE_REBRAND_PICTURE
+
+
+def one_logo(colour: tuple[int, ...]) -> bytes:
+    """A logo file on a transparent background, whose hidden pixels are black."""
+    img = Image.new("RGBA", (600, 400), (0, 0, 0, 0))
+    img.paste(colour, (100, 100, 500, 300))
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_the_two_logos_the_team_sends_make_the_new_identity_post() -> None:
+    """Razan, 28 Dec 2026: «هذي الشعارات» with both logos attached got a photo and a ✅."""
+    asked: list[str] = []
+
+    class LLM(FakeLLM):
+        def parse(self, **kw: Any) -> Any:
+            if kw["output_model"] is RebrandLayout:
+                asked.append(kw["user"][-1]["text"])
+                return RebrandLayout(layout="two_images", image=2, new_image=1)
+            return super().parse(**kw)
+
+    plan = rv.RevisionPlan(**(KEEP | {"photo": "before_after"}))  # type: ignore[arg-type]
+    http = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(404)))
+    d = ag.AgentDeps(llm=LLM(plan), collectors=[], http=http, library=ag.LogoLibrary())
+    r = row()
+    new, old = one_logo((20, 20, 200, 255)), one_logo((200, 20, 20, 255))
+    out = rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "هذي الشعارات", attached=[new, old])  # type: ignore[arg-type]
+    assert out.done and r.company_logo is None and "Images 1 to 2" in asked[0]
+    img = Image.open(io.BytesIO(r.photo or b"")).convert("RGB")
+    column = [img.getpixel((img.width // 2, y)) for y in range(img.height)]
+    red = [y for y, p in enumerate(column) if p[0] > 150 > p[2]]  # type: ignore[index]
+    blue = [y for y, p in enumerate(column) if p[2] > 150 > p[0]]  # type: ignore[index]
+    assert red and blue and max(red) < min(blue)  # old on top
+    assert not [p for p in column if max(p) < 60]  # type: ignore[arg-type]  # no black tile
+
+
+def test_logos_take_the_place_of_the_photo_and_a_sent_logo_is_used() -> None:
+    """Razan, 28 Dec 2026: «حط شعارات الوكالات الثلاث بدل صورة الشخص»."""
+    three = [rv.LogoWish(name="A"), rv.LogoWish(name="B"), rv.LogoWish(name="C")]
+    r = row()
+    known = {"A": logo_png(), "B": logo_png()}
+    out = with_logos(rv.RevisionPlan(**(KEEP | {"photo": "logos"}), logos=three), r, known)  # type: ignore[arg-type]
+    assert not out.done and "«C»" in out.reply and r.company_logo is None
+    assert Image.open(io.BytesIO(r.photo or b"")).size == (PHOTO_W, PHOTO_H)
+    three[2] = rv.LogoWish(name="C", picture=1)
+    plan = rv.RevisionPlan(**(KEEP | {"photo": "logos"}), logos=three)  # type: ignore[arg-type]
+    d = deps(plan)
+    d.library.find = lambda name, domain: known.get(str(name))  # type: ignore[method-assign,assignment]
+    mine = one_logo((20, 160, 20, 255))
+    out = rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "هذا الشعار", attached=[mine])  # type: ignore[arg-type]
+    assert out.done

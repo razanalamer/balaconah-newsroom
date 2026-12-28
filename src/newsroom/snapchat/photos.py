@@ -347,6 +347,24 @@ def logo_row(logos: list[bytes]) -> bytes:
     return out.getvalue()
 
 
+def logos_card(logos: list[bytes]) -> bytes:
+    """Prepared logos in place of the photo: big, one under the other on white, below Snapchat's top band.
+    Each is only scaled, never distorted, and all get the same room."""
+    top, bottom, gap = SNAP_SAFE_TOP + 40, PHOTO_H - 60, 50
+    room = (bottom - top - gap * (len(logos) - 1)) // len(logos)
+    card = Image.new("RGB", (PHOTO_W, PHOTO_H), (255, 255, 255))
+    for i, data in enumerate(logos):
+        img = Image.open(io.BytesIO(data)).convert("RGBA")
+        scale = min(640 / img.width, min(room, 260) / img.height, 3.0)
+        size = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
+        img = img.resize(size, Image.Resampling.LANCZOS)
+        y = top + i * (room + gap) + (room - img.height) // 2
+        card.paste(img, ((PHOTO_W - img.width) // 2, y), img)
+    out = io.BytesIO()
+    card.save(out, format="JPEG", quality=95)
+    return out.getvalue()
+
+
 def logo_row_count(data: bytes) -> int:
     """How many logos a ``logo_row`` PNG holds; 0 for a single logo."""
     try:

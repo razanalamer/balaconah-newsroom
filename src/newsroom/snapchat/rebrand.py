@@ -18,7 +18,7 @@ from typing import Literal
 
 import httpx
 import structlog
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -65,7 +65,15 @@ the images really don't show two different logos of the brand."""
 def _open(data: bytes) -> Image.Image:
     img = Image.open(io.BytesIO(data))
     img.draft("RGB", (2400, 2400))
-    return img.convert("RGB")
+    if "A" not in img.getbands() and "transparency" not in img.info:
+        return img.convert("RGB")
+    # A logo file on nothing: black pixels hide under the transparent ones, so it is laid on white, or on
+    # black when the logo itself is white.
+    rgba = img.convert("RGBA")
+    solid = rgba.getchannel("A").point(lambda a: 255 if a > 128 else 0)
+    white_logo = ImageStat.Stat(rgba.convert("L"), mask=solid).mean[0] > 225 if solid.getbbox() else False
+    back = (20, 20, 20, 255) if white_logo else (255, 255, 255, 255)
+    return Image.alpha_composite(Image.new("RGBA", rgba.size, back), rgba).convert("RGB")
 
 
 def _edge_colour(img: Image.Image) -> tuple[int, int, int]:
@@ -303,9 +311,18 @@ def _b64(data: bytes) -> str:
     return base64.standard_b64encode(preview_jpeg(data)).decode()
 
 
-def rebrand_photo(urls: Sequence[str], http: httpx.Client, llm: object, session: Session | None) -> bytes:
-    """Download the story's images, ask Claude where the old and new logos are, and draw the template."""
-    images: list[bytes] = []
+def rebrand_photo(
+    urls: Sequence[str],
+    http: httpx.Client,
+    llm: object,
+    session: Session | None,
+    *,
+    sent: Sequence[bytes] = (),
+    story: str = "",
+) -> bytes:
+    """Download the story's images, ask Claude where the old and new logos are, and draw the template.
+    ``sent``: pictures the team sent in the thread, which come first; ``story``: the post's words."""
+    images: list[bytes] = list(sent)
     for u in list(dict.fromkeys(urls))[:4]:
         try:
             resp = http.get(u, headers={"User-Agent": "Mozilla/5.0"})
@@ -321,10 +338,20 @@ def rebrand_photo(urls: Sequence[str], http: httpx.Client, llm: object, session:
             {"type": "text", "text": f"Image {n}:"},
             {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _b64(data)}},
         ]
+    prompt = LAYOUT_PROMPT
+    if story:
+        prompt += f"\n\nTHE STORY: {story}\nOnly logos of the brand in this story count."
+    if sent:
+        prompt += (
+            f"\nImages 1 to {len(sent)} were sent by the publisher's team, usually to give the logos: when "
+            "they show them, use those rather than the story's own. The team may send the two in any order: tell "
+            "the old from the new by the story's words. One logo may come from the team and the other from "
+            "the story's images. A sample design about another brand is not a logo of this one."
+        )
     plan = llm.parse(  # type: ignore[attr-defined]
         agent="snapchat_photo_check",
         system=["You read news images about brand identities. Answer only about the images you are given."],
-        user=[*blocks, {"type": "text", "text": LAYOUT_PROMPT}],
+        user=[*blocks, {"type": "text", "text": prompt}],
         output_model=RebrandLayout,
         session=session,
         run_id=None,
