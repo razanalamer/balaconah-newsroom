@@ -651,7 +651,7 @@ def usable_logo(data: bytes, content_type: str, url: str) -> bytes | None:
         logo = prepare_logo(data)
     except Exception:  # noqa: BLE001 - any bad candidate is just skipped
         return None
-    from PIL import Image
+    from PIL import Image, ImageChops
 
     img = Image.open(io.BytesIO(logo)).convert("RGBA")
     white = Image.new("RGBA", img.size, (255, 255, 255, 255))
@@ -661,6 +661,14 @@ def usable_logo(data: bytes, content_type: str, url: str) -> bytes | None:
         isinstance(darkest, int | float) and darkest > 225
     ):  # a white logo for dark headers would vanish in the white box
         return None
+    alpha = img.getchannel("A")
+    solid = alpha.point(lambda a: 255 if a > 200 else 0)
+    light = gray.point(lambda v: 255 if v > 235 else 0)
+    drawn = solid.histogram()[255]
+    if drawn < 0.8 * img.width * img.height and drawn:  # transparent: white parts vanish in the white box
+        lost = ImageChops.darker(solid, light).histogram()[255]
+        if lost > 0.3 * drawn:  # Scene Cinemas' site has its name in white beside a green mark
+            return None
     return logo
 
 
@@ -778,6 +786,10 @@ def found_logos(
     («McCann MENA») is also looked up by the company's own name, whose logo it carries."""
     if (known := library.find(name, domain)) is not None:
         yield known
+    names = [name, _REGION.sub("", name)] if name else []
+    for n in dict.fromkeys(names):
+        if (arab := wasmenia_logo(n, http)) is not None:
+            yield arab
     # An app icon or a small round badge is only used when nothing better is found: in the logo box the mark
     # inside it is tiny (VML and X, 27 Dec 2026: «شعارهم صغير مرة»، «لا تحط الشعار بخلفية»).
     badges: list[bytes] = []
@@ -786,7 +798,6 @@ def found_logos(
             badges.append(site)
         else:
             yield site
-    names = [name, _REGION.sub("", name)] if name else []
     for n in dict.fromkeys(names):
         if n != name and (known := library.find(n, None)) is not None:
             yield known
@@ -803,6 +814,66 @@ def found_logos(
     for n in dict.fromkeys(names):
         if (app := app_store_logo(n, http)) is not None:
             yield app
+
+
+WASMENIA = "https://strapi.wasmenia.com"
+# Words that say what a company is, not which one: «Al Rajhi Bank» and «alrajhi bank» are the same.
+_KIND_WORDS = re.compile(
+    r"\b(?:bank|banking|company|co|corporation|corp|inc|ltd|llc|group|holding|club|fc|sc|sfc|ksa"
+    r"|saudi arabia)\b"
+    r"|(?<!\w)(?:شركة|مصرف|بنك|مجموعة|نادي|القابضة|السعودية)(?!\w)",
+    re.I,
+)
+
+
+def _company_key(name: str) -> str:
+    key = _logo_key(_KIND_WORDS.sub(" ", name)) or _logo_key(name)
+    return re.sub(r"^(?:al(?=\w{4})|ال(?=\w{3}))", "", re.sub("[أإآ]", "ا", key))
+
+
+def wasmenia_logo(name: str, http: httpx.Client) -> bytes | None:
+    """The company's current logo from wasmenia.com (Razan, 28 Dec 2026: "a wide library for almost all the
+    logos it will need"): about 4,100 Saudi and Arab logos as vector files, each marked current or old. Only
+    an exact name counts, and a logo marked old («قديم») is never used. The file is shown as it is."""
+    words = re.findall(r"[^\W_]+", _KIND_WORDS.sub(" ", name)) or re.findall(r"[^\W_]+", name)
+    if not words:
+        return None
+    term = re.sub(r"^(?:al(?=\w{4})|ال(?=\w{3}))", "", max(words, key=len), flags=re.I)
+    try:
+        resp = http.get(
+            f"{WASMENIA}/api/logos",
+            params={
+                "pagination[pageSize]": 50,
+                "populate": "logo",
+                "filters[$or][0][title][$containsi]": term,
+                "filters[$or][1][engtitle][$containsi]": term,
+            },
+            headers=WIKI_HEADERS,
+        )
+        entries = resp.json().get("data") or [] if resp.status_code == 200 else []
+    except (httpx.HTTPError, ValueError):
+        return None
+    wanted = _company_key(name)
+    same = [
+        e
+        for e in entries
+        if e.get("type") != "قديم"
+        and wanted in {_company_key(str(e.get(k) or "")) for k in ("title", "engtitle")}
+    ]
+    same.sort(key=lambda e: (e.get("type") == "جديد", str(e.get("createdAt") or "")), reverse=True)
+    for e in same[:3]:
+        file = e.get("logo") or {}
+        url = urljoin(WASMENIA, str(file.get("url") or ""))
+        try:
+            got = http.get(url, headers=WIKI_HEADERS)
+        except httpx.HTTPError:
+            continue
+        if got.status_code == 200 and (
+            logo := usable_logo(got.content, got.headers.get("content-type", ""), url)
+        ):
+            log.info("snap.agent.wasmenia_logo", name=name, slug=e.get("slug"))
+            return logo
+    return None
 
 
 def logo_for(name: str | None, domain: str | None, library: LogoLibrary, http: httpx.Client) -> bytes | None:

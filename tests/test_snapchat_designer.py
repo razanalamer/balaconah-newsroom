@@ -10,13 +10,14 @@ import httpx
 import pytest
 from PIL import Image
 
-from newsroom.llm import LLMError
+from newsroom.llm import LLMError, Research
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat import designer as dz
 from newsroom.snapchat import suggest as sg
 from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, frame_photo, is_framed, lower_photo, prepare_photo
 from tests.snap_design import answer, review, shown
 
+REAL_WEB_PHOTOS = sg.web_photo_urls  # before the tests' stand-in
 RED, GREEN, BLUE = (200, 30, 30), (30, 160, 60), (30, 60, 200)
 
 
@@ -408,3 +409,32 @@ def test_the_name_card_never_shows_a_guessed_english_name(monkeypatch: pytest.Mo
     )
     maker.fallback(brief(headline="صفقة جديدة لـ «Netflix»", company="Netflix", logo=None), None, 3)
     assert shown == ["سين سينما", "Netflix"]
+
+
+def test_the_whole_web_is_searched_before_giving_up_on_a_photo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """«سين سينما» went out without a picture on 28 Dec 2026: nothing outside the day's news was searched."""
+    asked: list[str] = []
+
+    def web(wanted: str, *_a: Any) -> list[str]:
+        asked.append(wanted)
+        return ["https://web/3.jpg"]
+
+    monkeypatch.setattr(sg, "more_photo_urls", lambda *_a: [])
+    monkeypatch.setattr(sg, "web_photo_urls", web)
+    out = designer(Director()).design(brief(own_urls=[]))
+    assert out.photo_url == "https://web/3.jpg" and len(asked) == 1
+
+
+def test_web_photos_come_from_the_pages_the_search_returned() -> None:
+    class Searcher:
+        def research(self, **_kw: Any) -> Research:
+            return Research("done", ["https://x.com/a/status/1", "https://venue.sa/hall"])
+
+    def respond(req: httpx.Request) -> httpx.Response:
+        assert req.url.host == "venue.sa"
+        return httpx.Response(200, html='<meta property="og:image" content="https://venue.sa/hall.jpg">')
+
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    assert REAL_WEB_PHOTOS("a cinema hall", "story", Searcher(), None, client) == [  # type: ignore[arg-type]
+        "https://venue.sa/hall.jpg"
+    ]

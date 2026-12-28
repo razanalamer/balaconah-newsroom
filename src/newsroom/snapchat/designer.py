@@ -517,7 +517,7 @@ class Designer:
                     small = Candidate(v, resp.content, None, own)
         return small if small_ok else None
 
-    def search_urls(self, brief: Brief, plan: PicturePlan) -> list[str]:
+    def search_urls(self, brief: Brief, plan: PicturePlan, web: bool = False) -> list[str]:
         """Picture links from the web for the plan's searches, taken in turn so each search gets a say."""
         from newsroom.snapchat.suggest import (
             commons_photo_urls,
@@ -525,6 +525,7 @@ class Designer:
             named_photo_urls,
             pexels_photo_urls,
             spa_photo_urls,
+            web_photo_urls,
             wikipedia_photo_urls,
         )
 
@@ -552,6 +553,13 @@ class Designer:
         # The company's or authority's own site: official, large and free of other outlets' logos.
         lists.append(ag.site_photo_urls(brief.domain, self.http)[:4])
         turns = [u for group in zip_longest(*lists) for u in group if u]
+        if web:  # the whole web, first: half of what is compared comes from it
+            seen_as = brief.wish or plan.must_show or topic
+            pages = web_photo_urls(
+                f"{seen_as}. Ideas: {'; '.join([*queries, *plan.scenes[:2]])}",
+                f"{brief.headline}. {brief.caption}", self.llm, self.session, self.http, brief.own_urls,
+            )  # fmt: skip
+            turns = [u for pair in zip_longest(pages, turns) for u in pair if u]
         if topic not in queries:  # any picture related to the topic beats none (rule 7)
             turns += more_photo_urls(topic, self.http, brief.own_urls)
         return list(dict.fromkeys(turns))
@@ -589,6 +597,7 @@ class Designer:
         rejected: list[str] = []
         queue, good = self.compare(brief, plan, own, rejected)
         rounds, seen = 0, set[str]()
+        web_round = 1 if brief.wish else 2  # the team asked for a picture: the whole web at once
         spare: Designed | None = None
         near: Designed | None = None  # good, but not quite what the team asked to see
 
@@ -604,7 +613,7 @@ class Designer:
                 log.info("snap.design.replanned", headline=brief.headline[:80], searches=plan.searches,
                          scenes=plan.scenes)  # fmt: skip
             kept = [c for c, _ in rest][: self.limits.max_candidates // 2]
-            urls = [u for u in self.search_urls(brief, plan) if u not in seen]
+            urls = [u for u in self.search_urls(brief, plan, web=rounds == web_round) if u not in seen]
             found = self.gather(
                 urls, own=False, upscale=self.max_upscale, small_ok=False, brief=brief,
                 have=[*kept, *(c for c in own if c not in kept)][: self.limits.max_candidates // 2],

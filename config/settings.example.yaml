@@ -17,6 +17,7 @@ models:                                     # change a model here, never in code
   snapchat_editor:    {model: claude-opus-5-5, effort: medium, max_tokens: 32000}   # Snapchat story agent (A24)
   snapchat_photo_check: {model: claude-opus-5-5, effort: low, max_tokens: 4000}    # no text in the top band (A25)
   snapchat_designer:  {model: claude-opus-5-5, effort: medium, max_tokens: 16000}   # Snapchat art director (A42)
+  snapchat_search:    {model: claude-opus-5-5, effort: low, max_tokens: 8000}    # searches the web for pictures (A54)
   snapchat_stories:   {model: claude-opus-5-5, effort: medium, max_tokens: 32000}   # brand stories: ideas, text, edits (A53)
   refusal_fallbacks: default                # server-side fallbacks
 

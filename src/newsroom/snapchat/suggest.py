@@ -12,10 +12,12 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import partial
 from html import unescape
+from itertools import zip_longest
 from typing import Any
 
 import httpx
@@ -24,6 +26,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from newsroom.config import Config, get_env
+from newsroom.llm import LLMError, LLMProtocol
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat.copydesk import sharpen
 from newsroom.snapchat.designer import UPLOAD_UPSCALE, Brief, Designed, Designer
@@ -34,6 +37,13 @@ log = structlog.get_logger()
 SLACK_LINK = re.compile(r"<(https?://[^>|\s]+)(?:\|[^>]*)?>")
 MAX_LINKS = 3
 MAX_ARTICLES = 10  # opened per photo search
+WEB_SEARCHES = 3  # searches of the whole web, for a post whose first round found nothing
+WEB_PAGES = 14  # pages opened from them
+_NO_PICTURES = re.compile(  # they refuse the server, or their pictures may not be used
+    r"(?:^|\.)(?:x|twitter|facebook|instagram|tiktok|linkedin|youtube|pinterest|threads|reddit|shutterstock"
+    r"|gettyimages|alamy|istockphoto|dreamstime|depositphotos|freepik|adobe|wasmenia|brandsoftheworld)\.",
+    re.I,
+)
 MAX_PER_ARTICLE = 4  # an article's first pictures; later ones belong to other stories
 
 
@@ -186,6 +196,51 @@ def more_photo_urls(
         if u.startswith("http") and u not in out and u not in skip:
             out.append(u)
     log.info("snap.suggest.more_photos", query=query[:80], found=len(out))
+    return out
+
+
+WEB_SEARCH_ROLE = """You find pictures for a Saudi news brand's posts by searching the web. You never answer
+from memory: you search, and the pages your searches return are opened by a program that takes their pictures."""
+
+
+def web_photo_urls(
+    wanted: str, story: str, llm: LLMProtocol, session: Session, http: httpx.Client, skip: Sequence[str] = ()
+) -> list[str]:
+    """Photos from a search of the whole web, as a person would do it (Razan, 28 Dec 2026: "the bot is still
+    too lazy to find pictures"). Bing News only knows today's articles and Commons mostly famous places, so a
+    Riyadh cinema, a bank's cards or an esports team had no picture at all. The pages come from the search
+    results themselves; each gives its own lead pictures."""
+    try:
+        found = llm.research(
+            agent="snapchat_search",
+            system=[WEB_SEARCH_ROLE],
+            user=f"STORY: {story}\nPICTURE WANTED: {wanted}\n\nMake different searches, in Arabic and in "
+            "English, for pages that carry large, real photos of it: the company's own site and press room, "
+            "earlier news about the same company, place or product, the venue, its architect or contractor. "
+            "Not social networks, stock-photo shops or logo sites. When done, answer only: done.",
+            session=session,
+            run_id=None,
+            max_searches=WEB_SEARCHES,
+        )
+    except LLMError as exc:
+        log.warning("snap.suggest.web_search_failed", wanted=wanted[:80], error=str(exc)[:200])
+        return []
+    pages = [u for u in found.urls if not _NO_PICTURES.search(httpx.URL(u).host)][:WEB_PAGES]
+
+    def read(url: str) -> list[str]:
+        try:
+            page = http.get(url, headers=ag.BROWSER_HEADERS)
+            if page.status_code != 200 or ag.is_opinion(page.text, str(page.url)):
+                return []
+            return ag.page_images(page.text, str(page.url))[:MAX_PER_ARTICLE]
+        except (httpx.HTTPError, httpx.InvalidURL):
+            return []
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        lists = list(pool.map(read, pages))
+    out = [u for group in zip_longest(*lists) for u in group if u and u not in skip]
+    out = list(dict.fromkeys(out))
+    log.info("snap.suggest.web_photos", wanted=wanted[:80], pages=len(pages), found=len(out))
     return out
 
 
