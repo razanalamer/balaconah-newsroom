@@ -517,7 +517,9 @@ class Designer:
                     small = Candidate(v, resp.content, None, own)
         return small if small_ok else None
 
-    def search_urls(self, brief: Brief, plan: PicturePlan, web: bool = False) -> list[str]:
+    def search_urls(
+        self, brief: Brief, plan: PicturePlan, web: bool = False, last: bool = False
+    ) -> list[str]:
         """Picture links from the web for the plan's searches, taken in turn so each search gets a say."""
         from newsroom.snapchat.suggest import (
             commons_photo_urls,
@@ -529,6 +531,12 @@ class Designer:
             wikipedia_photo_urls,
         )
 
+        if last:  # a simple thing that stands for the topic: only libraries of clean, sharp photos have it
+            names = list(dict.fromkeys(n.strip() for n in [*plan.scenes, *plan.searches] if n.strip()))[:4]
+            libraries = (wikipedia_photo_urls, commons_photo_urls, pexels_photo_urls)
+            free = [library(n, self.http)[:6] for n in names for library in libraries]
+            if any(free):  # the day's news about «IMAX screen» was film stills and other sites' logos
+                return list(dict.fromkeys(u for group in zip_longest(*free) for u in group if u))
         quoted = _QUOTED.findall(brief.headline)
         topic = brief.company or brief.title_work or (quoted[0] if quoted else "") or brief.headline
         # What the team asked for is searched first; otherwise the plan's short searches are.
@@ -613,7 +621,11 @@ class Designer:
                 log.info("snap.design.replanned", headline=brief.headline[:80], searches=plan.searches,
                          scenes=plan.scenes)  # fmt: skip
             kept = [c for c, _ in rest][: self.limits.max_candidates // 2]
-            urls = [u for u in self.search_urls(brief, plan, web=rounds == web_round) if u not in seen]
+            urls = [
+                u
+                for u in self.search_urls(brief, plan, web=rounds == web_round, last=rounds == 3)
+                if u not in seen
+            ]
             found = self.gather(
                 urls, own=False, upscale=self.max_upscale, small_ok=False, brief=brief,
                 have=[*kept, *(c for c in own if c not in kept)][: self.limits.max_candidates // 2],

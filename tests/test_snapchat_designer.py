@@ -428,13 +428,22 @@ def test_the_whole_web_is_searched_before_giving_up_on_a_photo(monkeypatch: pyte
 def test_web_photos_come_from_the_pages_the_search_returned() -> None:
     class Searcher:
         def research(self, **_kw: Any) -> Research:
-            return Research("done", ["https://x.com/a/status/1", "https://venue.sa/hall"])
+            return Research("done", ["https://x.com/a/status/1", "https://www.venue.sa/hall"])
 
     def respond(req: httpx.Request) -> httpx.Response:
-        assert req.url.host == "venue.sa"
+        assert req.url.host == "www.venue.sa"
         return httpx.Response(200, html='<meta property="og:image" content="https://venue.sa/hall.jpg">')
 
     client = httpx.Client(transport=httpx.MockTransport(respond))
     assert REAL_WEB_PHOTOS("a cinema hall", "story", Searcher(), None, client) == [  # type: ignore[arg-type]
         "https://venue.sa/hall.jpg"
     ]
+
+
+def test_the_last_search_uses_only_the_free_photo_libraries(monkeypatch: pytest.MonkeyPatch) -> None:
+    news: list[str] = []
+    monkeypatch.setattr(sg, "more_photo_urls", lambda q, *_a: news.append(q) or [])
+    monkeypatch.setattr(sg, "wikipedia_photo_urls", lambda q, _h: ["https://web/3.jpg"] * (q == "Cinema"))
+    plan = dz.PicturePlan(kind="place", must_show="", picture_is_news=False, searches=[], scenes=["Cinema"])
+    urls = designer(Director()).search_urls(brief(), plan, last=True)
+    assert urls == ["https://web/3.jpg"] and not news

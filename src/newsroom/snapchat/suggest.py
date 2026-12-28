@@ -199,6 +199,8 @@ def more_photo_urls(
     return out
 
 
+_web_limited = False  # set for the rest of the process once a search shows it
+
 WEB_SEARCH_ROLE = """You find pictures for a Saudi news brand's posts by searching the web. You never answer
 from memory: you search, and the pages your searches return are opened by a program that takes
 their pictures."""
@@ -211,6 +213,9 @@ def web_photo_urls(
     too lazy to find pictures"). Bing News only knows today's articles and Commons mostly famous places, so a
     Riyadh cinema, a bank's cards or an esports team had no picture at all. The pages come from the search
     results themselves; each gives its own lead pictures."""
+    global _web_limited
+    if _web_limited:
+        return []
     try:
         found = llm.research(
             agent="snapchat_search",
@@ -225,6 +230,12 @@ def web_photo_urls(
         )
     except LLMError as exc:
         log.warning("snap.suggest.web_search_failed", wanted=wanted[:80], error=str(exc)[:200])
+        return []
+    if len({ag._registrable(u) for u in found.urls}) < 2:
+        # The Anthropic organisation's settings can limit web search to its own sites (found 28 Dec 2026):
+        # nothing useful comes back, so the rest of this send does not pay for more.
+        log.warning("snap.suggest.web_search_limited", urls=found.urls[:3])
+        _web_limited = True
         return []
     pages = [u for u in found.urls if not _NO_PICTURES.search(httpx.URL(u).host)][:WEB_PAGES]
 

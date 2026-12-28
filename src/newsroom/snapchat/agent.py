@@ -816,6 +816,7 @@ def found_logos(
             yield app
 
 
+_CLUB = re.compile(r"\b(?:club|fc|sc|sfc)\b|(?<!\w)نادي(?!\w)", re.I)
 WASMENIA = "https://strapi.wasmenia.com"
 # Words that say what a company is, not which one: «Al Rajhi Bank» and «alrajhi bank» are the same.
 _KIND_WORDS = re.compile(
@@ -853,14 +854,21 @@ def wasmenia_logo(name: str, http: httpx.Client) -> bytes | None:
         entries = resp.json().get("data") or [] if resp.status_code == 200 else []
     except (httpx.HTTPError, ValueError):
         return None
-    wanted = _company_key(name)
+    wanted, club = _company_key(name), bool(_CLUB.search(name))  # Diriyah Company is not Al Diriyah Club
     same = [
         e
         for e in entries
         if e.get("type") != "قديم"
         and wanted in {_company_key(str(e.get(k) or "")) for k in ("title", "engtitle")}
+        and (club or not _CLUB.search(f"{e.get('title')} {e.get('engtitle')}"))
     ]
-    same.sort(key=lambda e: (e.get("type") == "جديد", str(e.get("createdAt") or "")), reverse=True)
+    exact = _logo_key(name)
+
+    def rank(e: dict[str, Any]) -> tuple[bool, bool, str]:
+        whole = exact in {_logo_key(str(e.get(k) or "")) for k in ("title", "engtitle")}
+        return whole, e.get("type") == "جديد", str(e.get("createdAt") or "")
+
+    same.sort(key=rank, reverse=True)
     for e in same[:3]:
         file = e.get("logo") or {}
         url = urljoin(WASMENIA, str(file.get("url") or ""))
