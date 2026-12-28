@@ -19,7 +19,7 @@ from typing import Any, Literal
 import httpx
 import structlog
 from PIL import Image, ImageFilter, ImageOps
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -49,12 +49,22 @@ from newsroom.snapchat.photos import (
 log = structlog.get_logger()
 
 
+def _all_required(schema: dict[str, Any]) -> None:
+    """Ask Claude for every field. The API refuses a schema with many optional fields ("Schema is too
+    complex"): with 15 of them every thread reply failed (28 Dec 2026). The defaults stay for the code."""
+    schema["required"] = list(schema["properties"])
+
+
 class LogoWish(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_all_required)
+
     name: str = Field(description="The company's or club's best-known English name, e.g. 'Al Nassr FC'.")
     domain: str = Field(default="", description="Its website domain, e.g. 'alnassr.sa'; empty if unsure.")
 
 
 class RevisionPlan(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_all_required)
+
     is_edit_request: bool = Field(
         description="True only if the reply asks to change this post (its words or its picture). False for "
         "thanks, comments, questions or chat."
