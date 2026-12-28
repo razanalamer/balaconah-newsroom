@@ -73,3 +73,11 @@ def _no_web_picture_search(monkeypatch: pytest.MonkeyPatch) -> None:
     from newsroom.snapchat import suggest
 
     monkeypatch.setattr(suggest, "web_photo_urls", lambda *_a, **_kw: [])
+
+
+@pytest.fixture(autouse=True)
+def _no_wasmenia(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks the real logo library."""
+    from newsroom.snapchat import agent
+
+    monkeypatch.setattr(agent, "wasmenia_logo", lambda *_a: None)

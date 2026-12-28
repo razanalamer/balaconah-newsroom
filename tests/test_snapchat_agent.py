@@ -708,6 +708,9 @@ def test_every_shipped_logo_opens_and_is_big_enough() -> None:
     assert all(prepare_logo(p.read_bytes()) for p in files)
 
 
+find_wasmenia = ag.wasmenia_logo  # the real one: conftest replaces it in every test
+
+
 def _wasmenia(entries: list[dict[str, Any]]) -> httpx.Client:
     logo = Image.new("RGBA", (800, 300), (0, 80, 200, 255))
     buf = io.BytesIO()
@@ -728,9 +731,9 @@ def test_wasmenia_gives_the_current_logo_of_exactly_that_company() -> None:
         {"title": "موبايلي باي ", "engtitle": "Mobily pay ", "type": "", "logo": {"url": "/uploads/pay.png"}},
         {"title": "موبايلي", "engtitle": "Mobily", "type": "جديد", "logo": {"url": "/uploads/current.png"}},
     ]
-    assert ag.wasmenia_logo("Mobily", _wasmenia(entries)) is not None
-    assert ag.wasmenia_logo("موبايلي", _wasmenia(entries)) is not None
-    assert ag.wasmenia_logo("Mobily", _wasmenia(entries[:2])) is None
+    assert find_wasmenia("Mobily", _wasmenia(entries)) is not None
+    assert find_wasmenia("موبايلي", _wasmenia(entries)) is not None
+    assert find_wasmenia("Mobily", _wasmenia(entries[:2])) is None
     bank = [{"title": "مصرف الراجحي", "engtitle": "alrajhi bank", "logo": {"url": "/uploads/current.png"}}]
-    assert ag.wasmenia_logo("Al Rajhi Bank", _wasmenia(bank)) is not None
-    assert ag.wasmenia_logo("Sulaiman Al Rajhi Foundation", _wasmenia(bank)) is None
+    assert find_wasmenia("Al Rajhi Bank", _wasmenia(bank)) is not None
+    assert find_wasmenia("Sulaiman Al Rajhi Foundation", _wasmenia(bank)) is None

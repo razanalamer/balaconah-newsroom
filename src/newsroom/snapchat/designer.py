@@ -346,8 +346,8 @@ class Designer:
                 "things that stand for the topic and that free photo libraries surely have in high quality: "
                 "a payment terminal for a payments story, a football stadium for a club, the Riyadh "
                 "skyline for a Saudi authority, a laptop for software. Short, plain English searches of 1 to "
-                "3 words, no brand or company names, and scenes that have an English Wikipedia article. Prefer "
-                "a scene in use today (gamers at their computers) to an object (a game controller)."
+                "3 words, no brand or company names, and scenes that have an English Wikipedia article. "
+                "Prefer a scene in use today (gamers at their computers) to an object (a game controller)."
             )
         elif rejected:
             why = "\n".join(f"- {r}" for r in rejected[-16:])
