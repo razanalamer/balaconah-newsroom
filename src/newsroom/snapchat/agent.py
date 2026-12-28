@@ -977,11 +977,17 @@ _FIND_LOGOS = """(brand) => {
     if (score < 3) continue;
     if (el.tagName === 'IMG') { found.push([score, 'url', el.currentSrc || el.src]); continue; }
     if (el.querySelector('use')) continue;
+    // A name drawn in the text's own colour («currentColor») is white on a dark page and black on paper.
+    for (const e of [el, ...el.querySelectorAll('*')]) {
+      e.style.setProperty('transition', 'none', 'important');
+      e.style.setProperty('color', '#000', 'important');
+    }
     const copy = el.cloneNode(true);
     const from = [el, ...el.querySelectorAll('*')], to = [copy, ...copy.querySelectorAll('*')];
     from.forEach((e, i) => { const s = getComputedStyle(e);
-      for (const k of ['fill', 'stroke', 'stroke-width', 'fill-rule', 'opacity'])
-        to[i].style.setProperty(k, s.getPropertyValue(k)); });
+      for (const k of ['fill', 'stroke', 'stroke-width', 'fill-rule'])
+        to[i].style.setProperty(k, s.getPropertyValue(k));
+      for (const k of ['opacity', 'transform', 'translate']) to[i].style.removeProperty(k); });  // animations
     if (!copy.getAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
     copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     found.push([score, 'svg', copy.outerHTML]);
