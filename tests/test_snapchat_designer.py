@@ -362,3 +362,49 @@ def test_a_correct_design_is_kept_when_no_better_picture_turns_up() -> None:
     llm = Director(DesignReview=lambda _kw: review("other_picture"))  # no rule broken, only a wish
     out = designer(llm).design(brief(own_urls=["https://own/1.jpg"]))
     assert out.photo_url == "https://own/1.jpg" and not out.note
+
+
+def test_a_small_enlarged_picture_sends_the_agent_looking_for_a_sharper_one(searches: list[str]) -> None:
+    """Razan, 28 Dec 2026: «بعض الصور جودتها ضعيفة». Small files were enlarged and the size shown to the
+    agent was the enlarged one."""
+    PICTURES["https://own/soft.jpg"] = photo(RED, 1000, 700, stripes=6)
+    llm = Director()
+    out = designer(llm).design(brief(own_urls=["https://own/soft.jpg"], own_upscale=4.0))
+    first = str(llm.asked(dz.Comparison)[0]["user"])
+    assert "1000x700" not in first and "enlarged 1.6 times" in first
+    assert searches and out.photo_url == "https://own/soft.jpg"  # still the ranked one when it is only soft
+    PICTURES["https://own/tiny.jpg"] = photo(RED, 500, 500, stripes=6)
+    out = designer(Director()).design(brief(own_urls=["https://own/tiny.jpg"], own_upscale=4.0))
+    assert out.photo_url == "https://web/3.jpg"  # a very soft one comes after every sharp one
+
+
+def test_the_review_sees_the_picture_at_its_real_size() -> None:
+    llm = Director()
+    designer(llm).design(brief(own_urls=["https://own/1.jpg"]))
+    assert shown(llm.asked(dz.DesignReview)[0]["user"]) == 3
+
+
+def test_a_picture_near_the_team_s_wish_beats_doing_nothing() -> None:
+    llm = Director(DesignReview=lambda _kw: review("other_picture", misses_wish=True))
+    out = designer(llm).design(brief(own_urls=["https://own/1.jpg"], wish="a payment terminal"))
+    assert not out.is_card and out.note == dz.NOTE_NEAREST
+
+
+def test_the_last_search_is_for_a_simple_thing() -> None:
+    llm = Director(Comparison=lambda _kw: dz.Comparison(looks=[], ranking=[], best_is_good_enough=False))
+    designer(llm).design(brief(own_urls=["https://own/1.jpg"]))
+    plans = llm.asked(dz.PicturePlan)
+    assert len(plans) == dz.MAX_ROUNDS and "one last, easy search" in str(plans[-1]["user"])
+
+
+def test_the_name_card_never_shows_a_guessed_english_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """«سين سينما» was set as "Sin Cinema" (28 Dec 2026); the company is Scene Cinemas."""
+    shown: list[str] = []
+    card = photo((90, 90, 90), PHOTO_W, PHOTO_H)
+    monkeypatch.setattr(ag, "name_card", lambda name: shown.append(name) or card)
+    maker = designer(Director())
+    maker.fallback(
+        brief(headline="«سين سينما» تفتح قاعات «IMAX» في الرياض", company="Sin Cinema", logo=None), None, 3
+    )
+    maker.fallback(brief(headline="صفقة جديدة لـ «Netflix»", company="Netflix", logo=None), None, 3)
+    assert shown == ["سين سينما", "Netflix"]

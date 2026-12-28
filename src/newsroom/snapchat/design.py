@@ -20,10 +20,11 @@ from string import Template
 from typing import Literal
 
 import yaml
+from PIL import Image
 from pydantic import BaseModel, Field
 
 from newsroom.config import CONFIG_DIR
-from newsroom.snapchat.photos import ROW_CELL_W, logo_row_count
+from newsroom.snapchat.photos import PHOTO_W, ROW_CELL_H, ROW_CELL_W, is_big_logo, logo_row_count
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = PACKAGE_DIR / "templates"
@@ -199,6 +200,15 @@ def resolve_font(role: str, faces: list[FontFace]) -> ResolvedFont:
     raise FileNotFoundError(f"No font files found for the {role!r} role; check config/snapchat.yaml")
 
 
+def _is_square(logo: Path) -> bool:
+    """A crest or symbol about as high as it is wide: it gets less margin, so that it is not tiny."""
+    try:
+        with Image.open(logo) as img:
+            return img.width < 1.4 * img.height
+    except OSError:
+        return False
+
+
 def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None = None) -> str:
     settings = settings or load_settings()
     if template not in settings.templates:
@@ -209,7 +219,14 @@ def build_html(post: SnapPost, template: str, settings: SnapchatSettings | None 
     co_logo = ""
     if post.company_logo:
         n = logo_row_count(post.company_logo.read_bytes())
-        attrs = f'class="co-logo row" style="width:{n * ROW_CELL_W}px"' if n > 1 else 'class="co-logo"'
+        big = is_big_logo(post.company_logo.read_bytes())
+        if n > 1:  # a bigger row stays inside the picture: two or three logos can grow, four already fill it
+            k = min(1.35, PHOTO_W / (n * ROW_CELL_W)) if big else 1.0
+            size = f"width:{round(n * ROW_CELL_W * k)}px;height:{round(ROW_CELL_H * k)}px"
+            attrs = f'class="co-logo row" style="{size}"'
+        else:
+            square = _is_square(post.company_logo)
+            attrs = f'class="co-logo{" big" if big else ""}{" square" if square else ""}"'
         co_logo = f'<div {attrs}><img src="{data_uri(post.company_logo)}" alt=""></div>'
 
     page = Template((TEMPLATES_DIR / "page.html").read_text(encoding="utf-8"))

@@ -23,7 +23,7 @@ import structlog
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from newsroom.config import Config
+from newsroom.config import Config, get_env
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat.copydesk import sharpen
 from newsroom.snapchat.designer import UPLOAD_UPSCALE, Brief, Designed, Designer
@@ -257,6 +257,28 @@ def openverse_photo_urls(query: str, http: httpx.Client) -> list[str]:
         if r.get("url") and (r.get("width") or 0) >= MIN_W and (r.get("height") or 0) >= MIN_H
     ]
     log.info("snap.suggest.openverse_photos", query=query[:80], found=len(out))
+    return out
+
+
+def pexels_photo_urls(query: str, http: httpx.Client) -> list[str]:
+    """Sharp, free photos of ordinary things (a payment terminal, a laptop, a stadium) from Pexels. Its key is
+    free too; without one in PEXELS_API_KEY nothing is searched."""
+    key = get_env().pexels_api_key
+    if not key or not query.strip():
+        return []
+    try:
+        resp = http.get(
+            "https://api.pexels.com/v1/search",
+            params={"query": query, "per_page": 8, "size": "large"},
+            headers={"Authorization": key},
+        )
+        resp.raise_for_status()
+        photos = resp.json().get("photos") or []
+    except (httpx.HTTPError, ValueError) as exc:
+        log.info("snap.suggest.pexels_failed", query=query[:80], error=str(exc)[:120])
+        return []
+    out = [str(p["src"]["large2x"]) for p in photos if (p.get("src") or {}).get("large2x")]
+    log.info("snap.suggest.pexels_photos", query=query[:80], found=len(out))
     return out
 
 

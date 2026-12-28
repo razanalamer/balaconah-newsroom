@@ -43,6 +43,7 @@ class Env(BaseSettings):
     slack_bot_token: str | None = None
     x_api_bearer_token: str | None = None
     monid_api_key: str | None = None  # social media scan (TikTok, Instagram, X) through monid.ai
+    pexels_api_key: str | None = None  # free stock photos of ordinary things for the Snapchat posts
     newsroom_env: Literal["dev", "prod"] = "dev"
     newsroom_config: Path = CONFIG_DIR / "settings.yaml"
     log_level: str = "INFO"
