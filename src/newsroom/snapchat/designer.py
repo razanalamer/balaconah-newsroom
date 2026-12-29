@@ -39,11 +39,15 @@ from newsroom.config import CONFIG_DIR
 from newsroom.llm import LLMError, LLMProtocol
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat.photos import (
+    BLURRY,
     PHOTO_H,
     PHOTO_W,
+    SHARP,
     SNAP_SAFE_TOP,
     UPLOAD_UPSCALE,
     PhotoError,
+    crisper,
+    detail,
     enlargement,
     frame_photo,
     logo_row_count,
@@ -65,6 +69,8 @@ MAX_URLS = 36
 MAX_ROUNDS = 3  # picture searches per post, each with its own plan
 SOFT = 1.5  # a picture enlarged more than this looks soft on a phone: a sharper one is looked for first
 VERY_SOFT = 2.0  # and beyond this it is only used when nothing else works
+BETTER = 1.15  # how much more detail a copy of the same picture needs to be worth changing to
+MAX_TWINS = 24  # pictures looked at for a sharper copy of one
 _QUOTED = re.compile(r"«([^»]{2,40})»")
 
 NOTE_LOGO = (
@@ -288,6 +294,15 @@ class Candidate:
     photo: bytes | None  # trimmed and sharp enough to fill the frame; None = only fit to be shown whole
     own: bool
     scale: float = 1.0  # how much it was enlarged to fill the frame
+    detail: float = 1.0  # what is really in it: see ``photos.detail``
+
+    @property
+    def soft(self) -> bool:
+        return self.scale > SOFT or self.detail < SHARP
+
+    @property
+    def blurry(self) -> bool:
+        return self.scale > VERY_SOFT or self.detail < BLURRY
 
 
 def _crop_share(photo: bytes) -> tuple[float, float]:
@@ -379,6 +394,8 @@ class Designer:
             kept, _ = _crop_share(c.photo or c.raw)
             if c.photo and kept < 0.95:
                 size += f", the crop keeps {kept:.0%} of its width"
+            if c.soft and c.scale <= SOFT:
+                size = f"{size}, measured: little fine detail, so it is soft"
             if c.scale > SOFT:
                 size = f"{size}, a small file enlarged {c.scale:.1f} times, so it is soft"
             origin = "from the story's own link" if c.own else "found by searching"
@@ -434,8 +451,9 @@ class Designer:
             good_enough=got.best_is_good_enough,
             problems=[f"{look.n}: {look.problem[:60]}" for look in got.looks if not look.usable],
         )
-        queue.sort(key=lambda q: q[0].scale > VERY_SOFT)  # stable: her ranking, very soft ones last
-        return queue, got.best_is_good_enough and bool(queue) and queue[0][0].scale <= SOFT
+        # Stable: the art director's ranking, with the soft pictures after the sharp ones.
+        queue.sort(key=lambda q: q[0].blurry + q[0].soft)
+        return queue, got.best_is_good_enough and bool(queue) and not queue[0][0].soft
 
     def review(
         self, brief: Brief, photo: bytes, logo: bytes | None, *, own: bool, context: str = ""
@@ -482,7 +500,9 @@ class Designer:
         self, urls: Sequence[str], *, own: bool, upscale: float, small_ok: bool, brief: Brief,
         have: Sequence[Candidate] = (),
     ) -> list[Candidate]:  # fmt: skip
-        """Download candidates: sharp enough, not the same picture twice, not the one being replaced."""
+        """Download candidates: sharp enough, not the same picture twice, not the one being replaced.
+        A clearly sharper copy of a picture in ``have`` is returned too: it takes that one's place."""
+        old = detail(brief.avoid) if brief.avoid else 1.0
         out: list[Candidate] = []
         soft: list[Candidate] = []  # searched pictures that need much enlarging only fill the places left
         for u in list(dict.fromkeys(urls))[:MAX_URLS]:
@@ -491,34 +511,64 @@ class Designer:
             got = self._fetch(u, own=own, upscale=upscale, small_ok=small_ok)
             if got is None:
                 continue
-            if brief.avoid and looks_same(got.photo or got.raw, brief.avoid):
-                continue
+            if brief.avoid and looks_same(got.photo or got.raw, brief.avoid) and got.detail < old * BETTER:
+                continue  # a sharper copy of the picture they called poor is an answer
             twin = next(
                 (c for c in (*have, *out, *soft) if looks_same(got.photo or got.raw, c.photo or c.raw)), None
             )
-            if twin is not None and (twin not in soft or got.scale >= twin.scale):
+            if twin is not None and got.detail < twin.detail * BETTER:
                 continue
-            if twin is not None:  # a bigger copy of the same picture
-                soft.remove(twin)
-            (soft if got.scale > SOFT and not own else out).append(got)
+            if twin is not None:  # a sharper copy of the same picture, often the link's own on another site
+                got = replace(got, own=twin.own)
+                for kept in (out, soft):
+                    if twin in kept:
+                        kept.remove(twin)
+            (soft if got.soft and not own else out).append(got)
         room = max(0, self.limits.max_candidates - len(out) - len(have))
-        return out + sorted(soft, key=lambda c: c.scale > VERY_SOFT)[:room]
+        return out + sorted(soft, key=lambda c: c.blurry)[:room]
 
     def _fetch(self, url: str, *, own: bool, upscale: float, small_ok: bool) -> Candidate | None:
+        """The picture in the best copy its site gives: the first that opened was often a poor one."""
         small: Candidate | None = None
+        best: Candidate | None = None
         for v in ag.bigger_variants(url):
             try:
                 resp = self.http.get(v, headers=ag.BROWSER_HEADERS)
                 if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image"):
                     continue
                 photo, _ = prepare_photo(resp.content, max_upscale=upscale)
-                return Candidate(v, resp.content, photo, own, enlargement(resp.content))
+                got = Candidate(v, resp.content, photo, own, enlargement(resp.content), detail(resp.content))
+                if best is None or got.detail > best.detail:
+                    best = got
+                if not best.soft:
+                    return best
             except httpx.HTTPError:
                 continue
             except PhotoError:
                 if small is None and _shows_whole(resp.content):
                     small = Candidate(v, resp.content, None, own)
-        return small if small_ok else None
+        return best or (small if small_ok else None)
+
+    def sharper_copy(self, brief: Brief, image: bytes) -> bytes | None:
+        """The same picture, clearly sharper, from the story's link or other articles about it."""
+        from newsroom.snapchat.suggest import more_photo_urls
+
+        try:
+            now = detail(image)
+        except PhotoError:
+            now = 0.0
+        if now >= SHARP:
+            return None
+        best: Candidate | None = None
+        urls = [*brief.own_urls, *more_photo_urls(brief.headline, self.http, brief.own_urls)]
+        for u in list(dict.fromkeys(urls))[:MAX_TWINS]:
+            got = self._fetch(u, own=True, upscale=UPLOAD_UPSCALE, small_ok=False)
+            if got and got.detail > max(now * BETTER, best.detail if best else 0) and looks_same(
+                got.raw, image, max_bits=6
+            ):  # fmt: skip
+                best = got
+        log.info("snap.design.sharper_copy", before=round(now, 2), after=best and round(best.detail, 2))
+        return best.raw if best else None
 
     def search_urls(
         self, brief: Brief, plan: PicturePlan, web: bool = False, last: bool = False
@@ -589,12 +639,18 @@ class Designer:
                 photo = frame_photo(shown)
             else:
                 photo = frame_photo(cand.photo, look.focus_x, look.focus_y)
+                if cand.soft and cand.scale < 1.2:  # nothing was enlarged here, so nothing was sharpened
+                    photo = crisper(photo)
             if brief.tweet_card:
                 photo = with_tweet(photo, brief.tweet_card)
         except (OSError, PhotoError) as exc:
             log.info("snap.design.compose_failed", url=cand.url[:200], error=str(exc)[:200])
             return None
-        if brief.keep_out is not None and looks_same(photo, brief.keep_out, max_bits=3):
+        if (
+            brief.keep_out is not None
+            and looks_same(photo, brief.keep_out, max_bits=3)
+            and detail(photo) < detail(brief.keep_out) * BETTER
+        ):
             return None
         return photo
 
@@ -612,6 +668,7 @@ class Designer:
         web_round = 1 if brief.wish else 2  # the team asked for a picture: the whole web at once
         spare: Designed | None = None
         near: Designed | None = None  # good, but not quite what the team asked to see
+        softer: tuple[Candidate, Designed] | None = None  # right in all but its sharpness
 
         def search(rest: Queue) -> Queue:
             """Round 1: the plan's searches. Round 2, only when nothing of round 1 could be published: a new
@@ -635,6 +692,7 @@ class Designer:
                 have=[*kept, *(c for c in own if c not in kept)][: self.limits.max_candidates // 2],
             )  # fmt: skip
             seen.update(urls[:MAX_URLS], (c.url for c in found))
+            kept = [c for c in kept if not any(looks_same(c.photo or c.raw, f.photo or f.raw) for f in found)]
             return self.compare(brief, plan, [*kept, *found], rejected)[0] if found else rest
 
         if not good:
@@ -647,6 +705,8 @@ class Designer:
             if not queue:
                 break
             cand, look = queue.pop(0)
+            if softer is not None and cand.detail < softer[0].detail * BETTER:
+                continue  # only a sharper picture can take its place
             photo = lowered.pop(cand.url, None) or self.compose(brief, plan, cand, look)
             if photo is None:
                 continue
@@ -664,7 +724,13 @@ class Designer:
                 lost_logo = brief.logo is not None and logo is None
                 approved = Designed(photo, cand.url, logo, NOTE_NO_LOGO if lost_logo else "", attempts)
                 if review.fix != "other_picture":
-                    return approved
+                    if not cand.soft or rounds >= (MAX_ROUNDS if cand.blurry else MAX_ROUNDS - 1):
+                        return approved
+                    softer = (cand, approved)  # kept, while a sharper one is looked for (29 Dec 2026)
+                    rejected.append(
+                        "Right for the story, but soft: find a sharper picture of the same thing."
+                    )
+                    continue
                 spare = spare or approved  # breaks no rule, yet the art director wants a better one
             if broken == ["misses_wish"]:
                 near = near or Designed(photo, cand.url, logo, NOTE_NEAREST, attempts)
@@ -680,6 +746,8 @@ class Designer:
                 if lower is not None:
                     lowered[cand.url] = lower
                     queue.insert(0, (cand, look))
+        if softer is not None:
+            return replace(softer[1], attempts=attempts)
         if spare is not None:
             return replace(spare, attempts=attempts)
         if near is not None:  # better than answering that nothing could be done (27 Dec 2026)

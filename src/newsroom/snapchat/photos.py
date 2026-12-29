@@ -103,7 +103,25 @@ def light_line_edges(img: Image.Image) -> tuple[int, int, int, int]:
     )
 
 
-def prepare_photo(data: bytes, max_upscale: float = 1.0) -> tuple[bytes, PhotoInfo]:
+def enlarge(img: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """Enlarge and bring the edges back: the blur grows with the enlargement, so the sharpening does too
+    (Razan, 29 Dec 2026: "the bot should upscale the images a bit when needed"). It adds no invented detail."""
+    times = max(size[0] / img.width, size[1] / img.height)
+    big = img.resize(size, Image.Resampling.LANCZOS)
+    return big.filter(ImageFilter.UnsharpMask(radius=max(1.2, 0.9 * times), percent=130, threshold=2))
+
+
+def crisper(photo: bytes) -> bytes:
+    """A framed photo that is big enough but soft (its site enlarged or squeezed it), with firmer edges."""
+    img = Image.open(io.BytesIO(photo)).convert("RGB")
+    out = io.BytesIO()
+    img.filter(ImageFilter.UnsharpMask(radius=1.6, percent=100, threshold=2)).save(
+        out, format="JPEG", quality=95, subsampling=0, comment=FRAMED
+    )
+    return out.getvalue()
+
+
+def prepare_photo(data: bytes, max_upscale: float = 1.0, *, sharpen: bool = True) -> tuple[bytes, PhotoInfo]:
     """Trim dark edge bands, then make sure the photo covers 1080×1150.
 
     By default the photo must cover the area without being enlarged. The story agent passes
@@ -141,9 +159,7 @@ def prepare_photo(data: bytes, max_upscale: float = 1.0) -> tuple[bytes, PhotoIn
     scale = max(PHOTO_W / img.width, PHOTO_H / img.height)
     if 1.0 < scale <= max_upscale:
         size = (max(PHOTO_W, round(img.width * scale)), max(PHOTO_H, round(img.height * scale)))
-        img = img.resize(size, Image.Resampling.LANCZOS).filter(
-            ImageFilter.UnsharpMask(radius=1.2, percent=60, threshold=2)
-        )
+        img = enlarge(img, size) if sharpen else img.resize(size, Image.Resampling.LANCZOS)
         scale = 1.0
     if scale > 1.0:
         raise PhotoError(
@@ -151,7 +167,7 @@ def prepare_photo(data: bytes, max_upscale: float = 1.0) -> tuple[bytes, PhotoIn
             "بعد قصّ الهوامش، حتى لا تظهر مشوّشة."
         )
     out = io.BytesIO()
-    img.save(out, format="JPEG", quality=92)
+    img.save(out, format="JPEG", quality=95, subsampling=0)
     return out.getvalue(), PhotoInfo(img.width, img.height, (left, top, right, bottom))
 
 
@@ -169,7 +185,7 @@ def frame_photo(photo: bytes, focus_x: float = 0.5, focus_y: float = 0.5) -> byt
     top = round(min(max(focus_y * img.height - ch / 2, 0), img.height - ch))
     img = img.crop((left, top, left + cw, top + ch)).resize((PHOTO_W, PHOTO_H), Image.Resampling.LANCZOS)
     out = io.BytesIO()
-    img.save(out, format="JPEG", quality=94, comment=FRAMED)
+    img.save(out, format="JPEG", quality=95, subsampling=0, comment=FRAMED)
     return out.getvalue()
 
 
@@ -191,7 +207,7 @@ def lower_photo(photo: bytes, by: int, max_change: int = 26) -> bytes | None:
     out.paste(row.resize((PHOTO_W, by), Image.Resampling.BICUBIC), (0, 0))
     out.paste(img.crop((0, 0, PHOTO_W, PHOTO_H - by)), (0, by))
     buf = io.BytesIO()
-    out.save(buf, format="JPEG", quality=94, comment=FRAMED)
+    out.save(buf, format="JPEG", quality=95, subsampling=0, comment=FRAMED)
     return buf.getvalue()
 
 
@@ -215,6 +231,35 @@ def enlargement(data: bytes) -> float:
             return max(1.0, PHOTO_W / img.width, PHOTO_H / img.height)
     except Exception:  # noqa: BLE001
         return 1.0
+
+
+SHARP = 0.38  # ``detail`` of a sharp picture; the same picture enlarged 1.5 times measures about 0.29
+BLURRY = 0.27  # and enlarged about twice, whoever enlarged it
+
+
+def detail(data: bytes) -> float:
+    """How much fine detail a picture really has once it fills the photo area, whatever its size in pixels:
+    a site can enlarge a small photo itself, or compress a big one until it is soft (29 Dec 2026). It is the
+    share of its texture that is lost at two thirds of the size: about 0.4 to 0.65 for a sharp photo, also one
+    with a blurred background."""
+    img = Image.open(io.BytesIO(frame_photo(prepare_photo(data, max_upscale=8.0, sharpen=False)[0]))).convert(
+        "L"
+    )
+
+    def lost(times: float) -> float:
+        small = img.resize((round(img.width / times), round(img.height / times)), Image.Resampling.LANCZOS)
+        back = small.resize(img.size, Image.Resampling.BICUBIC)
+        return ImageStat.Stat(ImageChops.difference(img, back)).rms[0]
+
+    texture = lost(3.0)
+    return lost(1.5) / texture if texture > 0.5 else 1.0  # a plain graphic has nothing to be soft
+
+
+def is_soft(data: bytes) -> bool:
+    try:
+        return enlargement(data) > 1.5 or detail(data) < SHARP
+    except PhotoError:
+        return True
 
 
 def plain_background(data: bytes, tolerance: int = 24, share: float = 0.9) -> bool:

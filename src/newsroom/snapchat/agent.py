@@ -72,7 +72,7 @@ LOGO_DIR = PACKAGE_DIR / "assets" / "logos"
 SNAPCHAT_YAML = CONFIG_DIR / "snapchat.yaml"
 BROWSER_HEADERS = {
     "User-Agent": USER_AGENT,
-    "Accept": "text/html,application/xhtml+xml,image/avif,image/webp,image/*,*/*;q=0.8",
+    "Accept": "text/html,application/xhtml+xml,image/webp,image/*,*/*;q=0.8",
     "Accept-Language": "ar,en;q=0.8",
 }
 
@@ -542,6 +542,16 @@ def _next_image(src: str) -> str | None:
 _WP_SIZE = re.compile(r"-\d{2,4}x\d{2,4}(?=\.(?:jpe?g|png|webp)$)", re.I)
 
 
+_SIZE_KEYS = {"w", "width", "h", "height", "resize", "fit", "quality", "q"}
+# Smaller copies whose original has a known address: Drupal, Future's sites, YouTube, Cloudflare.
+_SMALL_COPY = [
+    (re.compile(r"/styles/[^/]+/public/(.+?\.(?:jpe?g|png|webp))(?:\.webp)?(?=$|\?)", re.I), r"/\1"),
+    (re.compile(r"(cdn\.mos\.cms\.futurecdn\.net/\w+)-\d+-\d+(?=\.\w+$)"), r"\1"),
+    (re.compile(r"(i\.ytimg\.com/vi/[^/]+/)(?:hq|mq|sd)?default"), r"\1maxresdefault"),
+    (re.compile(r"/cdn-cgi/image/[^/]+/"), "/"),
+]
+
+
 def bigger_variants(url: str) -> list[str]:
     """The same image at a bigger size, where the CDN's URL pattern allows it; the original last."""
     out: list[str] = []
@@ -550,9 +560,16 @@ def bigger_variants(url: str) -> list[str]:
         out.append(url.replace(path, _WP_SIZE.sub("", path)))
     if "pbs.twimg.com/media" in url:
         out.append(re.sub(r"([?&])name=\w+", r"\1name=orig", url) if "name=" in url else url + "?name=orig")
-    cleaned = re.sub(r"([?&])(w|width|h|height|resize|fit|quality|q)=[^&]*", r"\1", url).rstrip("?&")
-    if cleaned != url:
-        out.append(cleaned)
+    for small, whole in _SMALL_COPY:
+        if small.search(url):
+            out.append(small.sub(whole, url))
+    parts = urlparse(url)
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    kept = [(k, v) for k, v in query if k not in _SIZE_KEYS]
+    if len(kept) != len(query):
+        out.append(urlunparse(parts._replace(query=urlencode(kept))))
+        if any(k in ("w", "width") for k, _ in query):  # without a quality some CDNs answer with a poor copy
+            out.append(urlunparse(parts._replace(query=urlencode([*kept, ("w", "2000"), ("q", "95")]))))
     out.append(url)
     return list(dict.fromkeys(out))
 
