@@ -130,3 +130,9 @@ def test_overdue_slot() -> None:
     assert server.overdue_slot(datetime(2026, 12, 29, 19, 5), slots) == "18:00"
     assert server.overdue_slot(datetime(2026, 12, 29, 7, 5), slots) == "06:00"
     assert server.overdue_slot(datetime(2026, 12, 29, 21, 5), slots) is None
+
+
+def test_an_accented_name_is_kept_in_one_piece() -> None:
+    from newsroom.snapchat.design import ltr_numbers
+
+    assert ">Clément Rogé</bdi>»" in ltr_numbers("المسوّق الفرنسي «Clément Rogé»")
