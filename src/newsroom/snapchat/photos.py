@@ -105,7 +105,7 @@ def light_line_edges(img: Image.Image) -> tuple[int, int, int, int]:
 
 def enlarge(img: Image.Image, size: tuple[int, int]) -> Image.Image:
     """Enlarge and bring the edges back: the blur grows with the enlargement, so the sharpening does too
-    (Razan, 29 Dec 2026: "the bot should upscale the images a bit when needed"). It adds no invented detail."""
+    (Razan, 29 Dec 2026: "the bot should upscale the images a bit when needed"). No detail is invented."""
     times = max(size[0] / img.width, size[1] / img.height)
     big = img.resize(size, Image.Resampling.LANCZOS)
     return big.filter(ImageFilter.UnsharpMask(radius=max(1.2, 0.9 * times), percent=130, threshold=2))
