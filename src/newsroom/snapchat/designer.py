@@ -168,6 +168,13 @@ class Look(BaseModel):
         description="True when it shows the very thing the news is about: the product launched, the building "
         "or project, the person, the event. False for a general or merely related picture.",
     )
+    dull: bool = Field(
+        default=False,
+        description="True when nobody would stop scrolling for it (rule 17), however sharp and relevant: its "
+        "main thing is a box, sign, banner, stand, leaflet or podium, people's backs, people standing about "
+        "or sitting in rows, a handshake, an empty room or corner, a messy or badly lit snapshot. False for "
+        "a clear moment, face, product, place or scene that is good to look at.",
+    )
     problem: str = Field(default="", description="If not usable: the rule number and why, in a few words.")
     frame: Literal["crop", "whole"] = Field(
         default="crop",
@@ -435,7 +442,9 @@ class Designer:
             "pictures that suit the story equally, the soft one always comes after the sharp one. But a soft "
             "picture of the very thing the news is about (the product launched, the building, the person) "
             "stays ahead of a sharper general one. "
-            "Rank the usable ones, best first."
+            "Mark every dull picture as dull, also the link's own: when only dull ones are here, better ones "
+            "are searched for, and an attractive general picture of the topic is preferred to a dull one of "
+            "the event. Rank the usable ones, best first."
         )
         try:
             got = self._ask([*blocks, _text(task)], Comparison)
@@ -447,6 +456,8 @@ class Designer:
         for n in dict.fromkeys(got.ranking):
             look = looks.get(n)
             if 1 <= n <= len(pool) and look is not None and look.usable:
+                if brief.wish or plan.picture_is_news:  # what they asked for, or the news itself
+                    look = look.model_copy(update={"dull": False})
                 queue.append((pool[n - 1], look))
         if rejected is not None:
             rejected += [look.problem for look in got.looks if not look.usable and look.problem]
@@ -465,11 +476,14 @@ class Designer:
             picture of the news itself only makes way for a sharp one of it: Amazon's Doctor Doom speaker
             lost to a sharper picture of an ordinary one in the trial of 29 Dec 2026."""
             if q[0].blurry:
+                return 3
+            if q[1].dull:  # «مثيرة للشفقة»: a cardboard box at a festival, 29 Dec 2026
                 return 2
             return int(q[0].soft and (sharp_subject or not q[1].shows_subject))
 
         queue.sort(key=later)
-        return queue, got.best_is_good_enough and bool(queue) and not queue[0][0].soft
+        good = bool(queue) and not queue[0][0].soft and not queue[0][1].dull
+        return queue, got.best_is_good_enough and good
 
     def review(
         self, brief: Brief, photo: bytes, logo: bytes | None, *, own: bool, context: str = ""
@@ -725,8 +739,10 @@ class Designer:
             cand, look = queue.pop(0)
             if softer is not None and cand is softer[0]:
                 break  # nothing sharper suits the story better
-            if softer is not None and cand.detail < softer[0].detail * BETTER:
-                continue  # only a sharper picture can take its place
+            if softer is not None and (
+                look.dull if softer[2].dull else cand.detail < softer[0].detail * BETTER
+            ):
+                continue  # only a more attractive, or a sharper, picture can take its place
             photo = lowered.pop(cand.url, None) or self.compose(brief, plan, cand, look)
             if photo is None:
                 continue
@@ -744,14 +760,18 @@ class Designer:
                 lost_logo = brief.logo is not None and logo is None
                 approved = Designed(photo, cand.url, logo, NOTE_NO_LOGO if lost_logo else "", attempts)
                 if review.fix != "other_picture":
-                    if not cand.soft or rounds >= (MAX_ROUNDS if cand.blurry else MAX_ROUNDS - 1):
+                    weak = cand.soft or look.dull
+                    if not weak or rounds >= (MAX_ROUNDS if cand.blurry or look.dull else MAX_ROUNDS - 1):
                         return approved
                     softer, queue = (
                         (cand, approved, look),
                         [],
-                    )  # kept, while a sharper one is looked for (29 Dec 2026)
+                    )  # kept, while a better one is looked for (29 Dec 2026)
                     rejected.append(
-                        "Right for the story, but soft: find a sharper picture of the same thing."
+                        "Right for the story, but dull: find an attractive picture of the event's best "
+                        "moment, or a beautiful scene that stands for the topic."
+                        if look.dull
+                        else "Right for the story, but soft: find a sharper picture of the same thing."
                     )
                     continue
                 spare = spare or approved  # breaks no rule, yet the art director wants a better one
