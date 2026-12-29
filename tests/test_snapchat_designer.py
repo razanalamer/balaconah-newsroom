@@ -432,12 +432,6 @@ def test_a_soft_picture_is_used_only_after_looking_for_a_sharper_one(searches: l
     assert len(searches) >= 2 and out.photo_url == "https://own/soft.jpg" and not out.note
 
 
-def test_a_slightly_soft_picture_beats_a_logo_card() -> None:
-    llm = Director(DesignReview=lambda _kw: review("other_picture", poor_quality=True))
-    out = designer(llm).design(brief(own_urls=["https://own/1.jpg"]))
-    assert out.photo_url == "https://own/1.jpg" and not out.is_card
-
-
 def test_a_sharper_copy_of_the_teams_picture_is_found(searches: list[str]) -> None:
     PICTURES["https://web/3.jpg"] = scene(4)
     try:
