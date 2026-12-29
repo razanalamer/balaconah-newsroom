@@ -38,6 +38,7 @@ import yaml
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from newsroom.collectors.base import USER_AGENT, Collector, collect_all
@@ -1537,11 +1538,105 @@ def design_rebrand(
     return Designed(photo, shown.photo_url, None, NOTE_REBRAND, shown.attempts)
 
 
+def _prepare_pick(
+    session: Session,
+    opts: AgentOpts,
+    deps: AgentDeps,
+    designer: Designer,
+    system: str,
+    pick: SnapPick,
+    by_ref: dict[int, RawItemIn],
+) -> Prepared | None:
+    """One chosen story as a finished post, or None when it cannot be used."""
+    from newsroom.snapchat.copydesk import sharpen
+    from newsroom.snapchat.designer import Brief
+
+    item = by_ref.get(pick.ref)
+    if item is None or not item.url:
+        return None
+    try:
+        article = decode_google_news(item.url, deps.http)
+    except Exception as exc:  # noqa: BLE001
+        log.info("snap.agent.unresolved", ref=pick.ref, error=str(exc)[:200])
+        return None
+    photo_urls: list[str] = []
+    story = f"{item.title or ''}\n{item.body or ''}"
+    try:
+        photo_urls = tweet_photos(article, deps.http)
+        if not photo_urls:
+            page = deps.http.get(article, headers=BROWSER_HEADERS)
+            page.raise_for_status()
+            article = str(page.url)
+            if is_opinion(page.text, article):
+                log.info("snap.agent.opinion_skipped", ref=pick.ref, url=article[:200])
+                return None
+            photo_urls = page_images(page.text, article)
+            story = f"{item.title or ''}\n{article_text(page.text) or item.body or ''}"
+    except Exception as exc:  # noqa: BLE001
+        log.info("snap.agent.page_failed", ref=pick.ref, error=str(exc)[:200])
+        return None
+    headline, caption = pick.headline.strip(), pick.caption.strip()
+    rebrand = pick.rebrand or is_rebrand_headline(headline)
+    if not rebrand:  # a rebrand's headline is fixed
+        headline, caption = sharpen(deps.llm, session, system, headline, caption, story)
+        rebrand = is_rebrand_headline(headline)
+    brief = Brief(
+        headline=headline,
+        caption=caption,
+        own_urls=photo_urls,
+        story=story,
+        company=pick.company_name_en,
+        domain=pick.company_domain,
+        title_work=pick.title_work,
+        own_upscale=opts.max_photo_upscale,
+    )
+    designed: Designed | None
+    if rebrand:  # Razan's rebrand template, with the source's own logos (19 Dec 2026)
+        designed = design_rebrand(designer, brief, photo_urls, deps, session)
+    else:
+        check = partial(logo_is, deps.llm, session, story=brief.headline)
+        missing: list[str] = []
+        brief.logo = find_logo(pick, deps.library, deps.http, check, missing)
+        if pick.title_work:
+            designed = designer.design_poster(brief)
+            if designed is None:  # a film/show post must show its real poster (Razan, 19 Dec 2026)
+                log.info("snap.agent.no_poster", ref=pick.ref, title=pick.title_work)
+                return None
+        else:
+            designed = designer.design(brief)
+        if not designed.note:
+            designed = replace(designed, note=logo_note(pick, brief.logo, missing))
+    logo = designed.logo
+    prepared = Prepared(
+        post=OutgoingPost(
+            headline=brief.headline,
+            caption=brief.caption,
+            photo=designed.photo,
+            company_logo=logo,
+            source=publisher(item),
+            source_urls=[article],
+            note=designed.note,
+        ),
+        pick=pick,
+        photo_url=designed.photo_url,
+        logo_found=logo is not None or rebrand or designed.photo_url == "logo-card",
+    )
+    log.info(
+        "snap.agent.ready",
+        headline=pick.headline,
+        logo=logo is not None,
+        attempts=designed.attempts,
+        needs_help=bool(designed.note),
+        region=pick.region,
+        kind=pick.kind,
+    )
+    return prepared
+
+
 def prepare_posts(
     session: Session, config: Config, opts: AgentOpts, deps: AgentDeps, slot: str, today: date
 ) -> list[Prepared]:
-    from newsroom.snapchat.copydesk import sharpen
-    from newsroom.snapchat.designer import Brief, Designer
+    from newsroom.snapchat.designer import Designer
 
     count = opts.posts_per_slot.get(slot, 9)
     since = deps.now() - timedelta(hours=opts.lookback_hours)
@@ -1574,88 +1669,15 @@ def prepare_posts(
     for pick in selection.picks:
         if len(out) >= count:
             break
-        item = by_ref.get(pick.ref)
-        if item is None or not item.url:
-            continue
         try:
-            article = decode_google_news(item.url, deps.http)
-        except Exception as exc:  # noqa: BLE001
-            log.info("snap.agent.unresolved", ref=pick.ref, error=str(exc)[:200])
+            prepared = _prepare_pick(session, opts, deps, designer, system, pick, by_ref)
+        except SQLAlchemyError:  # the database, not the story: nothing after it would work
+            raise
+        except Exception:  # noqa: BLE001 - one story never costs the team the whole send (29 Dec 2026)
+            log.exception("snap.agent.story_failed", ref=pick.ref, headline=pick.headline)
             continue
-        photo_urls: list[str] = []
-        story = f"{item.title or ''}\n{item.body or ''}"
-        try:
-            photo_urls = tweet_photos(article, deps.http)
-            if not photo_urls:
-                page = deps.http.get(article, headers=BROWSER_HEADERS)
-                page.raise_for_status()
-                article = str(page.url)
-                if is_opinion(page.text, article):
-                    log.info("snap.agent.opinion_skipped", ref=pick.ref, url=article[:200])
-                    continue
-                photo_urls = page_images(page.text, article)
-                story = f"{item.title or ''}\n{article_text(page.text) or item.body or ''}"
-        except Exception as exc:  # noqa: BLE001
-            log.info("snap.agent.page_failed", ref=pick.ref, error=str(exc)[:200])
-            continue
-        headline, caption = pick.headline.strip(), pick.caption.strip()
-        rebrand = pick.rebrand or is_rebrand_headline(headline)
-        if not rebrand:  # a rebrand's headline is fixed
-            headline, caption = sharpen(deps.llm, session, system, headline, caption, story)
-            rebrand = is_rebrand_headline(headline)
-        brief = Brief(
-            headline=headline,
-            caption=caption,
-            own_urls=photo_urls,
-            story=story,
-            company=pick.company_name_en,
-            domain=pick.company_domain,
-            title_work=pick.title_work,
-            own_upscale=opts.max_photo_upscale,
-        )
-        designed: Designed | None
-        if rebrand:  # Razan's rebrand template, with the source's own logos (19 Dec 2026)
-            designed = design_rebrand(designer, brief, photo_urls, deps, session)
-        else:
-            check = partial(logo_is, deps.llm, session, story=brief.headline)
-            missing: list[str] = []
-            brief.logo = find_logo(pick, deps.library, deps.http, check, missing)
-            if pick.title_work:
-                designed = designer.design_poster(brief)
-                if designed is None:  # a film/show post must show its real poster (Razan, 19 Dec 2026)
-                    log.info("snap.agent.no_poster", ref=pick.ref, title=pick.title_work)
-                    continue
-            else:
-                designed = designer.design(brief)
-            if not designed.note:
-                designed = replace(designed, note=logo_note(pick, brief.logo, missing))
-        logo = designed.logo
-        out.append(
-            Prepared(
-                post=OutgoingPost(
-                    headline=brief.headline,
-                    caption=brief.caption,
-                    photo=designed.photo,
-                    company_logo=logo,
-                    source=publisher(item),
-                    source_urls=[article],
-                    note=designed.note,
-                ),
-                pick=pick,
-                photo_url=designed.photo_url,
-                logo_found=logo is not None or rebrand or designed.photo_url == "logo-card",
-            )
-        )
-        log.info(
-            "snap.agent.ready",
-            n=len(out),
-            headline=pick.headline,
-            logo=logo is not None,
-            attempts=designed.attempts,
-            needs_help=bool(designed.note),
-            region=pick.region,
-            kind=pick.kind,
-        )
+        if prepared is not None:
+            out.append(prepared)
     return out
 
 

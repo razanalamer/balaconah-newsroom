@@ -359,11 +359,14 @@ def snap_run(
         out = PREVIEW_ROOT / f"{today:%Y%m%d}-{slot[:2]}-agent-{secrets.token_hex(8)}"
     else:
         out = Path(tempfile.mkdtemp(prefix="snap-run-"))
-    found = subprocess.run(
-        [sys.executable, "-m", "newsroom.cli", "snap", "prepare", "--slot", slot, "--out", str(out)],
-        check=False,
-    )
+    cmd = [sys.executable, "-m", "newsroom.cli", "snap", "prepare", "--slot", slot, "--out", str(out)]
+    found = subprocess.run(cmd, check=False)
+    if found.returncode != 0 and not dry_run:  # nothing has reached Slack yet, so a second try is safe
+        typer.echo(f"prepare failed ({found.returncode}); trying once more", err=True)
+        found = subprocess.run(cmd, check=False)
     if found.returncode != 0:
+        if not dry_run:
+            _alert_failed_send(slot)
         raise typer.Exit(code=found.returncode or 1)
     posts = out / "posts.yaml"
     if dry_run:
@@ -372,7 +375,24 @@ def snap_run(
             f"preview: /preview/{out.name}/01.png  send: newsroom snap send --posts {posts} --slot {slot}"
         )
         return
-    snap_send(posts=posts, slot=slot, dry_run=False)
+    try:
+        snap_send(posts=posts, slot=slot, dry_run=False)
+    except Exception:
+        _alert_failed_send(slot)
+        raise
+
+
+def _alert_failed_send(slot: str) -> None:
+    """Say in the channel that this send failed: on 29 Dec 2026 the team found out by themselves."""
+    from slack_sdk import WebClient
+
+    from newsroom.snapchat.slack import post_send_alert, resolve_channel
+
+    env = get_env()
+    if env.slack_bot_token:
+        post_send_alert(
+            WebClient(token=env.slack_bot_token), resolve_channel(env.slack_snapchat_channel), slot
+        )
 
 
 def _design_batch(posts: Path, out: Path) -> None:

@@ -75,11 +75,16 @@ def dark_band_edges(img: Image.Image, step: int = 2, max_fraction: float = 0.35)
     return left, top, right, bottom
 
 
+MIN_SIDE = 64  # px: anything thinner is a tracking pixel, a spacer or a line, never a photo
+
+
 def light_line_edges(img: Image.Image) -> tuple[int, int, int, int]:
     """Pixels to trim at each edge (left, top, right, bottom) for a thin white line left by a site's bad crop
     (Apple post, 28 Dec 2026). A picture that is itself light at the edge (sky, studio) is left alone."""
     gray = img.convert("L")
     w, h = gray.size
+    if min(w, h) < MIN_SIDE:  # nothing to trim on an icon, and the trims could cross each other
+        return 0, 0, 0, 0
 
     def scan(side: int, box_at: Callable[[int], tuple[int, int, int, int]]) -> int:
         limit = max(3, round(side * 0.012))
@@ -146,6 +151,8 @@ def prepare_photo(data: bytes, max_upscale: float = 1.0, *, sharpen: bool = True
         raise
     except Exception as exc:  # noqa: BLE001
         raise PhotoError("تعذّر فتح الصورة. تأكد أن الملف صورة JPG أو PNG.") from exc
+    if min(opened.size) < MIN_SIDE:  # a tracking pixel or a line (29 Dec 2026: one stopped a whole send)
+        raise PhotoError(f"دقة الصورة منخفضة ({opened.width}×{opened.height}).")
     img: Image.Image = ImageOps.exif_transpose(opened).convert("RGB")
     opened.close()
     shrink = max(PHOTO_W * 2 / img.width, PHOTO_H * 2 / img.height)

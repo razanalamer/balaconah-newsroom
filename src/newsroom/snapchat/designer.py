@@ -563,6 +563,8 @@ class Designer:
             except PhotoError:
                 if small is None and _shows_whole(resp.content):
                     small = Candidate(v, resp.content, None, own)
+            except Exception as exc:  # noqa: BLE001 - one odd file never stops the search
+                log.warning("snap.design.odd_picture", url=v[:200], error=str(exc)[:200])
         return best or (small if small_ok else None)
 
     def sharper_copy(self, brief: Brief, image: bytes) -> bytes | None:
