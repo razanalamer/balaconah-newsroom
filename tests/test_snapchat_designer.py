@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import random
 from collections.abc import Callable
 from typing import Any
 
@@ -14,7 +15,16 @@ from newsroom.llm import LLMError, Research
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat import designer as dz
 from newsroom.snapchat import suggest as sg
-from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, frame_photo, is_framed, lower_photo, prepare_photo
+from newsroom.snapchat.photos import (
+    PHOTO_H,
+    PHOTO_W,
+    SHARP,
+    detail,
+    frame_photo,
+    is_framed,
+    lower_photo,
+    prepare_photo,
+)  # fmt: skip
 from tests.snap_design import answer, review, shown
 
 REAL_WEB_PHOTOS = sg.web_photo_urls  # before the tests' stand-in
@@ -373,10 +383,81 @@ def test_a_small_enlarged_picture_sends_the_agent_looking_for_a_sharper_one(sear
     out = designer(llm).design(brief(own_urls=["https://own/soft.jpg"], own_upscale=4.0))
     first = str(llm.asked(dz.Comparison)[0]["user"])
     assert "1000x700" not in first and "enlarged 1.6 times" in first
-    assert searches and out.photo_url == "https://own/soft.jpg"  # still the ranked one when it is only soft
+    assert searches and out.photo_url == "https://web/3.jpg"  # neither shows the news itself: the sharp one
+
+    def subject(numbers: set[int]) -> Director:
+        def compare(kw: dict[str, Any]) -> dz.Comparison:
+            ns = list(range(1, shown(kw["user"]) + 1))
+            looks = [dz.Look(n=n, usable=True, shows_subject=n in numbers) for n in ns]
+            return dz.Comparison(looks=looks, ranking=ns, best_is_good_enough=True)
+
+        return Director(Comparison=compare)
+
+    soft = brief(own_urls=["https://own/soft.jpg"], own_upscale=4.0)
+    assert designer(subject({1})).design(soft).photo_url == "https://own/soft.jpg"  # the product itself stays
+    assert (
+        designer(subject({1, 2})).design(soft).photo_url == "https://web/3.jpg"
+    )  # both show it: the sharp one
     PICTURES["https://own/tiny.jpg"] = photo(RED, 500, 500, stripes=6)
     out = designer(Director()).design(brief(own_urls=["https://own/tiny.jpg"], own_upscale=4.0))
     assert out.photo_url == "https://web/3.jpg"  # a very soft one comes after every sharp one
+
+
+def scene(seed: int, w: int = 1080, h: int = 1150, poor: float = 1.0) -> bytes:
+    """Detail at every scale, like a photo; ``poor`` = its site enlarged it that many times."""
+    rng = random.Random(seed)
+    img = Image.new("L", (w, h), 128)
+    for step in (400, 200, 100, 50, 25, 12, 6, 3, 1):  # half the strength at each finer scale
+        cw, ch = w // step + 1, h // step + 1
+        layer = Image.frombytes("L", (cw, ch), rng.randbytes(cw * ch)).resize(
+            (w, h), Image.Resampling.BICUBIC
+        )
+        img = Image.blend(img, layer, 0.5 if step == 400 else 0.12)
+    if poor > 1:
+        img = img.resize((round(w / poor), round(h / poor)), Image.Resampling.LANCZOS).resize((w, h))
+    out = io.BytesIO()
+    img.convert("RGB").save(out, format="JPEG", quality=95)
+    return out.getvalue()
+
+
+def test_detail_sees_a_soft_picture_whatever_its_size_in_pixels() -> None:
+    sharp, enlarged = detail(scene(1)), detail(scene(1, poor=1.6))
+    assert sharp > SHARP > enlarged
+    assert detail(photo((90, 90, 90), PHOTO_W, PHOTO_H, stripes=1)) >= 0  # and never fails on a graphic
+
+
+def test_the_links_own_picture_is_taken_from_the_site_that_has_it_sharp(searches: list[str]) -> None:
+    """29 Dec 2026: news sites give 600-pixel copies, and a bigger copy found elsewhere was thrown away as
+    «the same picture»."""
+    PICTURES["https://own/soft.jpg"], PICTURES["https://web/3.jpg"] = scene(2, poor=2.6), scene(2)
+    try:
+        out = designer(Director()).design(brief(own_urls=["https://own/soft.jpg"], own_upscale=4.0))
+    finally:
+        PICTURES["https://web/3.jpg"] = photo(BLUE, stripes=13)
+    assert searches and out.photo_url == "https://web/3.jpg" and out.attempts == 1
+
+
+def test_a_soft_picture_is_used_only_after_looking_for_a_sharper_one(searches: list[str]) -> None:
+    PICTURES["https://own/soft.jpg"], PICTURES["https://web/3.jpg"] = scene(2, poor=1.6), scene(3, poor=2.6)
+    try:
+        out = designer(Director()).design(brief(own_urls=["https://own/soft.jpg"], own_upscale=4.0))
+    finally:
+        PICTURES["https://web/3.jpg"] = photo(BLUE, stripes=13)
+    assert len(searches) >= 2 and out.photo_url == "https://own/soft.jpg" and not out.note
+
+
+def test_a_sharper_copy_of_the_teams_picture_is_found(searches: list[str]) -> None:
+    PICTURES["https://web/3.jpg"] = scene(4)
+    try:
+        d = designer(Director())
+        assert d.sharper_copy(brief(), scene(4, poor=2.6)) == scene_bytes("https://web/3.jpg")
+        assert d.sharper_copy(brief(), scene(5, poor=2.6)) is None  # another picture is never swapped in
+    finally:
+        PICTURES["https://web/3.jpg"] = photo(BLUE, stripes=13)
+
+
+def scene_bytes(url: str) -> bytes:
+    return PICTURES[url]
 
 
 def test_the_review_sees_the_picture_at_its_real_size() -> None:

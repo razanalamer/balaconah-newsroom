@@ -535,6 +535,26 @@ def post_note(client: WebClient, channel: str, thread_ts: str, note: str) -> Non
         log.warning("snap.note_failed", ts=thread_ts, error=str(exc)[:200])
 
 
+def send_alert_text(slot: str) -> str:
+    when = "الصباح" if slot < "12:00" else "المساء"
+    return f"⚠️ نعتذر، تعطّل إرسال منشورات سناب لفترة {when} اليوم، ونحتاج مراجعة السبب."
+
+
+def post_send_alert(client: WebClient, channel: str, slot: str) -> None:
+    """Tell the channel once that today's send for ``slot`` failed. Never raises."""
+    text = send_alert_text(slot)
+    try:
+        history = client.conversations_history(channel=channel, oldest=f"{time.time() - 6 * 3600:.6f}")
+        if any(m.get("bot_id") and m.get("text") == text for m in history.get("messages") or []):
+            return
+    except Exception as exc:  # noqa: BLE001 - better twice than never
+        log.warning("snap.alert.history_failed", error=str(exc)[:200])
+    try:
+        client.chat_postMessage(channel=channel, text=text)
+    except Exception as exc:  # noqa: BLE001
+        log.error("snap.alert.failed", slot=slot, error=str(exc)[:200])
+
+
 def send_posts(
     session: Session,
     client: WebClient,

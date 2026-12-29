@@ -84,6 +84,11 @@ def test_page_images_and_bigger_variants() -> None:
                     "https://site.com/inline.png"]  # fmt: skip
     assert ag.bigger_variants(urls[0])[0] == "https://cdn.x/wp-content/uploads/2026/12/p.jpg"
     assert ag.bigger_variants("https://pbs.twimg.com/media/A.jpg?name=small")[0].endswith("name=orig")
+    drupal = "https://c.x/styles/1200x600/public/2026-12/a_0.png.webp?V=1"
+    assert ag.bigger_variants(drupal)[0] == "https://c.x/2026-12/a_0.png?V=1"
+    future = "https://cdn.mos.cms.futurecdn.net/7W8Vsv-1200-80.jpg"
+    assert ag.bigger_variants(future) == ["https://cdn.mos.cms.futurecdn.net/7W8Vsv.jpg", future]
+    assert "https://i.x/a.jpg?cbr=1&w=2000&q=95" in ag.bigger_variants("https://i.x/a.jpg?cbr=1&q=90&w=800")
 
 
 def test_logo_library_matches_domain_or_name() -> None:

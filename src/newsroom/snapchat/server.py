@@ -12,14 +12,16 @@ import contextlib
 import os
 import re
 import threading
-from collections.abc import Callable
-from datetime import UTC, date, datetime
+from collections.abc import Callable, Sequence
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import structlog
 from slack_bolt import Ack, App
 from slack_sdk import WebClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from newsroom.config import get_env
@@ -306,6 +308,36 @@ def stuck_replies(
     return out
 
 
+def overdue_slot(now: datetime, slots: Sequence[str]) -> str | None:
+    """The send time that passed 60 to 180 minutes ago (Riyadh): its posts must be in Slack by now."""
+    for slot in slots:
+        hour, minute = map(int, slot.split(":"))
+        late = now - now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if timedelta(minutes=60) <= late <= timedelta(minutes=180):
+            return slot
+    return None
+
+
+def check_send(client: WebClient, channel: str) -> None:
+    """A send whose job was killed outright cannot report it itself, so this always-on service does."""
+    from newsroom.snapchat.design import load_settings
+    from newsroom.snapchat.slack import post_send_alert
+
+    now = datetime.now(ZoneInfo("Asia/Riyadh"))
+    slot = overdue_slot(now, load_settings().schedule.send_times_riyadh)
+    if slot is None:
+        return
+    with session_scope() as s:
+        sent = s.scalar(
+            select(SnapPostRow.id)
+            .where(SnapPostRow.send_date == now.date(), SnapPostRow.slot == slot)
+            .limit(1)
+        )
+    if sent is None:
+        log.error("snap.watchdog.send_missing", slot=slot)
+        post_send_alert(client, channel, slot)
+
+
 def watchdog(client: WebClient, channel: str, every: float = 600.0, min_age: float = 480.0) -> None:
     """Every 10 minutes, answer what was left hanging: links with no reply and thread replies still
     showing 👀 (Razan, 21 Dec 2026: "I don't want to come to you with the same issue every time")."""
@@ -318,6 +350,10 @@ def watchdog(client: WebClient, channel: str, every: float = 600.0, min_age: flo
         bot_user = ""
     while True:
         time.sleep(every)
+        try:
+            check_send(client, channel)
+        except Exception as exc:  # noqa: BLE001 - best effort, try again next round
+            log.warning("snap.watchdog.check_send_failed", error=str(exc)[:200])
         catch_up(client, channel, hours=3.0, min_age=min_age)
         if not bot_user:
             continue

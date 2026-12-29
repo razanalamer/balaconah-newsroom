@@ -123,10 +123,11 @@ PERCENT_RE = re.compile(r"\d[\d.,]*\s?%")
 MAX_UNBROKEN_LATIN = 24
 MAX_UNBROKEN_CAPTION = 32  # smaller type: «Spider-Man: Brand New Day» split over two lines (23 Dec 2026)
 _ENTITY = r"&[a-z]+;|&#\d+;"
-_LATIN_TOKEN = rf"(?:[A-Za-z0-9'’.:/\\-]|{_ENTITY})"
+_LATIN = "A-Za-zÀ-ÖØ-öø-ɏ"  # with accents: «Clément Rogé» was split in two (29 Dec 2026)
+_LATIN_TOKEN = rf"(?:[{_LATIN}0-9'’.:/\\-]|{_ENTITY})"
 LATIN_RUN_RE = re.compile(
     rf"(<[^>]*>|{_ENTITY})"
-    rf"|((?:(?<=«)[0-9]+ )?[A-Za-z]{_LATIN_TOKEN}*(?: (?:&amp; )?[A-Za-z0-9]{_LATIN_TOKEN}*)*)"
+    rf"|((?:(?<=«)[0-9]+ )?[{_LATIN}]{_LATIN_TOKEN}*(?: (?:&amp; )?[{_LATIN}0-9]{_LATIN_TOKEN}*)*)"
 )
 
 

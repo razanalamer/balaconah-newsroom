@@ -36,6 +36,7 @@ from newsroom.snapchat.photos import (
     PhotoError,
     big_logo,
     is_big_logo,
+    is_soft,
     logo_row,
     logo_row_count,
     logos_card,
@@ -388,7 +389,12 @@ def revise_post(
             raise RevisionError("لم أجد صورة مرفقة في الثريد. أرفق الصورة مع ردّك.")
         brief = Brief(headline=plan.headline, caption=plan.caption, logo=row.company_logo, official=True)
         boxed = row.company_logo is not None
-        row.photo = Designer(deps.llm, session, deps.http).place(
+        designer = Designer(deps.llm, session, deps.http)
+        better = designer.sharper_copy(brief, image)  # «حسّن جودة الصورة»: the picture they sent, sharper
+        image = better or image
+        if better is None and _ABOUT_QUALITY.search(request) and is_soft(image):
+            plan.not_done(NOTE_SOFT_PICTURE)
+        row.photo = designer.place(
             brief,
             image,
             whole=mark_framed(team_picture(image, boxed)),
@@ -611,6 +617,12 @@ NOTE_KEPT_PICTURE = (
 NOTE_LOGO_INSTEAD = "وضعت الشعار بدل الصورة كما اقترحتم. إذا أردتم صورة محددة، صفوها لي وسأبحث عنها."
 NOTE_SAME_PICTURE = (
     "هذه الصورة نفسها الموجودة في المنشور، فلم يتغير شيء. حددوا لي الصورة المطلوبة أو أرسلوها في رد."
+)
+# 28 Dec 2026: «حسن جودة الصورة خلها اوضح» got a ✅ over the same small picture.
+_ABOUT_QUALITY = re.compile(r"جود[ةه]|[أا]وضح|وضوح|دق[ةه] (?:ال)?صور|quality|sharp", re.I)
+NOTE_SOFT_PICTURE = (
+    "كبّرت صورتكم ووضّحتها قدر الإمكان، لكن الملف المرسل صغير ولم أجد نسخة أوضح منه. "
+    "إذا كان لديكم الملف الأصلي فأرسلوه هنا، أو اكتبوا لي «ابحث عن صورة أخرى»."
 )
 NOTE_CANNOT_ENLARGE = "لم أكبّر الصورة، لأن تكبيرها يقص جزءًا مهمًا منها. أرسلوا نسخة أخرى وسأضيفها."
 NOTE_NO_PLAIN_LOGO = "لم أستطع فصل الشعار عن خلفيته بشكل نظيف. أرسلوا نسخة بخلفية شفافة وسأضيفها."
