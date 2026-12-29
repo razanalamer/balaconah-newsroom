@@ -12,6 +12,7 @@ import contextlib
 import html
 import io
 import re
+import time
 from collections.abc import Callable, Sequence
 from functools import partial
 from typing import Any, Literal
@@ -37,6 +38,7 @@ from newsroom.snapchat.photos import (
     is_big_logo,
     logo_row,
     logo_row_count,
+    logos_card,
     looks_same,
     mark_framed,
     normal_logo,
@@ -60,6 +62,10 @@ class LogoWish(BaseModel):
 
     name: str = Field(description="The company's or club's best-known English name, e.g. 'Al Nassr FC'.")
     domain: str = Field(default="", description="Its website domain, e.g. 'alnassr.sa'; empty if unsure.")
+    picture: int = Field(
+        default=0,
+        description="The number of the team's picture that IS this logo (a logo file they sent); 0 = none.",
+    )
 
 
 class RevisionPlan(BaseModel):
@@ -83,7 +89,9 @@ class RevisionPlan(BaseModel):
         "the words they want («الصياغة ضعيفة», «العنوان مو واضح», «خله جذاب»). The post is then rewritten "
         "from its source. False when they give the exact words.",
     )
-    photo: Literal["keep", "whole", "before_after", "attached", "first", "other"] = Field(
+    photo: Literal[
+        "keep", "whole", "before_after", "attached", "first", "other", "logos", "other_or_logos"
+    ] = Field(
         description="keep = same picture. whole = show the WHOLE current picture uncropped (e.g. logos or "
         "text cut off, 'not clear', 'show all of it'). before_after = a REBRAND (new identity) post: redraw "
         "it in the rebrand template from the source's own logo images, old logo on top, new below, divider "
@@ -91,7 +99,10 @@ class RevisionPlan(BaseModel):
         "attached = use an image the team attached (in this reply, or earlier in the thread when they "
         "say so) AS the post's photo; never just because an image was attached earlier. first = go back to "
         "the post's FIRST version (e.g. «رجع أول نسخة», 'undo all'). other = use a different photo of the "
-        "story (e.g. 'change the photo', 'wrong person', «ابحث»)."
+        "story (e.g. 'change the photo', 'wrong person', «ابحث»). logos = the logos named in ``logos`` "
+        "take the place of the photo, big, with no logo box («حط شعارات الوكالات بدل الصورة»). "
+        "other_or_logos = the team asks for another photo OR a logo, whichever is found («صورة ثانية أو "
+        "شعار الوزارة»): as other, with that logo named in ``logos``."
     )
     picture: int = Field(
         default=0,
@@ -178,8 +189,8 @@ rules for any new words: light formal Arabic, even though the team's replies are
 dictate for the post are used exactly as they gave them. If the reply is not a
 request to change the post, set is_edit_request to false.
 REBRAND (new identity) posts: the photo is always the rebrand template (photo before_after) made from the
-source's own logos; never "whole", "other" or "attached" for them (an image the team attaches to a rebrand
-post is an EXAMPLE of the layout, not content). Their headline is always «اسم الجهة» تكشف عن هويتها الجديدة
+source's own logos or from those the team sent in the thread, which are used by themselves; never "whole",
+"other" or "attached" for them. Their headline is always «اسم الجهة» تكشف عن هويتها الجديدة
 (يكشف عن هويته for a masculine name), and they have no company-logo box (drop_logo true).
 Only an identity that REPLACES an older one is a rebrand. The first identity of something new (a national year
 such as «عام الماء 2027», an event, a new company) has no old logo: never ask for one. When the team says its
@@ -190,7 +201,9 @@ Never claim in reply a change you did not make, and never describe a new photo y
 asks for the logo, fill logo_company and logo_domain.
 LOGOS: the logo box holds 1 to 4 logos side by side, at the bottom of the photo. «حط شعارات الناديين», «أضف
 شعار الأهلي مع النصر», «بدّل الشعار»: list all the logos it must show in logos. Never answer that the box
-takes one logo only, even if an earlier message in the thread said so; do it now.
+takes one logo only, even if an earlier message in the thread said so; do it now. When the team sends a logo
+as a picture, list it in logos with its picture number. When the logos must replace the photo («بدل الصورة»,
+«بدل صورة الشخص»), or the team asks again for logos the box already shows, it is photo "logos".
 THREAD HISTORY: earlier messages in the thread are given for context. If the team says the last change did
 not work (e.g. «ما تغير شي», «نفس الصورة», «أرسل النسخة الجديدة»), that IS an edit request: redo what they
 asked for earlier in the thread, more strongly (a "whole" that changed nothing becomes "other"; a
@@ -319,10 +332,16 @@ def revise_post(
         )
     )
     had_logo = row.company_logo
-    if plan.logos and plan.photo not in ("first", "before_after"):
+    sent = [*earlier, *attached]
+    or_logos = plan.photo == "other_or_logos"
+    if or_logos:
+        plan.photo = "other"
+    if plan.photo == "logos":
+        logos_as_photo(deps, session, row, plan, sent)
+    elif plan.logos and not or_logos and plan.photo not in ("first", "before_after"):
         more_asked = more_asked or (had_logo is not None and (plan.logo_size != "same" or plan.plain_logo))
         try:
-            row.company_logo = wished_logos(deps, session, plan)
+            row.company_logo = wished_logos(deps, session, plan, sent)
         except RevisionError as exc:  # «وضّح الصياغة وأضف الشعارات», 26 Dec 2026: the words were dropped too
             if not more_asked:
                 raise
@@ -354,10 +373,12 @@ def revise_post(
             row.photo = other_photo(session, deps, row, plan)
     elif plan.photo == "before_after":
         try:
-            row.photo = rebrand_from_source(session, deps, row)
+            row.photo = rebrand_from_source(session, deps, row, sent)
             row.company_logo = None
         except RevisionError as exc:
             log.info("snap.revise.no_rebrand_logos", post=row.id, error=str(exc)[:200])
+            if attached:  # they sent the logos: any other picture is not what they asked for
+                raise RevisionError(NOTE_SENT_LOGOS) from exc
             rebrand_picture(session, deps, row, plan)
     elif plan.photo == "attached":
         # a picture sent earlier in the thread counts too (Muath, 22 Dec 2026: «خليها بالنص» after an
@@ -379,7 +400,13 @@ def revise_post(
         row.photo, row.company_logo = row.first_photo, row.first_logo
         plan.headline, plan.caption = row.first_headline or plan.headline, row.first_caption or plan.caption
     elif plan.photo == "other":
+        answer = plan.reply
         row.photo = other_photo(session, deps, row, plan)
+        if not plan.done and or_logos and plan.logos:  # «أو شعار وزارة التجارة»: their own second choice
+            plan._done, plan.reply = True, answer
+            logos_as_photo(deps, session, row, plan, sent)
+            if plan.done:
+                plan.reply = NOTE_LOGO_INSTEAD
     elif plan.photo == "keep" and plan.enlarge and row.photo is not None:
         brief = Brief(headline=plan.headline, caption=plan.caption, logo=row.company_logo, official=True)
         closer = Designer(deps.llm, session, deps.http).closer(brief, row.photo, CLOSER)
@@ -426,19 +453,51 @@ def restyle_logo(row: SnapPostRow, plan: RevisionPlan, before: bytes | None) -> 
         row.company_logo = normal_logo(row.company_logo)
 
 
-def wished_logos(deps: ag.AgentDeps, session: Session, plan: RevisionPlan) -> bytes | None:
-    """The logo box as the team asked for it: one logo, or a row of 2-4 (the Super Cup post, 23 Dec 2026: the
-    bot answered six times that the box takes one logo only). When one can't be found, the others still go in
-    and the reply names the missing one, or the box goes, if that is what the team asked for in that case."""
+def named_logos(
+    deps: ag.AgentDeps, session: Session, plan: RevisionPlan, sent: Sequence[bytes]
+) -> tuple[list[bytes], list[str]]:
+    """The logos the team named, and the names of those that can't be found. A logo file the team sent is
+    used as it is: the bot asked for McCann's («أرسلوه في رد هنا وسأضيفه») with no way to use it."""
     check = partial(ag.logo_is, deps.llm, session, story=plan.headline)
     found: list[bytes] = []
     missing: list[str] = []
     for wish in plan.logos[:4]:
-        logo = ag.checked_logo(wish.name, wish.domain or None, deps.library, deps.http, check)
+        logo: bytes | None = None
+        if 1 <= wish.picture <= len(sent):
+            with contextlib.suppress(PhotoError):
+                logo = prepare_logo(sent[wish.picture - 1])
+        logo = logo or ag.checked_logo(wish.name, wish.domain or None, deps.library, deps.http, check)
         if logo is None:
             missing.append(f"«{wish.name}»")
         else:
             found.append(logo)
+    return found, missing
+
+
+def logos_as_photo(
+    deps: ag.AgentDeps, session: Session, row: SnapPostRow, plan: RevisionPlan, sent: Sequence[bytes]
+) -> None:
+    """«حط شعارات الوكالات الثلاث بدل صورة الشخص» (28 Dec 2026) looked for another photo instead."""
+    found, missing = named_logos(deps, session, plan, sent)
+    note = f"لم أجد نسخة موثوقة من شعار {' و'.join(missing)}. أرسلوه في رد هنا وسأضيفه."
+    if not found or (missing and plan.if_logo_missing == "keep_box"):
+        raise RevisionError(note if missing else "ما الشعارات المطلوبة؟ اكتبوا أسماء الشركات في رد هنا.")
+    try:
+        card = logos_card([prepare_logo(lg) for lg in found])
+    except PhotoError as exc:
+        raise RevisionError(str(exc)) from exc
+    row.photo, row.company_logo = mark_framed(card), None
+    if missing:
+        plan.not_done(f"وضعت الشعارات المتوفرة بدل الصورة، لكن {note}")
+
+
+def wished_logos(
+    deps: ag.AgentDeps, session: Session, plan: RevisionPlan, sent: Sequence[bytes] = ()
+) -> bytes | None:
+    """The logo box as the team asked for it: one logo, or a row of 2-4 (the Super Cup post, 23 Dec 2026: the
+    bot answered six times that the box takes one logo only). When one can't be found, the others still go in
+    and the reply names the missing one, or the box goes, if that is what the team asked for in that case."""
+    found, missing = named_logos(deps, session, plan, sent)
     if missing:
         note = f"لم أجد نسخة موثوقة من شعار {' و'.join(missing)}. أرسلوه في رد هنا وسأضيفه."
         if plan.if_logo_missing == "drop_box":
@@ -460,12 +519,15 @@ def rebrand_picture(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan
     plan.photo_wish = plan.photo_wish or "the company in the story: its building, branch, people or work"
     row.photo = other_photo(session, deps, row, plan)
     if plan.done:
-        plan.reply = NOTE_REBRAND_PICTURE
+        plan.not_done(NOTE_REBRAND_PICTURE)  # no ✅: they asked for the two logos
 
 
-def rebrand_from_source(session: Session, deps: ag.AgentDeps, row: SnapPostRow) -> bytes:
-    """Redraw the rebrand template from the SOURCE's images (never from the post's current photo, which is
-    already our own design, and never from an attached example): the logos stay the source's own."""
+def rebrand_from_source(
+    session: Session, deps: ag.AgentDeps, row: SnapPostRow, sent: Sequence[bytes] = ()
+) -> bytes:
+    """Redraw the rebrand template from the logos the team SENT in the thread and the SOURCE's images (never
+    from the post's current photo, which is already our own design). Until 28 Dec 2026 the team's pictures
+    were taken for layout examples: Razan sent both logos and got a photo."""
     from newsroom.snapchat.rebrand import RebrandError, rebrand_photo
     from newsroom.snapchat.suggest import more_photo_urls, read_source
 
@@ -476,12 +538,14 @@ def rebrand_from_source(session: Session, deps: ag.AgentDeps, row: SnapPostRow) 
     named = re.search(r"«([^»]+)»", row.headline)
     query = f"{named.group(1) if named else row.headline} الهوية الجديدة"
     photo = None
+    story = f"{row.headline}. {row.caption}"
     for elsewhere in (False, True):  # the source first, then other articles about the same news
         urls = more_photo_urls(query, deps.http, own) if elsewhere else own
-        if not urls:
+        if not urls and not (sent and not elsewhere):
             continue
         try:
-            photo, _ = prepare_photo(rebrand_photo(urls, deps.http, deps.llm, session))
+            drawn = rebrand_photo(urls, deps.http, deps.llm, session, sent=sent, story=story)
+            photo, _ = prepare_photo(drawn)
             break
         except (RebrandError, PhotoError, httpx.HTTPError) as exc:
             log.info("snap.revise.rebrand_try_failed", error=str(exc)[:200])
@@ -520,6 +584,11 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
         keep_out=row.photo,
     )
     designed = Designer(deps.llm, session, deps.http).design(brief)
+    if designed.is_card and not designed.attempts:
+        # Not one picture came back: the free libraries answer «too busy» for a moment (29 Dec 2026, the
+        # Ministry of Commerce post: a car was found in one try and nothing in the next).
+        time.sleep(LIBRARIES_REST)
+        designed = Designer(deps.llm, session, deps.http).design(brief)
     if designed.is_card and row.photo is not None:
         # A real picture is never traded for a name or logo card (Razan, 22 Dec 2026: asking for a better
         # picture of the Barq story got the company's name on a plain card, three times)
@@ -531,6 +600,7 @@ def other_photo(session: Session, deps: ag.AgentDeps, row: SnapPostRow, plan: Re
     return designed.photo
 
 
+LIBRARIES_REST = 25.0  # seconds
 CLOSER = 1.25  # how much bigger «كبر الصورة» shows a picture
 LOGO_BOX_H = 150
 
@@ -538,12 +608,18 @@ NOTE_KEPT_PICTURE = (
     "أبقيت الصورة الحالية، لأن الصور الأخرى التي وجدتها أقل جودة منها. "
     "صفوا لي الصورة المطلوبة وسأبحث عنها، أو أرسلوا رابطها."
 )
+NOTE_LOGO_INSTEAD = "وضعت الشعار بدل الصورة كما اقترحتم. إذا أردتم صورة محددة، صفوها لي وسأبحث عنها."
 NOTE_SAME_PICTURE = (
     "هذه الصورة نفسها الموجودة في المنشور، فلم يتغير شيء. حددوا لي الصورة المطلوبة أو أرسلوها في رد."
 )
 NOTE_CANNOT_ENLARGE = "لم أكبّر الصورة، لأن تكبيرها يقص جزءًا مهمًا منها. أرسلوا نسخة أخرى وسأضيفها."
 NOTE_NO_PLAIN_LOGO = "لم أستطع فصل الشعار عن خلفيته بشكل نظيف. أرسلوا نسخة بخلفية شفافة وسأضيفها."
 NOTE_REBRAND_PICTURE = "لم أجد الشعارين القديم والجديد معًا في أي مصدر حتى الآن، فاخترت صورة للخبر."
+
+
+NOTE_SENT_LOGOS = (
+    "لم أستطع فصل الشعارين في الصور المرسلة بشكل واضح. أرسلوا كل شعار في صورة مستقلة بخلفية سادة وسأضيفهما."
+)
 
 
 def chosen_picture(number: int, earlier: Sequence[bytes], attached: Sequence[bytes]) -> bytes | None:

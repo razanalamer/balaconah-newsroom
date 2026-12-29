@@ -30,6 +30,7 @@ AgentKey = Literal[
     "snapchat_photo_check",
     "snapchat_designer",
     "snapchat_stories",
+    "snapchat_search",
 ]
 
 

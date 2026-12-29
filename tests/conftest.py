@@ -65,3 +65,21 @@ def fast_design_render(monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.snap_design import fake_render
 
     monkeypatch.setattr(designer, "render_design", fake_render)
+
+
+@pytest.fixture(autouse=True)
+def _no_web_picture_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The search of the whole web finds nothing unless a test says so (it needs Claude's web search)."""
+    from newsroom.snapchat import suggest
+
+    monkeypatch.setattr(suggest, "web_photo_urls", lambda *_a, **_kw: [])
+
+
+@pytest.fixture(autouse=True)
+def _no_wasmenia(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks the real logo library or opens a company's site in a browser."""
+    from newsroom.snapchat import agent, revise
+
+    monkeypatch.setattr(agent, "wasmenia_logo", lambda *_a: None)
+    monkeypatch.setattr(agent, "rendered_logos", lambda *_a: iter(()))
+    monkeypatch.setattr(revise, "LIBRARIES_REST", 0.0)

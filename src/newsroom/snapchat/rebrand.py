@@ -18,7 +18,7 @@ from typing import Literal
 
 import httpx
 import structlog
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -52,6 +52,15 @@ class RebrandLayout(BaseModel):
     old_side: Literal["left", "right", "top", "bottom"] = Field(
         default="right", description="side_by_side / stacked: where the OLD logo is in that image."
     )
+    old_box: list[float] = Field(
+        default_factory=list,
+        description="The box around the OLD logo in its image: [left, top, right, bottom], each in percent "
+        "(0-100) of the image's width or height. The whole logo with its small print, a little loose; "
+        "without labels (قبل/بعد, old/new), arrows, titles or another outlet's name.",
+    )
+    new_box: list[float] = Field(
+        default_factory=list, description="The box around the NEW logo in its image, in the same way."
+    )
 
 
 LAYOUT_PROMPT = """These images come from a news story about a brand changing its visual identity (logo).
@@ -65,7 +74,15 @@ the images really don't show two different logos of the brand."""
 def _open(data: bytes) -> Image.Image:
     img = Image.open(io.BytesIO(data))
     img.draft("RGB", (2400, 2400))
-    return img.convert("RGB")
+    if "A" not in img.getbands() and "transparency" not in img.info:
+        return img.convert("RGB")
+    # A logo file on nothing: black pixels hide under the transparent ones, so it is laid on white, or on
+    # black when the logo itself is white.
+    rgba = img.convert("RGBA")
+    solid = rgba.getchannel("A").point(lambda a: 255 if a > 128 else 0)
+    white_logo = ImageStat.Stat(rgba.convert("L"), mask=solid).mean[0] > 225 if solid.getbbox() else False
+    back = (20, 20, 20, 255) if white_logo else (255, 255, 255, 255)
+    return Image.alpha_composite(Image.new("RGBA", rgba.size, back), rgba).convert("RGB")
 
 
 def _edge_colour(img: Image.Image) -> tuple[int, int, int]:
@@ -278,17 +295,70 @@ def template(old: Image.Image, new: Image.Image) -> bytes:
     return out.getvalue()
 
 
+def boxed_logo(img: Image.Image, box: Sequence[float]) -> Image.Image | None:
+    """The logo inside a box given in percent, on the ground it stands on; None when the box is no use. The
+    box is a reading by eye, so each side is moved to the nearest line that crosses nothing."""
+    if len(box) != 4 or not (0 <= box[0] < box[2] <= 100 and 0 <= box[1] < box[3] <= 100):
+        return None
+    w, h = img.size
+    x0, y0 = round(box[0] * w / 100), round(box[1] * h / 100)
+    x1, y1 = round(box[2] * w / 100), round(box[3] * h / 100)
+    if x1 - x0 < 40 or y1 - y0 < 20:
+        return None
+    mask = _mask(img, _edge_colour(img.crop((x0, y0, x1, y1))))
+    # A label in a corner can only be left out from one direction, so both orders are tried.
+    for order in ((1, 3, 0, 2), (0, 2, 1, 3)):
+        clear = _clear_box(mask, [x0, y0, x1, y1], order)
+        if clear is not None:
+            part = img.crop(clear)
+            return cut_logo(part, _edge_colour(part))
+    return None  # what crosses the edge is not a logo on a plain ground
+
+
+def _clear_box(mask: Image.Image, sides: list[int], order: Sequence[int]) -> tuple[int, int, int, int] | None:
+    """The box with each side moved to the nearest line that crosses nothing."""
+    w, h = mask.size
+
+    def crossed(side: int, at: int) -> bool:
+        a, b, c, d = sides
+        line = (at, b, at + 2, d) if side in (0, 2) else (a, at, c, at + 2)
+        return mask.crop(line).getbbox() is not None
+
+    for side in (*order, *order):  # twice: moving one side changes what the others cross
+        size, out = (w if side in (0, 2) else h), (-1 if side < 2 else 1)
+        step = max(1, size // 300)
+        # Outwards first (the box cut the logo), but only a little; else inwards (it took in a label's edge).
+        tries = [out * step * n for n in range(0, 9)] + [-out * step * n for n in range(1, 16)]
+        spot = next(
+            (at for t in tries if 0 <= (at := sides[side] + t) <= size - 2 and not crossed(side, at)), None
+        )
+        if spot is None:
+            return None
+        sides[side] = spot
+    if sides[2] - sides[0] < 40 or sides[3] - sides[1] < 20:
+        return None
+    return sides[0], sides[1], sides[2], sides[3]
+
+
 def from_images(images: Sequence[bytes], plan: RebrandLayout) -> bytes:
     """Build the template from the source images and Claude's reading of where each logo is."""
     if plan.layout == "none":
         raise RebrandError("صور الخبر لا تُظهر الشعار القديم والجديد معًا.")
     try:
-        pics = [trim_panels(_open(d)) for d in images]
+        whole = [_open(d) for d in images]
+        pics = [trim_panels(img) for img in whole]
     except Exception as exc:  # noqa: BLE001
         raise RebrandError("تعذّر فتح صور الخبر.") from exc
     pick = plan.image - 1
     if not 0 <= pick < len(pics):
         raise RebrandError("لم أجد صورة الشعارات في الخبر.")
+    # The boxes first: a «قبل / بعد» card has labels, an arrow, a colour for each half and the outlet's
+    # footer, and cutting it down the middle gave half an arrow (AdssPlus, 28 Dec 2026).
+    other = plan.new_image - 1 if plan.layout == "two_images" and plan.new_image else pick
+    if 0 <= other < len(whole):
+        boxed = boxed_logo(whole[pick], plan.old_box), boxed_logo(whole[other], plan.new_box)
+        if boxed[0] is not None and boxed[1] is not None:
+            return template(boxed[0], boxed[1])
     if plan.layout == "two_images":
         new_i = plan.new_image - 1 if 0 < plan.new_image <= len(pics) else (1 if pick == 0 else 0)
         if new_i == pick or new_i >= len(pics):
@@ -303,9 +373,18 @@ def _b64(data: bytes) -> str:
     return base64.standard_b64encode(preview_jpeg(data)).decode()
 
 
-def rebrand_photo(urls: Sequence[str], http: httpx.Client, llm: object, session: Session | None) -> bytes:
-    """Download the story's images, ask Claude where the old and new logos are, and draw the template."""
-    images: list[bytes] = []
+def rebrand_photo(
+    urls: Sequence[str],
+    http: httpx.Client,
+    llm: object,
+    session: Session | None,
+    *,
+    sent: Sequence[bytes] = (),
+    story: str = "",
+) -> bytes:
+    """Download the story's images, ask Claude where the old and new logos are, and draw the template.
+    ``sent``: pictures the team sent in the thread, which come first; ``story``: the post's words."""
+    images: list[bytes] = list(sent)
     for u in list(dict.fromkeys(urls))[:4]:
         try:
             resp = http.get(u, headers={"User-Agent": "Mozilla/5.0"})
@@ -321,10 +400,20 @@ def rebrand_photo(urls: Sequence[str], http: httpx.Client, llm: object, session:
             {"type": "text", "text": f"Image {n}:"},
             {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _b64(data)}},
         ]
+    prompt = LAYOUT_PROMPT
+    if story:
+        prompt += f"\n\nTHE STORY: {story}\nOnly logos of the brand in this story count."
+    if sent:
+        prompt += (
+            f"\nImages 1 to {len(sent)} were sent by the publisher's team, usually to give the logos: when "
+            "they show them, use those rather than the story's own. The team may send the two in any order: "
+            "tell the old from the new by the story's words. One logo may come from the team and the "
+            "other from the story's images. A sample design about another brand is not a logo of this one."
+        )
     plan = llm.parse(  # type: ignore[attr-defined]
         agent="snapchat_photo_check",
         system=["You read news images about brand identities. Answer only about the images you are given."],
-        user=[*blocks, {"type": "text", "text": LAYOUT_PROMPT}],
+        user=[*blocks, {"type": "text", "text": prompt}],
         output_model=RebrandLayout,
         session=session,
         run_id=None,

@@ -706,3 +706,50 @@ def test_every_shipped_logo_opens_and_is_big_enough() -> None:
     files = {p for p in ag.LogoLibrary.load().by_key.values()}
     assert all(p.exists() for p in files)
     assert all(prepare_logo(p.read_bytes()) for p in files)
+
+
+find_wasmenia = ag.wasmenia_logo  # the real one: conftest replaces it in every test
+
+
+def _wasmenia(entries: list[dict[str, Any]]) -> httpx.Client:
+    logo = Image.new("RGBA", (800, 300), (0, 80, 200, 255))
+    buf = io.BytesIO()
+    logo.save(buf, format="PNG")
+
+    def respond(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/api/logos":
+            return httpx.Response(200, json={"data": entries})
+        assert req.url.path == "/uploads/current.png"  # an old or another company's file is never opened
+        return httpx.Response(200, content=buf.getvalue(), headers={"content-type": "image/png"})
+
+    return httpx.Client(transport=httpx.MockTransport(respond))
+
+
+def test_wasmenia_gives_the_current_logo_of_exactly_that_company() -> None:
+    entries = [
+        {"title": "موبايلي", "engtitle": "Mobily", "type": "قديم", "logo": {"url": "/uploads/old.png"}},
+        {"title": "موبايلي باي ", "engtitle": "Mobily pay ", "type": "", "logo": {"url": "/uploads/pay.png"}},
+        {"title": "موبايلي", "engtitle": "Mobily", "type": "جديد", "logo": {"url": "/uploads/current.png"}},
+    ]
+    assert find_wasmenia("Mobily", _wasmenia(entries)) is not None
+    assert find_wasmenia("موبايلي", _wasmenia(entries)) is not None
+    assert find_wasmenia("Mobily", _wasmenia(entries[:2])) is None
+    bank = [{"title": "مصرف الراجحي", "engtitle": "alrajhi bank", "logo": {"url": "/uploads/current.png"}}]
+    assert find_wasmenia("Al Rajhi Bank", _wasmenia(bank)) is not None
+    assert find_wasmenia("Sulaiman Al Rajhi Foundation", _wasmenia(bank)) is None
+
+
+def test_wasmenia_is_searched_by_the_telling_word_of_a_ministry() -> None:
+    """29 Dec 2026: it was asked for «Ministry», whose first page held other ministries only."""
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params["filters[$or][0][title][$containsi]"])
+        return httpx.Response(200, json={"data": []})
+
+    http = httpx.Client(transport=httpx.MockTransport(answer))
+    for name in ("Ministry of Interior", "وزارة الداخلية", "Ministry of Sport"):
+        find_wasmenia(name, http)
+    assert asked == ["Interior", "داخلية", "Sport"]
+    assert ag._company_key("Ministry of Sport") == ag._company_key("Ministry of Sports")
+    assert ag._company_key("Cover Development and Care") == ag._company_key("cover development & care")

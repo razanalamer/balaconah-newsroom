@@ -594,6 +594,10 @@ def _registrable(domain: str | None) -> str | None:
     return parts[0] if parts else None
 
 
+# Other bodies' logos on a company's page: McCann's site gave «Gerety Awards» first (28 Dec 2026).
+_OTHERS_LOGO = re.compile(r"award|client|partner|sponsor|certificat|payment|visa|app-?store|google-?play")
+
+
 def site_logo_urls(html: str, base: str) -> list[str]:
     """Logo candidates on a company homepage: JSON-LD logo, header <img> named logo, SVG favicon."""
     out: list[str] = []
@@ -610,7 +614,7 @@ def site_logo_urls(html: str, base: str) -> list[str]:
         late = [a.get(k, "") for k in ("src", "data-src", "data-lazy-src", "data-original")]
         src = next((u for u in late if u and not u.startswith("data:")), "")
         blob = " ".join([*(a.get(k, "") for k in ("class", "id", "alt")), src]).lower()
-        if "logo" in blob and src and not src.startswith("data:"):
+        if "logo" in blob and src and not src.startswith("data:") and not _OTHERS_LOGO.search(blob):
             out.append(src)
     for tag in _LINK.findall(html):
         a = _attrs(tag)
@@ -651,7 +655,7 @@ def usable_logo(data: bytes, content_type: str, url: str) -> bytes | None:
         logo = prepare_logo(data)
     except Exception:  # noqa: BLE001 - any bad candidate is just skipped
         return None
-    from PIL import Image
+    from PIL import Image, ImageChops
 
     img = Image.open(io.BytesIO(logo)).convert("RGBA")
     white = Image.new("RGBA", img.size, (255, 255, 255, 255))
@@ -661,6 +665,14 @@ def usable_logo(data: bytes, content_type: str, url: str) -> bytes | None:
         isinstance(darkest, int | float) and darkest > 225
     ):  # a white logo for dark headers would vanish in the white box
         return None
+    alpha = img.getchannel("A")
+    solid = alpha.point(lambda a: 255 if a > 200 else 0)
+    light = gray.point(lambda v: 255 if v > 235 else 0)
+    drawn = solid.histogram()[255]
+    if drawn < 0.8 * img.width * img.height and drawn:  # transparent: white parts vanish in the white box
+        lost = ImageChops.darker(solid, light).histogram()[255]
+        if lost > 0.3 * drawn:  # Scene Cinemas' site has its name in white beside a green mark
+            return None
     return logo
 
 
@@ -778,15 +790,19 @@ def found_logos(
     («McCann MENA») is also looked up by the company's own name, whose logo it carries."""
     if (known := library.find(name, domain)) is not None:
         yield known
+    names = [name, _REGION.sub("", name)] if name else []
+    for n in dict.fromkeys(names):
+        if (arab := wasmenia_logo(n, http)) is not None:
+            yield arab
     # An app icon or a small round badge is only used when nothing better is found: in the logo box the mark
     # inside it is tiny (VML and X, 27 Dec 2026: «شعارهم صغير مرة»، «لا تحط الشعار بخلفية»).
     badges: list[bytes] = []
-    if domain and (site := site_logo(domain, http)) is not None:
-        if is_badge(site):
-            badges.append(site)
-        else:
-            yield site
-    names = [name, _REGION.sub("", name)] if name else []
+    if domain:
+        for site in islice(site_logos(domain, http), 2):
+            if is_badge(site):
+                badges.append(site)
+            else:
+                yield site
     for n in dict.fromkeys(names):
         if n != name and (known := library.find(n, None)) is not None:
             yield known
@@ -797,12 +813,102 @@ def found_logos(
             yield wiki
         if (wiki := wikidata_logo(n, http)) is not None:
             yield wiki
+        if domain and n == name:
+            for shown in rendered_logos(n, domain, http):
+                if is_badge(shown):
+                    badges.append(shown)
+                else:
+                    yield shown
         if (commons := commons_logo(n, http)) is not None:
             yield commons
+    # A member agency carries its network's name and logo («Impact BBDO», «FP7 McCann»): 29 Dec 2026.
+    words = (name or "").split()
+    for w in dict.fromkeys([words[-1], words[0]] if len(words) > 1 else []):
+        if len(w) > 3 and (network := library.find(w, None)) is not None:
+            yield network
     yield from badges
     for n in dict.fromkeys(names):
         if (app := app_store_logo(n, http)) is not None:
             yield app
+
+
+_CLUB = re.compile(r"\b(?:club|fc|sc|sfc)\b|(?<!\w)نادي(?!\w)", re.I)
+WASMENIA = "https://strapi.wasmenia.com"
+# Words that say what a company is, not which one: «Al Rajhi Bank» and «alrajhi bank» are the same.
+_KIND_WORDS = re.compile(
+    r"\b(?:bank|banking|company|co|corporation|corp|inc|ltd|llc|group|holding|club|fc|sc|sfc|ksa"
+    r"|saudi arabia)\b"
+    r"|(?<!\w)(?:شركة|مصرف|بنك|مجموعة|نادي|القابضة|السعودية)(?!\w)",
+    re.I,
+)
+
+
+# Too common in names to search for: «Ministry» fills the first page with other ministries (29 Dec 2026).
+_BODY_WORDS = re.compile(
+    r"\b(?:ministry|authority|commission|council|national|general|royal|center|centre|development|saudi)\b"
+    r"|(?<!\w)(?:وزارة|الوزارة|هيئة|الهيئة|مركز|المركز|مجلس|العامة|الوطني|الوطنية|الملكية)(?!\w)",
+    re.I,
+)
+
+
+def _company_key(name: str) -> str:
+    # «Ministry of Sport» and «Ministry of Sports» are the same, as are «and» and «&».
+    name = re.sub(r"(?<=[a-z]{4})s\b|\b(?:and|of|the)\b", "", name.lower())
+    key = _logo_key(_KIND_WORDS.sub(" ", name)) or _logo_key(name)
+    return re.sub(r"^(?:al(?=\w{4})|ال(?=\w{3}))", "", re.sub("[أإآ]", "ا", key))
+
+
+def wasmenia_logo(name: str, http: httpx.Client) -> bytes | None:
+    """The company's current logo from wasmenia.com (Razan, 28 Dec 2026: "a wide library for almost all the
+    logos it will need"): about 4,100 Saudi and Arab logos as vector files, each marked current or old. Only
+    an exact name counts, and a logo marked old («قديم») is never used. The file is shown as it is."""
+    words = re.findall(r"[^\W_]+", _KIND_WORDS.sub(" ", name)) or re.findall(r"[^\W_]+", name)
+    if not words:
+        return None
+    telling = [w for w in words if not _BODY_WORDS.fullmatch(w)] or words
+    term = re.sub(r"^(?:al(?=\w{4})|ال(?=\w{3}))", "", max(telling, key=len), flags=re.I)
+    try:
+        resp = http.get(
+            f"{WASMENIA}/api/logos",
+            params={
+                "pagination[pageSize]": 50,
+                "populate": "logo",
+                "filters[$or][0][title][$containsi]": term,
+                "filters[$or][1][engtitle][$containsi]": term,
+            },
+            headers=WIKI_HEADERS,
+        )
+        entries = resp.json().get("data") or [] if resp.status_code == 200 else []
+    except (httpx.HTTPError, ValueError):
+        return None
+    wanted, club = _company_key(name), bool(_CLUB.search(name))  # Diriyah Company is not Al Diriyah Club
+    same = [
+        e
+        for e in entries
+        if e.get("type") != "قديم"
+        and wanted in {_company_key(str(e.get(k) or "")) for k in ("title", "engtitle")}
+        and (club or not _CLUB.search(f"{e.get('title')} {e.get('engtitle')}"))
+    ]
+    exact = _logo_key(name)
+
+    def rank(e: dict[str, Any]) -> tuple[bool, bool, str]:
+        whole = exact in {_logo_key(str(e.get(k) or "")) for k in ("title", "engtitle")}
+        return whole, e.get("type") == "جديد", str(e.get("createdAt") or "")
+
+    same.sort(key=rank, reverse=True)
+    for e in same[:3]:
+        file = e.get("logo") or {}
+        url = urljoin(WASMENIA, str(file.get("url") or ""))
+        try:
+            got = http.get(url, headers=WIKI_HEADERS)
+        except httpx.HTTPError:
+            continue
+        if got.status_code == 200 and (
+            logo := usable_logo(got.content, got.headers.get("content-type", ""), url)
+        ):
+            log.info("snap.agent.wasmenia_logo", name=name, slug=e.get("slug"))
+            return logo
+    return None
 
 
 def logo_for(name: str | None, domain: str | None, library: LogoLibrary, http: httpx.Client) -> bytes | None:
@@ -834,26 +940,118 @@ def inline_logos(html: str) -> list[bytes]:
     return out[:3]
 
 
+def _home(domain: str) -> str:
+    return f"https://{domain.removeprefix('https://').removeprefix('http://').strip('/')}"
+
+
 def site_logo(domain: str, http: httpx.Client) -> bytes | None:
-    home = f"https://{domain.removeprefix('https://').removeprefix('http://').strip('/')}"
+    return next(site_logos(domain, http), None)
+
+
+def site_logos(domain: str, http: httpx.Client) -> Iterator[bytes]:
+    """The logos on a company's homepage, likeliest first: the first one can be someone else's."""
     try:
-        page = http.get(home, headers=BROWSER_HEADERS)
+        page = http.get(_home(domain), headers=BROWSER_HEADERS)
         page.raise_for_status()
     except httpx.HTTPError:
-        return None
+        return
     for u in site_logo_urls(page.text, str(page.url))[:8]:
         try:
             resp = http.get(u, headers=BROWSER_HEADERS)
             if resp.status_code == 200 and (
                 logo := usable_logo(resp.content, resp.headers.get("content-type", ""), u)
             ):
-                return logo
+                yield logo
         except httpx.HTTPError:
             continue
     for svg in inline_logos(page.text):
         if (logo := usable_logo(svg, "image/svg+xml", "")) is not None:
-            return logo
-    return None
+            yield logo
+
+
+# Runs in the page: its likely logos, best first. A drawing takes the colours the page gives it.
+_FIND_LOGOS = """(brand) => {
+  const home = new Set([location.origin, location.origin + '/', location.href]);
+  const found = [];
+  for (const el of document.querySelectorAll('img, svg')) {
+    if (el.parentElement && el.parentElement.closest('svg')) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 24 || r.height < 12 || r.top > 900) continue;
+    const link = el.closest('a');
+    const text = [el, el.parentElement, link].filter(Boolean).map(e => [e.id, e.getAttribute('class'),
+      e.getAttribute('alt'), e.getAttribute('aria-label'), e.getAttribute('title'), e.getAttribute('src')]
+      .join(' ')).join(' ').toLowerCase();
+    if (/award|client|partner|sponsor/.test(text)) continue;
+    let score = 0;
+    if (text.includes('logo')) score += 3;
+    if (brand && text.replace(/[^a-z0-9]/g, '').includes(brand)) score += 2;
+    if (link && home.has(link.href)) score += 3;
+    if (el.closest('h1')) score += 2;
+    if (el.closest('header, nav')) score += 1;
+    if (r.width / r.height > 1.5) score += 1;
+    if (el.tagName === 'svg' && r.width > 100 && r.width / r.height > 1.5) score += 2;  // a drawn name
+    if (score < 3) continue;
+    if (el.tagName === 'IMG') { found.push([score, 'url', el.currentSrc || el.src]); continue; }
+    if (el.querySelector('use')) continue;
+    // A name drawn in the text's own colour («currentColor») is white on a dark page and black on paper.
+    for (const e of [el, ...el.querySelectorAll('*')]) {
+      e.style.setProperty('transition', 'none', 'important');
+      e.style.setProperty('color', '#000', 'important');
+    }
+    const copy = el.cloneNode(true);
+    const from = [el, ...el.querySelectorAll('*')], to = [copy, ...copy.querySelectorAll('*')];
+    from.forEach((e, i) => { const s = getComputedStyle(e);
+      for (const k of ['fill', 'stroke', 'stroke-width', 'fill-rule'])
+        to[i].style.setProperty(k, s.getPropertyValue(k));
+      for (const k of ['opacity', 'transform', 'translate']) to[i].style.removeProperty(k); });  // animations
+    if (!copy.getAttribute('viewBox')) copy.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
+    copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    found.push([score, 'svg', copy.outerHTML]);
+  }
+  return found.sort((a, b) => b[0] - a[0]).slice(0, 4).map(f => [f[1], f[2]]);
+}"""
+
+
+def rendered_logos(name: str, domain: str, http: httpx.Client) -> Iterator[bytes]:
+    """The logo at the top of the company's homepage as a browser shows it: many new sites draw it with a
+    script or colour it with CSS, so it is not in the page's source («McCann», 28 Dec 2026)."""
+    from playwright.sync_api import Error, sync_playwright
+
+    got: list[list[str]] = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                executable_path=os.environ.get("CHROMIUM_EXECUTABLE") or None, args=list(LEAN_CHROMIUM_ARGS)
+            )
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 900})
+                page.route(
+                    "**/*",
+                    lambda r: r.abort() if r.request.resource_type in ("media", "font") else r.continue_(),
+                )
+                page.goto(_home(domain), wait_until="domcontentloaded", timeout=20_000)
+                page.wait_for_timeout(2500)
+                got = page.evaluate(_FIND_LOGOS, re.sub(r"[^a-z0-9]", "", name.lower()))
+            finally:
+                browser.close()
+    except Error as exc:
+        log.info("snap.agent.rendered_logo_failed", domain=domain, error=str(exc)[:120])
+        return
+    log.info("snap.agent.rendered_logos", domain=domain, found=len(got))
+    for kind, value in got:
+        if kind == "svg":
+            logo = usable_logo(value.encode(), "image/svg+xml", "")
+        elif value.startswith("https://"):
+            try:
+                resp = http.get(value, headers=BROWSER_HEADERS)
+            except httpx.HTTPError:
+                continue
+            kind_of = resp.headers.get("content-type", "")
+            logo = usable_logo(resp.content, kind_of, value) if resp.status_code == 200 else None
+        else:
+            continue
+        if logo is not None:
+            yield logo
 
 
 def wikipedia_titles(name: str, http: httpx.Client) -> list[str]:
@@ -878,7 +1076,7 @@ def wikidata_logo(name: str, http: httpx.Client) -> bytes | None:
     try:
         resp = wiki_get(
             http, api,
-            {"action": "wbsearchentities", "search": name, "language": lang, "limit": 3, "format": "json"},
+            {"action": "wbsearchentities", "search": name, "language": lang, "limit": 10, "format": "json"},
         )  # fmt: skip
         ids = [str(h["id"]) for h in resp.json().get("search", [])] if resp.status_code == 200 else []
         if not ids:
@@ -984,7 +1182,8 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story
         f" The name comes from a news story, Saudi Arabia first: «{story}». Say yes only for the "
         "logo of the body in that story, not of another one with a similar name or in another country. Any "
         "current version of it is right: Arabic or English, the symbol alone, with a tagline, in one colour, "
-        "or the parent brand's logo for its regional office."
+        "the parent brand's logo for its regional office, or an agency network's logo for a member agency "
+        "that has the network's name in its own (BBDO's for Impact BBDO)."
         if story
         else ""
     )
@@ -1011,7 +1210,7 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story
     return check.is_the_logo
 
 
-MAX_LOGO_CHECKS = 6  # each costs one small Claude call
+MAX_LOGO_CHECKS = 8  # each costs one small Claude call
 
 
 def checked_logo(

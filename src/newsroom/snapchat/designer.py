@@ -346,7 +346,8 @@ class Designer:
                 "things that stand for the topic and that free photo libraries surely have in high quality: "
                 "a payment terminal for a payments story, a football stadium for a club, the Riyadh "
                 "skyline for a Saudi authority, a laptop for software. Short, plain English searches of 1 to "
-                "3 words, no brand or company names, and scenes that have an English Wikipedia article."
+                "3 words, no brand or company names, and scenes that have an English Wikipedia article. "
+                "Prefer a scene in use today (gamers at their computers) to an object (a game controller)."
             )
         elif rejected:
             why = "\n".join(f"- {r}" for r in rejected[-16:])
@@ -404,6 +405,8 @@ class Designer:
             "building wider than the crop is cut (rule 18), so rank first the pictures it fits in. "
             "The Holy Mosques and the Kaaba never illustrate a commercial story (rule 15), and a painting, "
             "an old photo or a place in another country never illustrates a Saudi story of today. "
+            "The same goes for an outdated or museum object (a 1980s game console or phone), and a lone "
+            "object cut out on white comes after any real scene with people or a place in use. "
             "A well-known building never stands for a different one (Diriyah's At-Turaif for someone's own "
             "museum): readers would take it for the place in the story. "
             "Prefer the link's own pictures when they work (rule 6). Sharpness matters (rule 17): of two "
@@ -517,7 +520,9 @@ class Designer:
                     small = Candidate(v, resp.content, None, own)
         return small if small_ok else None
 
-    def search_urls(self, brief: Brief, plan: PicturePlan) -> list[str]:
+    def search_urls(
+        self, brief: Brief, plan: PicturePlan, web: bool = False, last: bool = False
+    ) -> list[str]:
         """Picture links from the web for the plan's searches, taken in turn so each search gets a say."""
         from newsroom.snapchat.suggest import (
             commons_photo_urls,
@@ -525,6 +530,7 @@ class Designer:
             named_photo_urls,
             pexels_photo_urls,
             spa_photo_urls,
+            web_photo_urls,
             wikipedia_photo_urls,
         )
 
@@ -552,6 +558,20 @@ class Designer:
         # The company's or authority's own site: official, large and free of other outlets' logos.
         lists.append(ag.site_photo_urls(brief.domain, self.http)[:4])
         turns = [u for group in zip_longest(*lists) for u in group if u]
+        if web:  # the whole web, first: half of what is compared comes from it
+            seen_as = brief.wish or plan.must_show or topic
+            pages = web_photo_urls(
+                f"{seen_as}. Ideas: {'; '.join([*queries, *plan.scenes[:2]])}",
+                f"{brief.headline}. {brief.caption}", self.llm, self.session, self.http, brief.own_urls,
+            )  # fmt: skip
+            turns = [u for pair in zip_longest(pages, turns) for u in pair if u]
+        if last:  # half from the free libraries, for several simple things: the news about «IMAX screen» was
+            # film stills and other sites' logos. Not only them: Mobily's one good photo came from the news.
+            names = list(dict.fromkeys(n.strip() for n in [*plan.scenes, *plan.searches] if n.strip()))[:4]
+            libraries = (wikipedia_photo_urls, commons_photo_urls, pexels_photo_urls)
+            free = [library(n, self.http)[:6] for n in names for library in libraries]
+            clean = [u for group in zip_longest(*free) for u in group if u]
+            turns = [u for pair in zip_longest(turns, clean) for u in pair if u]
         if topic not in queries:  # any picture related to the topic beats none (rule 7)
             turns += more_photo_urls(topic, self.http, brief.own_urls)
         return list(dict.fromkeys(turns))
@@ -589,6 +609,7 @@ class Designer:
         rejected: list[str] = []
         queue, good = self.compare(brief, plan, own, rejected)
         rounds, seen = 0, set[str]()
+        web_round = 1 if brief.wish else 2  # the team asked for a picture: the whole web at once
         spare: Designed | None = None
         near: Designed | None = None  # good, but not quite what the team asked to see
 
@@ -604,7 +625,11 @@ class Designer:
                 log.info("snap.design.replanned", headline=brief.headline[:80], searches=plan.searches,
                          scenes=plan.scenes)  # fmt: skip
             kept = [c for c, _ in rest][: self.limits.max_candidates // 2]
-            urls = [u for u in self.search_urls(brief, plan) if u not in seen]
+            urls = [
+                u
+                for u in self.search_urls(brief, plan, web=rounds == web_round, last=rounds == 3)
+                if u not in seen
+            ]
             found = self.gather(
                 urls, own=False, upscale=self.max_upscale, small_ok=False, brief=brief,
                 have=[*kept, *(c for c in own if c not in kept)][: self.limits.max_candidates // 2],
