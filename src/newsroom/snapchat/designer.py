@@ -163,6 +163,11 @@ class PicturePlan(BaseModel):
 class Look(BaseModel):
     n: int = Field(description="The picture's number.")
     usable: bool = Field(description="True when it can be published under every rule, with the right crop.")
+    shows_subject: bool = Field(
+        default=False,
+        description="True when it shows the very thing the news is about: the product launched, the building "
+        "or project, the person, the event. False for a general or merely related picture.",
+    )
     problem: str = Field(default="", description="If not usable: the rule number and why, in a few words.")
     frame: Literal["crop", "whole"] = Field(
         default="crop",
@@ -453,9 +458,17 @@ class Designer:
             good_enough=got.best_is_good_enough,
             problems=[f"{look.n}: {look.problem[:60]}" for look in got.looks if not look.usable],
         )
-        # Stable: her ranking, blurry ones last. A soft one keeps its place: Amazon's Doctor Doom speaker
-        # lost to a sharper picture of an ordinary one in the trial of 29 Dec 2026.
-        queue.sort(key=lambda q: q[0].blurry)
+        sharp_subject = any(look.shows_subject and not c.soft for c, look in queue)
+
+        def later(q: tuple[Candidate, Look]) -> int:
+            """0 keeps the art director's ranking; the soft go after the sharp, the blurry last. But a soft
+            picture of the news itself only makes way for a sharp one of it: Amazon's Doctor Doom speaker
+            lost to a sharper picture of an ordinary one in the trial of 29 Dec 2026."""
+            if q[0].blurry:
+                return 2
+            return int(q[0].soft and (sharp_subject or not q[1].shows_subject))
+
+        queue.sort(key=later)
         return queue, got.best_is_good_enough and bool(queue) and not queue[0][0].soft
 
     def review(

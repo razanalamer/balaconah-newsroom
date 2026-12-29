@@ -383,7 +383,21 @@ def test_a_small_enlarged_picture_sends_the_agent_looking_for_a_sharper_one(sear
     out = designer(llm).design(brief(own_urls=["https://own/soft.jpg"], own_upscale=4.0))
     first = str(llm.asked(dz.Comparison)[0]["user"])
     assert "1000x700" not in first and "enlarged 1.6 times" in first
-    assert searches and out.photo_url == "https://own/soft.jpg"  # still the ranked one when it is only soft
+    assert searches and out.photo_url == "https://web/3.jpg"  # neither shows the news itself: the sharp one
+
+    def subject(numbers: set[int]) -> Director:
+        def compare(kw: dict[str, Any]) -> dz.Comparison:
+            ns = list(range(1, shown(kw["user"]) + 1))
+            looks = [dz.Look(n=n, usable=True, shows_subject=n in numbers) for n in ns]
+            return dz.Comparison(looks=looks, ranking=ns, best_is_good_enough=True)
+
+        return Director(Comparison=compare)
+
+    soft = brief(own_urls=["https://own/soft.jpg"], own_upscale=4.0)
+    assert designer(subject({1})).design(soft).photo_url == "https://own/soft.jpg"  # the product itself stays
+    assert (
+        designer(subject({1, 2})).design(soft).photo_url == "https://web/3.jpg"
+    )  # both show it: the sharp one
     PICTURES["https://own/tiny.jpg"] = photo(RED, 500, 500, stripes=6)
     out = designer(Director()).design(brief(own_urls=["https://own/tiny.jpg"], own_upscale=4.0))
     assert out.photo_url == "https://web/3.jpg"  # a very soft one comes after every sharp one
