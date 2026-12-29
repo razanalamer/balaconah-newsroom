@@ -723,3 +723,11 @@ def test_logos_take_the_place_of_the_photo_and_a_sent_logo_is_used() -> None:
     mine = one_logo((20, 160, 20, 255))
     out = rv.revise_post(None, load_config(), ag.AgentOpts(), d, r, "هذا الشعار", attached=[mine])  # type: ignore[arg-type]
     assert out.done
+
+
+def test_better_quality_is_never_claimed_over_a_small_file() -> None:
+    """28 Dec 2026: «حسن جودة الصورة خلها اوضح» got a ✅ over the same small picture."""
+    small = jpeg(700, 500, (120, 30, 30))
+    out = revise(PLAN.model_copy(), row(), "حسن جودة الصورة خلها اوضح", attached=[small])
+    assert not out.done and out.reply == rv.NOTE_SOFT_PICTURE
+    assert revise(PLAN.model_copy(), row(), "استخدم هذي", attached=[small]).done  # nobody asked about it
