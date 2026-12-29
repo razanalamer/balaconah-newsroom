@@ -446,6 +446,32 @@ def test_a_soft_picture_is_used_only_after_looking_for_a_sharper_one(searches: l
     assert len(searches) >= 2 and out.photo_url == "https://own/soft.jpg" and not out.note
 
 
+def test_a_dull_picture_makes_way_for_an_attractive_one(searches: list[str]) -> None:
+    """29 Dec 2026, on a cardboard box at a film festival: «صورة خبر مهرجان أفق مثيرة للشفقة»."""
+
+    def calls_dull(n_dull: set[bytes]) -> Director:
+        def compare(kw: dict[str, Any]) -> dz.Comparison:
+            ns = list(range(1, shown(kw["user"]) + 1))
+            only_own = len(ns) == 1 and len(searches) == 0
+            looks = [
+                dz.Look(n=n, usable=True, shows_subject=n == 1, dull=n == 1 or bool(n_dull) or only_own)
+                for n in ns
+            ]
+            return dz.Comparison(looks=looks, ranking=ns, best_is_good_enough=True)
+
+        return Director(Comparison=compare)
+
+    own = brief(own_urls=["https://own/1.jpg"])
+    out = designer(calls_dull(set())).design(own)
+    assert searches and out.photo_url == "https://web/3.jpg" and not out.note
+    searches.clear()
+    out = designer(calls_dull({b"all"})).design(own)  # nothing better anywhere: still a photo, not a card
+    assert searches and out.photo_url == "https://own/1.jpg" and not out.note
+    searches.clear()
+    wish = brief(own_urls=["https://own/1.jpg"], wish="the box", search="box")
+    assert designer(calls_dull({b"all"})).design(wish).photo_url == "https://own/1.jpg"
+
+
 def test_a_sharper_copy_of_the_teams_picture_is_found(searches: list[str]) -> None:
     PICTURES["https://web/3.jpg"] = scene(4)
     try:
