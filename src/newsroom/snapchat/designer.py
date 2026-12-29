@@ -668,6 +668,7 @@ class Designer:
         web_round = 1 if brief.wish else 2  # the team asked for a picture: the whole web at once
         spare: Designed | None = None
         near: Designed | None = None  # good, but not quite what the team asked to see
+        passable: Designed | None = None  # a little soft, yet better than a logo on a card
         softer: tuple[Candidate, Designed] | None = None  # right in all but its sharpness
 
         def search(rest: Queue) -> Queue:
@@ -732,6 +733,8 @@ class Designer:
                     )
                     continue
                 spare = spare or approved  # breaks no rule, yet the art director wants a better one
+            if broken == ["poor_quality"] and not cand.blurry:
+                passable = passable or Designed(photo, cand.url, logo, "", attempts)
             if broken == ["misses_wish"]:
                 near = near or Designed(photo, cand.url, logo, NOTE_NEAREST, attempts)
             rejected.append(review.reason)
@@ -752,6 +755,8 @@ class Designer:
             return replace(spare, attempts=attempts)
         if near is not None:  # better than answering that nothing could be done (27 Dec 2026)
             return replace(near, attempts=attempts)
+        if passable is not None:
+            return replace(passable, attempts=attempts)
         return self.fallback(replace(brief, logo=logo), plan, attempts)
 
     def design_poster(self, brief: Brief) -> Designed | None:
