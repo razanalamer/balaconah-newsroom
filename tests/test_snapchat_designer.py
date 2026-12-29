@@ -383,7 +383,7 @@ def test_a_small_enlarged_picture_sends_the_agent_looking_for_a_sharper_one(sear
     out = designer(llm).design(brief(own_urls=["https://own/soft.jpg"], own_upscale=4.0))
     first = str(llm.asked(dz.Comparison)[0]["user"])
     assert "1000x700" not in first and "enlarged 1.6 times" in first
-    assert searches and out.photo_url == "https://web/3.jpg"  # a sharp one goes first (29 Dec 2026)
+    assert searches and out.photo_url == "https://own/soft.jpg"  # still the ranked one when it is only soft
     PICTURES["https://own/tiny.jpg"] = photo(RED, 500, 500, stripes=6)
     out = designer(Director()).design(brief(own_urls=["https://own/tiny.jpg"], own_upscale=4.0))
     assert out.photo_url == "https://web/3.jpg"  # a very soft one comes after every sharp one

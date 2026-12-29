@@ -427,7 +427,9 @@ class Designer:
             "A well-known building never stands for a different one (Diriyah's At-Turaif for someone's own "
             "museum): readers would take it for the place in the story. "
             "Prefer the link's own pictures when they work (rule 6). Sharpness matters (rule 17): of two "
-            "pictures that suit the story equally, the soft one always comes after the sharp one. "
+            "pictures that suit the story equally, the soft one always comes after the sharp one. But a soft "
+            "picture of the very thing the news is about (the product launched, the building, the person) "
+            "stays ahead of a sharper general one. "
             "Rank the usable ones, best first."
         )
         try:
@@ -451,8 +453,9 @@ class Designer:
             good_enough=got.best_is_good_enough,
             problems=[f"{look.n}: {look.problem[:60]}" for look in got.looks if not look.usable],
         )
-        # Stable: the art director's ranking, with the soft pictures after the sharp ones.
-        queue.sort(key=lambda q: q[0].blurry + q[0].soft)
+        # Stable: her ranking, blurry ones last. A soft one keeps its place: Amazon's Doctor Doom speaker
+        # lost to a sharper picture of an ordinary one in the trial of 29 Dec 2026.
+        queue.sort(key=lambda q: q[0].blurry)
         return queue, got.best_is_good_enough and bool(queue) and not queue[0][0].soft
 
     def review(
@@ -668,7 +671,7 @@ class Designer:
         web_round = 1 if brief.wish else 2  # the team asked for a picture: the whole web at once
         spare: Designed | None = None
         near: Designed | None = None  # good, but not quite what the team asked to see
-        softer: tuple[Candidate, Designed] | None = None  # right in all but its sharpness
+        softer: tuple[Candidate, Designed, Look] | None = None  # right in all but its sharpness
 
         def search(rest: Queue) -> Queue:
             """Round 1: the plan's searches. Round 2, only when nothing of round 1 could be published: a new
@@ -701,10 +704,12 @@ class Designer:
         lowered: dict[str, bytes] = {}
         while attempts < self.limits.max_attempts:
             while not queue and rounds < MAX_ROUNDS:
-                queue = search([])
+                queue = search([(softer[0], softer[2])] if softer else [])
             if not queue:
                 break
             cand, look = queue.pop(0)
+            if softer is not None and cand is softer[0]:
+                break  # nothing sharper suits the story better
             if softer is not None and cand.detail < softer[0].detail * BETTER:
                 continue  # only a sharper picture can take its place
             photo = lowered.pop(cand.url, None) or self.compose(brief, plan, cand, look)
@@ -726,7 +731,10 @@ class Designer:
                 if review.fix != "other_picture":
                     if not cand.soft or rounds >= (MAX_ROUNDS if cand.blurry else MAX_ROUNDS - 1):
                         return approved
-                    softer = (cand, approved)  # kept, while a sharper one is looked for (29 Dec 2026)
+                    softer, queue = (
+                        (cand, approved, look),
+                        [],
+                    )  # kept, while a sharper one is looked for (29 Dec 2026)
                     rejected.append(
                         "Right for the story, but soft: find a sharper picture of the same thing."
                     )
