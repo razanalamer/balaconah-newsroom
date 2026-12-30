@@ -49,7 +49,8 @@ Work in this order:
    - DIRECT: never "not X, but Y" («ليس … بل»، «لم … بل»، «ليس مجرد … وإنما»): state the news itself.
    - SHORT: about 5 to 9 words, light grammar.
    - TRUE: nothing that the source does not say, and no exaggeration to make it catchier. A request is not a
-     decision, a plan is not a launch, "some matches" is not "all matches".
+     decision, a plan is not a launch, "some matches" is not "all matches". The company is the one the story
+     names or, for a brand's own post, the account that posted it: when the draft names another, correct it.
    A label that only names the topic («3 أجيال من عائلة … في تجارة …») is not a headline: something happens in
    a headline, or it moves from here to there.
    Compare it with the draft: when the draft is already clearer or catchier, keep the draft's words.

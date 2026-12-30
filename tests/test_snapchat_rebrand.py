@@ -8,7 +8,15 @@ import pytest
 from PIL import Image, ImageDraw
 
 from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP
-from newsroom.snapchat.rebrand import BG, RebrandError, RebrandLayout, from_images, split_logos, trim_panels
+from newsroom.snapchat.rebrand import (
+    BG,
+    RebrandError,
+    RebrandLayout,
+    from_images,
+    split_logos,
+    template,
+    trim_panels,
+)
 
 
 def picture(stacked: bool) -> bytes:
@@ -124,3 +132,27 @@ def test_a_before_and_after_card_is_read_by_its_boxes() -> None:
     column = [made.getpixel((made.width // 2, y)) for y in range(made.height)]
     red = [y for y, c in enumerate(column) if c[0] > 150 > c[1]]
     assert red and max(red) < made.height // 2 + 150  # old on top
+
+
+def test_a_dark_logo_ground_fills_its_whole_half() -> None:
+    """Razan, 30 Dec 2026, «مفارش العييري»: no boxes and no white at the edges when the grounds are dark."""
+    navy, blue = (45, 55, 110), (35, 65, 155)
+    old = Image.new("RGB", (400, 250), navy)
+    ImageDraw.Draw(old).rectangle((15, 15, 385, 235), fill=(255, 255, 255))
+    new = Image.new("RGB", (800, 190), blue)
+    ImageDraw.Draw(new).rectangle((30, 30, 770, 160), fill=(255, 255, 255))
+    light = Image.new("RGB", (400, 250), (255, 255, 255))
+    ImageDraw.Draw(light).rectangle((15, 15, 385, 235), fill=(200, 20, 20))
+
+    def corners(a: Image.Image, b: Image.Image) -> list[tuple[int, int, int]]:
+        made = Image.open(io.BytesIO(template(a, b))).convert("RGB")
+        w, h = made.size
+        return [made.getpixel(at) for at in ((3, 3), (w - 4, 3), (3, h - 4), (w - 4, h - 4))]  # type: ignore[misc]
+
+    def near(c: tuple[int, int, int], want: tuple[int, int, int]) -> bool:
+        return max(abs(x - y) for x, y in zip(c, want, strict=True)) <= 4
+
+    both = corners(old, new)
+    assert all(near(c, navy) for c in both[:2]) and all(near(c, blue) for c in both[2:])
+    one = corners(light, new)  # only the logo that needs it brings its colour
+    assert all(near(c, BG) for c in one[:2]) and all(near(c, blue) for c in one[2:])
