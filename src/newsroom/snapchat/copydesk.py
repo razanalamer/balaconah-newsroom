@@ -46,6 +46,9 @@ Work in this order:
      chains of nouns («صفقة … لكأس العالم»), no «ضمن»، «في إطار»، «بهدف»، no metaphor the reader must decode.
    - LIGHT FORMAL ARABIC (فصحى خفيفة): the simple, correct Arabic of a good news app. No dialect, and no
      attempt to sound local: it reads as fake. The pull comes from the story, never from slang.
+   - SPELLING: a foreign name or word written in Arabic takes «ق» for the hard "g", as Saudis say it: «قوقل»،
+     «لامبورقيني»، «هامبرقر», never «غ» or «ج». Words Arabic really says with «غ» stay («البرتغال»).
+   - SAUDI EAR: no word with a bad slang meaning in Saudi Arabia. A tractor is «حراثة», never «جرار».
    - DIRECT: never "not X, but Y" («ليس … بل»، «لم … بل»، «ليس مجرد … وإنما»): state the news itself.
    - SHORT: about 5 to 9 words, light grammar.
    - TRUE: nothing that the source does not say, and no exaggeration to make it catchier. A request is not a
@@ -99,6 +102,43 @@ _DIALECT = re.compile(
 
 # «بل» and the same "not X, but Y" turn with «وإنما» (Razan, 27 Dec 2026: never use it).
 _NOT_BUT = re.compile(r"(?<!\w)(?:بل|وإنما)(?!\w)")
+
+
+# Razan, 30 Dec 2026 (Balaconah's editorial guide): the hard "g" of foreign names is «ق», as Saudis say it.
+# The usual ones are put right in code; the prompt covers the rest.
+_HARD_G = {
+    "غوغل": "قوقل",
+    "جوجل": "قوقل",
+    "لامبورغيني": "لامبورقيني",
+    "لامبورجيني": "لامبورقيني",
+    "هامبرغر": "هامبرقر",
+    "هامبورغر": "هامبرقر",
+    "همبرغر": "همبرقر",
+    "برغر": "برقر",
+    "بورغر": "برقر",
+    "غوتشي": "قوتشي",
+    "غابانا": "قابانا",
+    "إنستغرام": "إنستقرام",
+    "انستغرام": "انستقرام",
+    "إنستجرام": "إنستقرام",
+    "تيليغرام": "تيليقرام",
+    "تلغرام": "تلقرام",
+}
+_PREFIX = r"(?<!\w)([وف]?(?:[بك]?ال|لل|[بكل])?)"
+_HARD_G_WORD = re.compile(rf"{_PREFIX}({'|'.join(_HARD_G)})(?!\w)")
+
+# «جرار» has a bad slang meaning for Saudis (Razan, 30 Dec 2026): a tractor is «حراثة».
+_BAD_SLANG = re.compile(rf"{_PREFIX}(جرار(?:ات|ين|ان)?)(?!\w)")
+
+
+def saudi_spelling(text: str) -> str:
+    """«غوغل» and «لامبورغيني» as Balaconah writes them: «قوقل», «لامبورقيني», also inside «»."""
+    return _HARD_G_WORD.sub(lambda m: m.group(1) + _HARD_G[m.group(2)], text)
+
+
+def bad_slang_words(text: str) -> list[str]:
+    """Words that mean something bad in Saudi slang, wherever they stand."""
+    return [m.group(0) for m in _BAD_SLANG.finditer(re.sub(r"[\u064b-\u0652]", "", text))]
 
 
 def not_but_words(text: str) -> list[str]:
@@ -155,6 +195,10 @@ def sharpen(
             faults.append(f"It has dialect in it: {'، '.join(slang)}.")
         if turns := not_but_words(words):
             faults.append(f'It uses the "not X, but Y" style: {"، ".join(turns)}. Say the news directly.')
+        if slurs := bad_slang_words(words):
+            faults.append(
+                f"It uses {'، '.join(slurs)}, which has a bad slang meaning in Saudi Arabia: write «حراثة»."
+            )
         if faults:
             log.info("snap.copy.rewrite", faults=faults, headline=got.headline[:90])
             got = write(
@@ -164,10 +208,10 @@ def sharpen(
             )
     except LLMError as exc:  # the draft is publishable: never lose a post for its polish
         log.warning("snap.copy.failed", error=str(exc)[:200])
-        return headline, caption
-    new, line = got.headline.strip(), got.caption.strip()
+        return saudi_spelling(headline), saudi_spelling(caption)
+    new, line = saudi_spelling(got.headline.strip()), saudi_spelling(got.caption.strip())
     if not new or not line or len(new) > MAX_HEADLINE:
         log.info("snap.copy.kept_draft", headline=headline[:80], refused=new[:100])
-        return headline, caption
+        return saudi_spelling(headline), saudi_spelling(caption)
     log.info("snap.copy.sharpened", before=headline[:90], after=new, options=got.options[:4])
     return new, line

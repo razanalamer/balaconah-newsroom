@@ -696,11 +696,9 @@ def test_real_render_is_a_full_size_snap() -> None:
 
 
 def test_foreign_names_take_qaf_and_a_tractor_is_haratha() -> None:
-    bad = ["كان «فيروتشيو لامبورغيني» ميكانيكيًا", "بدأت «غوغل» في كراج", "وباع الهامبرغر", "صنع الجرارات"]
-    for line in bad:
-        assert st.banned_spellings(line), line
-        assert st.snap_problems(2, [line], CFG.limits), line
-    good = (
-        "«لامبورقيني» و«قوقل» والهامبرقر، والحراثات، وشركة الغاز، فرد عليه غاضبًا، على غرار ما رغب، كيلوغرام"
-    )
-    assert st.banned_spellings(good) == []
+    line = "كان «فيروتشيو لامبورغيني» *ميكانيكيًا*، قبل «غوغل»، ورد عليه غاضبًا"
+    assert st.clean_paragraphs([line]) == [
+        "كان «فيروتشيو لامبورقيني» *ميكانيكيًا*، قبل «قوقل»، ورد عليه غاضبًا"
+    ]
+    assert st.snap_problems(2, ["وصنع *الجرارات* الزراعية"], CFG.limits)
+    assert not st.snap_problems(2, ["وصنع *الحراثات* الزراعية"], CFG.limits)

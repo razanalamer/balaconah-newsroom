@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from newsroom.config import CONFIG_DIR
 from newsroom.db.models import SnapStory, SnapStorySnap, SnapStoryWeek
 from newsroom.llm import LLMProtocol, Research
-from newsroom.snapchat.copydesk import dialect_words, not_but_words
+from newsroom.snapchat.copydesk import bad_slang_words, dialect_words, not_but_words, saudi_spelling
 from newsroom.snapchat.design import clean_text
 
 log = structlog.get_logger()
@@ -244,10 +244,10 @@ def pool(session: Session, cfg: StoryConfig) -> list[SnapStory]:
 
 def _story(idea: Idea) -> SnapStory:
     return SnapStory(
-        brand=clean_text(idea.brand).strip("«» "),
+        brand=saudi_spelling(clean_text(idea.brand)).strip("«» "),
         brand_en=idea.brand_en.strip(),
         region=idea.region,
-        hook=clean_text(idea.hook).rstrip("."),
+        hook=saudi_spelling(clean_text(idea.hook)).rstrip("."),
         source_urls=list(idea.source_urls),
         status="idea",
         times_offered=0,
@@ -510,7 +510,7 @@ def tidy(text: StoryText, found: Research) -> StoryText:
 
 
 def clean_paragraphs(paragraphs: Sequence[str]) -> list[str]:
-    cleaned = (clean_text(p.replace("|", " ")) for p in paragraphs)
+    cleaned = (saudi_spelling(clean_text(p.replace("|", " "))) for p in paragraphs)
     # An asterisk without its pair would be printed as it is.
     return [p if p.count("*") % 2 == 0 else p.replace("*", "") for p in cleaned if p.strip("* ")]
 
@@ -533,19 +533,6 @@ def text_problems(text: StoryText, cfg: StoryConfig) -> list[str]:
     return out
 
 
-# The hard "g" of foreign names is «ق», never «غ»; «جرار» is bad slang (Razan, 30 Dec 2026). Only common
-# names are listed: many Arabic words have a real «غ», so the prompt covers the rest.
-_BANNED_SPELLING = re.compile(
-    r"\w*(?:غوغل|لامبورغ|هامبرغر|همبرغر|برغر|بورغر|فولكس ?فاغن"
-    r"|إنستغرام|انستغرام|تلغرام|تيليغرام|بلومبرغ|زوكربرغ)\w*|(?<!\w)(?:و|ف|ب|ل|لل|ال|وال|بال)?جرار(?:ات|ه|ها|اته|اتها)?(?!\w)"
-)
-
-
-def banned_spellings(text: str) -> list[str]:
-    """Words the editorial guide spells another way. Names in «» count too: that is where they stand."""
-    return [m.group(0) for m in _BANNED_SPELLING.finditer(text)]
-
-
 def snap_problems(n: int, paragraphs: Sequence[str], limits: StoryLimits) -> list[str]:
     out: list[str] = []
     whole = " ".join(plain(p) for p in paragraphs)
@@ -560,11 +547,8 @@ def snap_problems(n: int, paragraphs: Sequence[str], limits: StoryLimits) -> lis
         out.append(f"Snap {n} uses the banned word {words[0]}: say directly what happened.")
     if words := dialect_words(whole):
         out.append(f"Snap {n} has dialect: {', '.join(words)}.")
-    if words := banned_spellings(whole):
-        out.append(
-            f'Snap {n} writes {", ".join(words)}: the hard "g" is «ق» («لامبورقيني»، «قوقل»), and a tractor '
-            "is «حراثة»."
-        )
+    if words := bad_slang_words(whole):
+        out.append(f"Snap {n} uses {', '.join(words)}, bad slang for Saudis: a tractor is «حراثة».")
     for p in paragraphs:
         parts = p.split("*")
         for i in range(1, len(parts), 2):  # the orange phrases

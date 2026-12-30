@@ -77,6 +77,9 @@ naming: >-
   name when one is commonly used (e.g. «موبايلي», «نجم», «هيونداي»); keep the Latin spelling only
   for brands that write themselves that way (e.g. «stc», «FRWD»). Never write a vague description
   such as «شركة برمجيات» or «وكالة إعلانية» in place of a name.
+  A foreign name or word written in Arabic takes «ق» for the hard "g", as Saudis say it («قوقل»,
+  «لامبورقيني», «هامبرقر»), never «غ»; words Arabic itself says with «غ» stay («البرتغال»). Never use
+  «جرار», which has a bad slang meaning in Saudi Arabia: a tractor is «حراثة».
 out_of_scope:
   - news that only concerns Dubai/UAE or another non-Saudi market, with no Saudi brand, agency or market involved
   - general business news without a marketing/communication angle
