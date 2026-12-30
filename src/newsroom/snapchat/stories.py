@@ -357,6 +357,9 @@ COPY_RULES = """COPY RULES (Razan's; every one is standing)
   not «وأهدي له». A name that a reader may not know gets a word that explains it («طياره «جو غرانت»»).
 - Names of people and brands in «». Well-known international brands in English letters. «الخطوط السعودية»,
   never «السعودية» alone for the airline.
+- A foreign name or word written in Arabic takes «ق» for the hard "g", as Saudis say it, never «غ»:
+  «لامبورقيني», «قوقل», «هامبرقر» (Balaconah's editorial guide).
+- No word that means something bad in Saudi slang: a tractor is «حراثة», never «جرار».
 - Western digits (1974), and light grammar: «ترخيص أولي» over «ترخيصًا أوليًا», «لمدة طويلة» over
   «طويلًا». A brand's look is «الهوية», not «الشكل».
 - True to the source: no exaggeration, no guess, no invented quote, number or date."""
@@ -530,6 +533,19 @@ def text_problems(text: StoryText, cfg: StoryConfig) -> list[str]:
     return out
 
 
+# The hard "g" of foreign names is «ق», never «غ»; «جرار» is bad slang (Razan, 30 Dec 2026). Only common
+# names are listed: many Arabic words have a real «غ», so the prompt covers the rest.
+_BANNED_SPELLING = re.compile(
+    r"\w*(?:غوغل|لامبورغ|هامبرغر|همبرغر|برغر|بورغر|فولكس ?فاغن"
+    r"|إنستغرام|انستغرام|تلغرام|تيليغرام|بلومبرغ|زوكربرغ)\w*|(?<!\w)(?:و|ف|ب|ل|لل|ال|وال|بال)?جرار(?:ات|ه|ها|اته|اتها)?(?!\w)"
+)
+
+
+def banned_spellings(text: str) -> list[str]:
+    """Words the editorial guide spells another way. Names in «» count too: that is where they stand."""
+    return [m.group(0) for m in _BANNED_SPELLING.finditer(text)]
+
+
 def snap_problems(n: int, paragraphs: Sequence[str], limits: StoryLimits) -> list[str]:
     out: list[str] = []
     whole = " ".join(plain(p) for p in paragraphs)
@@ -544,6 +560,11 @@ def snap_problems(n: int, paragraphs: Sequence[str], limits: StoryLimits) -> lis
         out.append(f"Snap {n} uses the banned word {words[0]}: say directly what happened.")
     if words := dialect_words(whole):
         out.append(f"Snap {n} has dialect: {', '.join(words)}.")
+    if words := banned_spellings(whole):
+        out.append(
+            f'Snap {n} writes {", ".join(words)}: the hard "g" is «ق» («لامبورقيني»، «قوقل»), and a tractor '
+            "is «حراثة»."
+        )
     for p in paragraphs:
         parts = p.split("*")
         for i in range(1, len(parts), 2):  # the orange phrases
