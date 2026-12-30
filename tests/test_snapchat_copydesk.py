@@ -7,7 +7,14 @@ from typing import Any
 import pytest
 
 from newsroom.snapchat import copydesk
-from newsroom.snapchat.copydesk import SharperCopy, dialect_words, not_but_words, sharpen
+from newsroom.snapchat.copydesk import (
+    SharperCopy,
+    bad_slang_words,
+    dialect_words,
+    not_but_words,
+    saudi_spelling,
+    sharpen,
+)
 
 
 class Desk:
@@ -91,3 +98,16 @@ def test_the_not_but_style_is_written_once_more() -> None:
 def test_only_the_word_itself_counts() -> None:
     assert not_but_words("ليس مجرد متجر وإنما تجربة كاملة") == ["وإنما"]
     assert not_but_words("شركة «بل» توقّع مع قبل وبلد وإبل، والذكاء الاصطناعي لا يغني عن الوكالات") == []
+
+
+def test_the_hard_g_is_written_with_qaf() -> None:
+    """Razan, 30 Dec 2026, from Balaconah's editorial guide: «لامبورقيني» and «قوقل», as they are said."""
+    assert saudi_spelling("«غوغل» ولامبورغيني تطلقان الهامبرغر") == "«قوقل» ولامبورقيني تطلقان الهامبرقر"
+    assert saudi_spelling("شراكة مع غوتشي وبجوجل") == "شراكة مع قوتشي وبقوقل"
+    for same in ("البرتغال تغلق باب التسجيل لغير الأعضاء", "«برغرايززر» في «جاهز»", "«Google» في الرياض"):
+        assert saudi_spelling(same) == same
+
+
+def test_a_tractor_is_never_called_jarrar() -> None:
+    assert bad_slang_words("بدأت بصنع الجرارات وجرّار واحد") == ["الجرارات", "وجرار"]
+    assert bad_slang_words("بدأت بصنع الحراثات، وتجري السباقات") == []
