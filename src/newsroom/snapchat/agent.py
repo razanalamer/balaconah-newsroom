@@ -352,6 +352,10 @@ HOW TO WRITE (Arabic, Balaconah style)
   Don't end a caption with a number followed by a period.
 - Give every organisation and place its exact full name: «المتحف المصري الكبير» and «المتحف المصري» are two
   different museums. Read the headline once more for a second meaning («إنهاء عقد … مدى الحياة»).
+- SPELLING: a foreign name or word written in Arabic takes «ق» for the hard "g", as Saudis say it (Razan,
+  30 Dec 2026): «قوقل», «لامبورقيني», «هامبرقر», never «غوغل», «لامبورغيني», «هامبرغر». Words Arabic really
+  says with «غ» stay («البرتغال»). Never a word with a bad slang meaning in Saudi Arabia: a tractor is
+  «حراثة» (plural «حراثات»), never «جرار».
 - WHO: name only a company the source itself names, or, when a brand or organisation posts about its own
   offer, the account that posted it («posted on X by @Mobily» is news of «موبايلي»). Never work out the
   company from a product or package name: competitors use the same ones. An outlet that reports on
@@ -1580,7 +1584,7 @@ def _prepare_pick(
     by_ref: dict[int, RawItemIn],
 ) -> Prepared | None:
     """One chosen story as a finished post, or None when it cannot be used."""
-    from newsroom.snapchat.copydesk import sharpen
+    from newsroom.snapchat.copydesk import saudi_spelling, sharpen
     from newsroom.snapchat.designer import Brief
 
     item = by_ref.get(pick.ref)
@@ -1609,7 +1613,7 @@ def _prepare_pick(
         return None
     if author := tweet_author(article, deps.http):
         story = f"Posted on X by {author}:\n{story}"
-    headline, caption = pick.headline.strip(), pick.caption.strip()
+    headline, caption = saudi_spelling(pick.headline.strip()), saudi_spelling(pick.caption.strip())
     rebrand = pick.rebrand or is_rebrand_headline(headline)
     if not rebrand:  # a rebrand's headline is fixed
         headline, caption = sharpen(deps.llm, session, system, headline, caption, story)
