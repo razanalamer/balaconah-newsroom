@@ -46,7 +46,7 @@ rules:
     29: "Never stretch, recolour or redraw a logo; only scale it evenly."
   special_templates:
     30: "Film, series, play, game or book: the official poster or cover alone and whole, over a blurred copy of itself. Never over another picture or over faces."
-    31: "A new identity uses one fixed template: off-white background, old logo on top, a beige line with a small arrow, new logo below."
+    31: "A new identity uses one fixed template: off-white background, old logo on top, a beige line with a small arrow, new logo below. When a logo stands on a dark or coloured ground, that colour fills its whole half, edge to edge, never a box with white round it."
     32: "A screenshot of a tweet appears only when the tweet itself is the news, in the middle or lower part of the picture."
   template_words_and_replies:
     33: "The beige template, Balaconah's fonts and the words of the post are fixed. The design agent never changes the words."

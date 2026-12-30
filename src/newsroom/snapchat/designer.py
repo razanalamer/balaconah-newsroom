@@ -881,8 +881,9 @@ class Designer:
         result = self.review(
             brief, photo, None, own=True,
             context="This is the fixed new-identity template (rule 31): old logo on top, new logo below, a "
-            "thin divider, on a plain off-white background, on purpose. The plain background is not a band "
-            "and not emptiness. Check that both logos are whole, sharp and undistorted.",
+            "thin divider, on a plain off-white background, or on each logo's own dark colour filling its "
+            "half, on purpose. The plain background is not a band and not emptiness. "
+            "Check that both logos are whole, sharp and undistorted.",
         )  # fmt: skip
         if result is None:
             return None

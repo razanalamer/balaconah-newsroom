@@ -1,6 +1,7 @@
 """The rebrand ("new identity") photo: Razan's fixed template (19 Dec 2026, from her reference posts).
 
-Light off-white background, the OLD logo centred in the upper half, a thin beige divider with a small
+Light off-white background (or, for a logo on a dark or coloured ground, that colour filling its whole half,
+edge to edge: Razan, 30 Dec 2026), the OLD logo centred in the upper half, a thin beige divider with a small
 downward chevron, the NEW logo centred below. The post's beige text area follows, as on every post.
 
 The logos are the source's own pixels (the tweet's or article's images). They are cut out whole and only
@@ -266,42 +267,43 @@ def _cutout(logo: Image.Image) -> Image.Image:
 
 
 def _on_plain_ground(logo: Image.Image, bg: tuple[int, int, int]) -> bool:
-    """True when the ground is one flat colour up to the edges, so that it can be extended unseen."""
+    """True when the ground is one flat colour up to the edges, so that it can fill the whole half."""
     edges = Image.new("L", logo.size, 255)
     edges.paste(0, (2, 2, max(3, logo.width - 2), max(3, logo.height - 2)))
     return ImageChops.multiply(_mask(logo, bg), edges).getbbox() is None
 
 
-def _tile(logo: Image.Image, size: tuple[int, int]) -> Image.Image:
-    """A logo that needs its own coloured ground, centred with clear space on a tile of that colour. Both
-    logos get tiles of one size: cut tight, each looked like a label (مفارش العييري, 30 Dec 2026)."""
-    bg = _edge_colour(logo)
-    tile = Image.new("RGB", size, bg)
-    fit = min(size[0] * 0.8 / logo.width, size[1] * 0.7 / logo.height, MAX_UPSCALE * SCALE)
-    inner = (max(1, round(logo.width * fit)), max(1, round(logo.height * fit)))
-    scaled = logo.resize(inner, Image.Resampling.LANCZOS)
-    if fit > 1.2:
-        scaled = scaled.filter(ImageFilter.UnsharpMask(radius=1.2, percent=50, threshold=2))
-    tile.paste(scaled, ((size[0] - inner[0]) // 2, (size[1] - inner[1]) // 2))
-    return tile
+def _on_ground(logo: Image.Image, bg: tuple[int, int, int]) -> Image.Image:
+    """The logo without the flat colour it stands on, to be laid on a larger area of that same colour."""
+    diff = ImageChops.difference(logo, Image.new("RGB", logo.size, bg)).convert("L")
+    out = logo.convert("RGBA")
+    out.putalpha(diff.point(lambda v: 0 if v <= 10 else 255 if v >= 40 else round((v - 10) * 255 / 30)))
+    return out
 
 
 def template(old: Image.Image, new: Image.Image) -> bytes:
-    """Draw Razan's rebrand template at twice the photo area; returns JPEG."""
+    """Draw Razan's rebrand template at twice the photo area; returns JPEG. A logo that stands on a dark or
+    coloured ground has that colour fill its whole half, edge to edge: never a box with white round it
+    (Razan, 30 Dec 2026, «مفارش العييري»)."""
     cw, ch = PHOTO_W * SCALE, PHOTO_H * SCALE
     canvas = Image.new("RGB", (cw, ch), BG)
+    draw = ImageDraw.Draw(canvas)
     top = (SNAP_SAFE_TOP + 60) * SCALE  # nothing under Snapchat's top buttons
     line_y = top + (ch - top) // 2
+    t, x0, half, depth = 5 * SCALE, round(cw * 0.265), 54 * SCALE, 40 * SCALE
+    line = [(0, line_y), (x0, line_y), (x0 + half, line_y + depth), (x0 + 2 * half, line_y), (cw, line_y)]
     slots = ((top, line_y - 40 * SCALE), (line_y + 60 * SCALE, ch - 40 * SCALE))
-    tile_size = round(cw * 0.72), round(min(y1 - y0 for y0, y1 in slots) * 0.9)
-    for logo, (y0, y1) in zip((old, new), slots, strict=True):
+    halves = ([(0, 0), *line, (cw, 0)], [(0, ch), *line, (cw, ch)])
+    for logo, (y0, y1), area in zip((old, new), slots, halves, strict=True):
         ground = _edge_colour(logo)
+        wide, high = 0.72, 0.9
         if not _is_light(ground) and _on_plain_ground(logo, ground):
-            tile = _tile(logo, tile_size)
-            canvas.paste(tile, ((cw - tile.width) // 2, y0 + (y1 - y0 - tile.height) // 2))
-            continue
-        cut = _cutout(logo)
-        fit = min(cw * 0.72 / cut.width, (y1 - y0) * 0.9 / cut.height, MAX_UPSCALE * SCALE)
+            draw.polygon(area, fill=ground)
+            cut = _on_ground(logo, ground)
+            high = 0.8
+        else:
+            cut = _cutout(logo)
+        fit = min(cw * wide / cut.width, (y1 - y0) * high / cut.height, MAX_UPSCALE * SCALE)
         size = (max(1, round(cut.width * fit)), max(1, round(cut.height * fit)))
         # Never distort: one factor for both sides (checked, not assumed).
         assert abs(size[0] / size[1] - cut.width / cut.height) < 0.02 * cut.width / cut.height + 2 / size[1]
@@ -309,14 +311,7 @@ def template(old: Image.Image, new: Image.Image) -> bytes:
         if fit > 1.2:
             scaled = scaled.filter(ImageFilter.UnsharpMask(radius=1.2, percent=50, threshold=2))
         canvas.paste(scaled, ((cw - size[0]) // 2, y0 + (y1 - y0 - size[1]) // 2), scaled)
-    draw = ImageDraw.Draw(canvas)
-    t, x0, half, depth = 5 * SCALE, round(cw * 0.265), 54 * SCALE, 40 * SCALE
-    draw.line(
-        [(0, line_y), (x0, line_y), (x0 + half, line_y + depth), (x0 + 2 * half, line_y), (cw, line_y)],
-        fill=LINE,
-        width=t * 2,
-        joint="curve",
-    )
+    draw.line(line, fill=LINE, width=t * 2, joint="curve")
     out = io.BytesIO()
     canvas.save(out, format="JPEG", quality=95)
     return out.getvalue()
