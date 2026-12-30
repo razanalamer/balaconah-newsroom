@@ -758,3 +758,25 @@ def test_wasmenia_is_searched_by_the_telling_word_of_a_ministry() -> None:
     assert asked == ["Interior", "داخلية", "Sport"]
     assert ag._company_key("Ministry of Sport") == ag._company_key("Ministry of Sports")
     assert ag._company_key("Cover Development and Care") == ag._company_key("cover development & care")
+
+
+def test_the_editor_sees_which_account_posted_the_news() -> None:
+    """@Mobily's own offer went out as «stc» news: its text never names the company (30 Dec 2026)."""
+    from newsroom.schemas import RawItemIn
+
+    url = "https://x.com/Mobily/status/2137902821269758110"
+    item = RawItemIn(
+        source_key="social_x_brands", url=url, title="باقات مفوتر شامل تقدرك", body="صار +iCloud"
+    )
+    assert "posted on X by @Mobily" in ag.user_prompt([ag.Candidate(1, item)], 5, [], "06:00")
+    article = RawItemIn(source_key="sabq", url="https://sabq.org/a", title="خبر", body="نص")
+    assert "posted on X" not in ag.user_prompt([ag.Candidate(1, article)], 5, [], "06:00")
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"tweet": {"author": {"name": "موبايلي", "screen_name": "Mobily"}}})
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+        assert ag.tweet_author(url, http) == "موبايلي (@Mobily)"
+        assert ag.tweet_author("https://sabq.org/a", http) == ""
+    with httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(500))) as http:
+        assert ag.tweet_author(url, http) == "@Mobily"

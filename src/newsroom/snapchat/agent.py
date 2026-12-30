@@ -352,6 +352,10 @@ HOW TO WRITE (Arabic, Balaconah style)
   Don't end a caption with a number followed by a period.
 - Give every organisation and place its exact full name: «المتحف المصري الكبير» and «المتحف المصري» are two
   different museums. Read the headline once more for a second meaning («إنهاء عقد … مدى الحياة»).
+- WHO: name only a company the source itself names, or, when a brand or organisation posts about its own
+  offer, the account that posted it («posted on X by @Mobily» is news of «موبايلي»). Never work out the
+  company from a product or package name: competitors use the same ones. An outlet that reports on
+  others is not the company. When you can't tell whose news it is, leave the story out.
 - Restate only what the source says. Never invent numbers, dates or quotes. No source or date in the copy.
 - Write in Arabic, but keep well-known brand, company and IP names in ENGLISH when they are better known
   that way (e.g. «Dune», «Ashi Studio», «TBWA», «Avengers: Doomsday», «Squarespace»). Never transliterate
@@ -379,7 +383,9 @@ def user_prompt(
         it = c.item
         when = it.published_at.strftime("%d %b %H:%M") if it.published_at else "?"
         body = (it.body or "")[:220].replace("\n", " ")
-        lines.append(f"[{c.ref}] ({it.source_key}, {when}) {it.title} | {body}")
+        account = posting_account(it.url)
+        by = f", posted on X by @{account}" if account else ""
+        lines.append(f"[{c.ref}] ({it.source_key}, {when}{by}) {it.title} | {body}")
     sent = "\n".join(f"- {h}" for h in recent[-80:]) or "- (none)"
     label = "morning" if slot < "12:00" else "evening"
     return (
@@ -435,6 +441,32 @@ def decode_google_news(url: str, http: httpx.Client) -> str:
 
 
 _TWEET = re.compile(r"https?://(?:www\.)?(?:x|twitter)\.com/([^/]+)/status/(\d+)")
+
+
+def posting_account(url: str | None) -> str:
+    """The X account behind a post. A brand's own post rarely names the brand: «باقات مفوتر شامل تقدرك» came
+    from @Mobily and went out as «stc», because the editor never saw who had posted it (30 Dec 2026)."""
+    m = _TWEET.match(url or "")
+    return m.group(1) if m and m.group(1).lower() not in {"i", "web"} else ""
+
+
+def tweet_author(url: str, http: httpx.Client) -> str:
+    """«Name (@account)» of a tweet's author; the account alone when the name can't be read; "" elsewhere."""
+    m = _TWEET.match(url)
+    if not m:
+        return ""
+    account = posting_account(url)
+    try:
+        resp = http.get(f"https://api.fxtwitter.com/{m.group(1)}/status/{m.group(2)}")
+        resp.raise_for_status()
+        author = (resp.json().get("tweet") or {}).get("author") or {}
+        account = str(author.get("screen_name") or account)
+        name = str(author.get("name") or "").strip()
+    except (httpx.HTTPError, ValueError):
+        name = ""
+    if not account:
+        return name
+    return f"{name} (@{account})" if name else f"@{account}"
 
 
 def tweet_photos(url: str, http: httpx.Client) -> list[str]:
@@ -1575,6 +1607,8 @@ def _prepare_pick(
     except Exception as exc:  # noqa: BLE001
         log.info("snap.agent.page_failed", ref=pick.ref, error=str(exc)[:200])
         return None
+    if author := tweet_author(article, deps.http):
+        story = f"Posted on X by {author}:\n{story}"
     headline, caption = pick.headline.strip(), pick.caption.strip()
     rebrand = pick.rebrand or is_rebrand_headline(headline)
     if not rebrand:  # a rebrand's headline is fixed
