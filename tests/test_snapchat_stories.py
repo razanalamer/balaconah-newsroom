@@ -693,3 +693,12 @@ def test_real_render_is_a_full_size_snap() -> None:
     (png,) = sd.render_story(views)
     with Image.open(io.BytesIO(png)) as img:
         assert img.size == (1080, 1920)
+
+
+def test_foreign_names_take_qaf_and_a_tractor_is_haratha() -> None:
+    line = "كان «فيروتشيو لامبورغيني» *ميكانيكيًا*، قبل «غوغل»، ورد عليه غاضبًا"
+    assert st.clean_paragraphs([line]) == [
+        "كان «فيروتشيو لامبورقيني» *ميكانيكيًا*، قبل «قوقل»، ورد عليه غاضبًا"
+    ]
+    assert st.snap_problems(2, ["وصنع *الجرارات* الزراعية"], CFG.limits)
+    assert not st.snap_problems(2, ["وصنع *الحراثات* الزراعية"], CFG.limits)

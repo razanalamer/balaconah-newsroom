@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from newsroom.config import CONFIG_DIR
 from newsroom.db.models import SnapStory, SnapStorySnap, SnapStoryWeek
 from newsroom.llm import LLMProtocol, Research
-from newsroom.snapchat.copydesk import dialect_words, not_but_words
+from newsroom.snapchat.copydesk import bad_slang_words, dialect_words, not_but_words, saudi_spelling
 from newsroom.snapchat.design import clean_text
 
 log = structlog.get_logger()
@@ -244,10 +244,10 @@ def pool(session: Session, cfg: StoryConfig) -> list[SnapStory]:
 
 def _story(idea: Idea) -> SnapStory:
     return SnapStory(
-        brand=clean_text(idea.brand).strip("«» "),
+        brand=saudi_spelling(clean_text(idea.brand)).strip("«» "),
         brand_en=idea.brand_en.strip(),
         region=idea.region,
-        hook=clean_text(idea.hook).rstrip("."),
+        hook=saudi_spelling(clean_text(idea.hook)).rstrip("."),
         source_urls=list(idea.source_urls),
         status="idea",
         times_offered=0,
@@ -357,6 +357,9 @@ COPY_RULES = """COPY RULES (Razan's; every one is standing)
   not «وأهدي له». A name that a reader may not know gets a word that explains it («طياره «جو غرانت»»).
 - Names of people and brands in «». Well-known international brands in English letters. «الخطوط السعودية»,
   never «السعودية» alone for the airline.
+- A foreign name or word written in Arabic takes «ق» for the hard "g", as Saudis say it, never «غ»:
+  «لامبورقيني», «قوقل», «هامبرقر» (Balaconah's editorial guide).
+- No word that means something bad in Saudi slang: a tractor is «حراثة», never «جرار».
 - Western digits (1974), and light grammar: «ترخيص أولي» over «ترخيصًا أوليًا», «لمدة طويلة» over
   «طويلًا». A brand's look is «الهوية», not «الشكل».
 - True to the source: no exaggeration, no guess, no invented quote, number or date."""
@@ -507,7 +510,7 @@ def tidy(text: StoryText, found: Research) -> StoryText:
 
 
 def clean_paragraphs(paragraphs: Sequence[str]) -> list[str]:
-    cleaned = (clean_text(p.replace("|", " ")) for p in paragraphs)
+    cleaned = (saudi_spelling(clean_text(p.replace("|", " "))) for p in paragraphs)
     # An asterisk without its pair would be printed as it is.
     return [p if p.count("*") % 2 == 0 else p.replace("*", "") for p in cleaned if p.strip("* ")]
 
@@ -544,6 +547,8 @@ def snap_problems(n: int, paragraphs: Sequence[str], limits: StoryLimits) -> lis
         out.append(f"Snap {n} uses the banned word {words[0]}: say directly what happened.")
     if words := dialect_words(whole):
         out.append(f"Snap {n} has dialect: {', '.join(words)}.")
+    if words := bad_slang_words(whole):
+        out.append(f"Snap {n} uses {', '.join(words)}, bad slang for Saudis: a tractor is «حراثة».")
     for p in paragraphs:
         parts = p.split("*")
         for i in range(1, len(parts), 2):  # the orange phrases
