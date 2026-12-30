@@ -5,10 +5,18 @@ from __future__ import annotations
 import io
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from newsroom.snapchat.photos import PHOTO_H, PHOTO_W, SNAP_SAFE_TOP
-from newsroom.snapchat.rebrand import BG, RebrandError, RebrandLayout, from_images, split_logos, trim_panels
+from newsroom.snapchat.rebrand import (
+    BG,
+    RebrandError,
+    RebrandLayout,
+    from_images,
+    split_logos,
+    template,
+    trim_panels,
+)
 
 
 def picture(stacked: bool) -> bytes:
@@ -124,3 +132,24 @@ def test_a_before_and_after_card_is_read_by_its_boxes() -> None:
     column = [made.getpixel((made.width // 2, y)) for y in range(made.height)]
     red = [y for y, c in enumerate(column) if c[0] > 150 > c[1]]
     assert red and max(red) < made.height // 2 + 150  # old on top
+
+
+def test_white_logos_on_colour_get_roomy_tiles_of_one_size() -> None:
+    """«مفارش العييري», 30 Dec 2026: two white logos, cut tight they looked like labels."""
+    old = Image.new("RGB", (400, 250), (45, 55, 110))
+    ImageDraw.Draw(old).rectangle((15, 15, 385, 235), fill=(255, 255, 255))
+    new = Image.new("RGB", (800, 190), (35, 65, 155))
+    ImageDraw.Draw(new).rectangle((30, 30, 770, 160), fill=(255, 255, 255))
+    made = Image.open(io.BytesIO(template(old, new))).convert("RGB")
+
+    def ground(c: tuple[int, int, int]) -> tuple[int, int, int, int]:
+        diff = ImageChops.difference(made, Image.new("RGB", made.size, c)).convert("L")
+        box = diff.point(lambda v: 255 if v <= 6 else 0).getbbox()
+        assert box is not None
+        return box
+
+    a, b = ground((45, 55, 110)), ground((35, 65, 155))
+    assert abs((a[2] - a[0]) - (b[2] - b[0])) <= 12 and abs((a[3] - a[1]) - (b[3] - b[1])) <= 12
+    middle = made.crop((a[0], (a[1] + a[3]) // 2, a[2], (a[1] + a[3]) // 2 + 1))
+    white = [x for x in range(middle.width) if min(middle.getpixel((x, 0))) > 240]
+    assert white[0] > 0.08 * middle.width  # clear space at the side

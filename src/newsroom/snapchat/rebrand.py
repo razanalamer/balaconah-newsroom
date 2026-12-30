@@ -265,6 +265,27 @@ def _cutout(logo: Image.Image) -> Image.Image:
     return out
 
 
+def _on_plain_ground(logo: Image.Image, bg: tuple[int, int, int]) -> bool:
+    """True when the ground is one flat colour up to the edges, so that it can be extended unseen."""
+    edges = Image.new("L", logo.size, 255)
+    edges.paste(0, (2, 2, max(3, logo.width - 2), max(3, logo.height - 2)))
+    return ImageChops.multiply(_mask(logo, bg), edges).getbbox() is None
+
+
+def _tile(logo: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """A logo that needs its own coloured ground, centred with clear space on a tile of that colour. Both
+    logos get tiles of one size: cut tight, each looked like a label (مفارش العييري, 30 Dec 2026)."""
+    bg = _edge_colour(logo)
+    tile = Image.new("RGB", size, bg)
+    fit = min(size[0] * 0.8 / logo.width, size[1] * 0.7 / logo.height, MAX_UPSCALE * SCALE)
+    inner = (max(1, round(logo.width * fit)), max(1, round(logo.height * fit)))
+    scaled = logo.resize(inner, Image.Resampling.LANCZOS)
+    if fit > 1.2:
+        scaled = scaled.filter(ImageFilter.UnsharpMask(radius=1.2, percent=50, threshold=2))
+    tile.paste(scaled, ((size[0] - inner[0]) // 2, (size[1] - inner[1]) // 2))
+    return tile
+
+
 def template(old: Image.Image, new: Image.Image) -> bytes:
     """Draw Razan's rebrand template at twice the photo area; returns JPEG."""
     cw, ch = PHOTO_W * SCALE, PHOTO_H * SCALE
@@ -272,7 +293,13 @@ def template(old: Image.Image, new: Image.Image) -> bytes:
     top = (SNAP_SAFE_TOP + 60) * SCALE  # nothing under Snapchat's top buttons
     line_y = top + (ch - top) // 2
     slots = ((top, line_y - 40 * SCALE), (line_y + 60 * SCALE, ch - 40 * SCALE))
+    tile_size = round(cw * 0.72), round(min(y1 - y0 for y0, y1 in slots) * 0.9)
     for logo, (y0, y1) in zip((old, new), slots, strict=True):
+        ground = _edge_colour(logo)
+        if not _is_light(ground) and _on_plain_ground(logo, ground):
+            tile = _tile(logo, tile_size)
+            canvas.paste(tile, ((cw - tile.width) // 2, y0 + (y1 - y0 - tile.height) // 2))
+            continue
         cut = _cutout(logo)
         fit = min(cw * 0.72 / cut.width, (y1 - y0) * 0.9 / cut.height, MAX_UPSCALE * SCALE)
         size = (max(1, round(cut.width * fit)), max(1, round(cut.height * fit)))
