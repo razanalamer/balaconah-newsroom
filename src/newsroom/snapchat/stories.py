@@ -345,6 +345,9 @@ def known_urls(urls: Sequence[str], found: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(real[key(u)] for u in urls if key(u) in real))
 
 
+NO_SOURCES = "لم يجد بحث الويب أي مصدر لهذه القصة."
+
+
 # ── The text ────────────────────────────────────────────────────────────────────────────────────────
 
 COPY_RULES = """COPY RULES (Razan's; every one is standing)
@@ -451,6 +454,8 @@ def write_story(session: Session, llm: LLMProtocol, cfg: StoryConfig, story: Sna
         max_searches=cfg.limits.story_searches,
         max_fetches=cfg.limits.page_reads,
     )
+    if not found.urls:  # 1 Jan 2027: the account's search was limited to one site and found nothing at all
+        raise StoryError(NO_SOURCES)
     ask = f"{subject}\n\nYOUR NOTES FROM THE RESEARCH\n{found.notes}\n\nTASK: write the story."
     text = tidy(_write(session, llm, ask), found)
     problems = [*text_problems(text, cfg), *fact_problems(session, llm, found.notes, text)]
@@ -469,6 +474,8 @@ def write_story(session: Session, llm: LLMProtocol, cfg: StoryConfig, story: Sna
         if not cfg.limits.min_snaps <= len(text.snaps) <= cfg.limits.max_snaps:
             raise StoryError("لم أجد تفاصيل كافية لكتابة قصة كاملة.")
         unsourced = [n for n, s in enumerate(text.snaps, start=1) if n > 1 and not s.source_urls]
+        if len(unsourced) >= len(text.snaps) - 1:
+            raise StoryError(NO_SOURCES)  # never a whole story from memory
         if unsourced:
             numbers = "، ".join(str(n) for n in unsourced)
             text.to_confirm = f"{text.to_confirm} لم أجد مصدرًا مؤكدًا للسنابة رقم {numbers}.".strip()

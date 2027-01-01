@@ -345,6 +345,15 @@ def test_a_story_too_short_is_refused(session: Session) -> None:
         st.write_story(session, llm, CFG, st._story(CFG.starter_ideas[0]))
 
 
+def test_a_story_is_never_written_without_sources(session: Session) -> None:
+    story = st._story(CFG.starter_ideas[0])
+    with pytest.raises(StoryError, match="مصدر"):  # the search found nothing: Claude is not asked to write
+        st.write_story(session, FakeLLM(notes_urls=()), CFG, story)
+    llm = FakeLLM(("https://extendad.com",), StoryText=story_text(), FactCheck=st.FactCheck(problems=[]))
+    with pytest.raises(StoryError, match="مصدر"):
+        st.write_story(session, llm, CFG, story)
+
+
 # ── The template ────────────────────────────────────────────────────────────────────────────────────
 
 
