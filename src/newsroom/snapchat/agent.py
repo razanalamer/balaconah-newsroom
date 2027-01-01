@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from html import unescape
-from itertools import chain, islice
+from itertools import chain, islice, zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlencode, urljoin, urlparse, urlunparse
@@ -1627,6 +1627,62 @@ def site_photo_urls(domain: str | None, http: httpx.Client) -> list[str]:
     except httpx.HTTPError:
         return []
     return page_images(page.text, str(page.url)) if page.status_code == 200 else []
+
+
+# Runs in the page: its large pictures, and the links to pages that hold more of them.
+_FIND_PHOTOS = """() => {
+  const urls = [];
+  for (const el of document.querySelectorAll('img')) {
+    if ((el.naturalWidth || 0) >= 900 && (el.naturalHeight || 0) >= 500) urls.push(el.currentSrc || el.src);
+  }
+  for (const el of document.querySelectorAll('section, div, header, a, figure, li')) {
+    if (el.clientWidth < 300 || el.clientHeight < 200) continue;
+    const m = getComputedStyle(el).backgroundImage.match(/url\\(["']?(https?:[^"')]+)/);
+    if (m) urls.push(m[1]);
+  }
+  const pages = [...document.querySelectorAll('a[href]')].filter(a => a.host === location.host
+    && /media|press|news|galler|project|about|destination|product|أخبار|إعلام|مشاريع|منتجات/i
+      .test(a.pathname + ' ' + a.textContent)).map(a => a.href.split('#')[0]);
+  return [[...new Set(urls)], [...new Set(pages)].filter(u => u !== location.href)];
+}"""
+
+
+def company_photo_urls(domain: str | None, http: httpx.Client) -> list[str]:
+    """Official photos from the company's own site, as a browser shows it: its homepage and two pages more
+    (media centre, projects). Roshn has beautiful ones there, while the bot chose dark roofs from a news
+    site; and many sites load theirs with a script, so the page's source has none (1 Jan 2027)."""
+    if not domain:
+        return []
+    from playwright.sync_api import Error, sync_playwright
+
+    shown: list[list[str]] = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                executable_path=os.environ.get("CHROMIUM_EXECUTABLE") or None, args=list(LEAN_CHROMIUM_ARGS)
+            )
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 900})
+                page.route(
+                    "**/*",
+                    lambda r: r.abort() if r.request.resource_type in ("media", "font") else r.continue_(),
+                )
+                left = [_home(domain)]
+                while left and len(shown) < 3:
+                    page.goto(left.pop(0), wait_until="domcontentloaded", timeout=15_000)
+                    page.wait_for_timeout(1500)
+                    page.mouse.wheel(0, 2500)  # pictures further down load when they come into view
+                    page.wait_for_timeout(1000)
+                    urls, pages = page.evaluate(_FIND_PHOTOS)
+                    shown.append([u for u in urls if u.startswith("http") and not _SITE_ICON.search(u)])
+                    left = left or ([] if len(shown) > 1 else pages[:2])
+            finally:
+                browser.close()
+    except Error as exc:
+        log.info("snap.agent.site_photos_failed", domain=domain, error=str(exc)[:120])
+    found = [u for group in zip_longest(*shown, site_photo_urls(domain, http)) for u in group if u]
+    log.info("snap.agent.site_photos", domain=domain, found=len(found))
+    return list(dict.fromkeys(found))
 
 
 def with_poster(poster: bytes) -> bytes:

@@ -240,7 +240,10 @@ class DesignReview(BaseModel):
         description="Rule 14: clearly an AI-generated picture, and AI imagery is not the story. "
         "False if unsure."
     )
-    unrelated: bool = Field(description="Rule 7: the picture has nothing to do with the story or its topic.")
+    unrelated: bool = Field(
+        description="Rule 7: the picture has nothing to do with the story or its topic, or its mood "
+        "says the opposite of the news (a worried man on good news)."
+    )
     poor_quality: bool = Field(
         description="Rule 17: blurry, pixelated, smeared by enlarging, badly compressed, dull, amateurish, "
         "mostly empty, or so dark or cropped so close that at a glance nobody can tell what it shows. "
@@ -269,7 +272,8 @@ class DesignReview(BaseModel):
     fix: Literal["none", "move_crop", "lower_subject", "other_picture"] = Field(
         description="none = approve as it is. move_crop = the same picture works with another crop centre "
         "(give focus_x, focus_y). lower_subject = the subject sits too high (writing or a head under the "
-        "buttons) and the background above it is plain: that background is continued upwards and the "
+        "buttons) and the background above it is plain or softly out of focus, with nothing touching the "
+        "top edge: that background is continued upwards and the "
         "subject moves down (give lower_by). other_picture = this picture cannot work."
     )
     lower_by: int = Field(
@@ -374,6 +378,7 @@ class Designer:
         self.design_config = design or load_design()
         self.limits = self.design_config.limits
         self.render = render or render_design
+        self.site_photos: dict[str | None, list[str]] = {}
 
     # The three judgements ---------------------------------------------------------------------------
 
@@ -467,11 +472,13 @@ class Designer:
             "pictures that suit the story equally, the soft one always comes after the sharp one. But a soft "
             "picture of the very thing the news is about (the product launched, the building, the person) "
             "stays ahead of a sharper general one. "
+            "The picture's mood must fit the news: no worried or sad face, damage or emptiness on good news. "
             "Mark every dull picture as dull, also the link's own: when only dull ones are here, better ones "
             "are searched for, and an attractive general picture of the topic is preferred to a dull one of "
             "the event. Mark a picture that is only a logo as logo_only: the post has its own logo box. "
-            "When the only fault is that writing or a head sits in the top strip and the ground above it is "
-            "plain, the picture is usable: its ground is continued upwards later and the subject moves down. "
+            "When the only fault is that writing or a head sits in the top strip and the background above it "
+            "is plain or softly out of focus, the picture is usable: its ground is continued upwards "
+            "later and the subject moves down. "
             "Rank the usable ones, best first."
         )
         try:
@@ -677,7 +684,9 @@ class Designer:
                 lists.append(spa)
                 break
         # The company's or authority's own site: official, large and free of other outlets' logos.
-        lists.append(ag.site_photo_urls(brief.domain, self.http)[:4])
+        if brief.domain not in self.site_photos:  # read once per story, not in every round
+            self.site_photos = {brief.domain: ag.company_photo_urls(brief.domain, self.http)}
+        lists.insert(0, self.site_photos[brief.domain][:10])
         turns = [u for group in zip_longest(*lists) for u in group if u]
         if web:  # the whole web, first: half of what is compared comes from it
             seen_as = brief.wish or plan.must_show or topic

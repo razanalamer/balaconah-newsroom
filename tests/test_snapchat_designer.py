@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 import pytest
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from newsroom.llm import LLMError, Research
 from newsroom.snapchat import agent as ag
@@ -304,6 +304,20 @@ def test_a_subject_too_high_is_lowered_by_continuing_a_plain_background() -> Non
     buf = io.BytesIO()
     busy.save(buf, format="JPEG", quality=95)
     assert lower_photo(buf.getvalue(), 200) is None
+
+
+def test_a_soft_background_is_continued_upwards_too() -> None:
+    """A Jahez courier lost his place to a logo over the name on his cap (1 Jan 2027)."""
+    img = Image.new("RGB", (PHOTO_W, PHOTO_H))
+    for x in range(PHOTO_W):  # lights far out of focus: no plain edge, nothing sharp either
+        img.paste((90 + 80 * (x // 135 % 2), 90, 60), (x, 0, x + 1, PHOTO_H))
+    img = img.filter(ImageFilter.GaussianBlur(40))
+    img.paste((230, 230, 230), (300, 60, 800, 900))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=95)
+    lower = lower_photo(buf.getvalue(), 180)
+    assert lower is not None
+    assert colour_at(lower, 550, 170)[2] < 110 and colour_at(lower, 550, 300)[2] > 200
 
 
 def test_the_lowered_picture_is_reviewed_again_before_it_is_used(monkeypatch: pytest.MonkeyPatch) -> None:

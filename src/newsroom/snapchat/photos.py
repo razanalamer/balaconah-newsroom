@@ -196,10 +196,40 @@ def frame_photo(photo: bytes, focus_x: float = 0.5, focus_y: float = 0.5) -> byt
     return out.getvalue()
 
 
+MIRROR_MAX = 200
+
+
+def _clean_top(img: Image.Image) -> int:
+    """How many rows at the top of a photo hold nothing in focus: the soft background above its subject."""
+    top = img.crop((0, 0, PHOTO_W, MIRROR_MAX)).convert("L").filter(ImageFilter.GaussianBlur(1))
+    edges = top.filter(ImageFilter.FIND_EDGES).point(lambda v: 255 if v > 14 else 0)
+    share = edges.crop((4, 0, PHOTO_W - 4, MIRROR_MAX)).resize((1, MIRROR_MAX), Image.Resampling.BOX)
+    return next((y for y in range(2, MIRROR_MAX - 2) if int(share.getpixel((0, y))) > 1), MIRROR_MAX)  # type: ignore[arg-type]
+
+
+def _mirrored_up(img: Image.Image, by: int) -> bytes | None:
+    clean = _clean_top(img)
+    if clean < 16:  # something in focus touches the edge and would be seen twice
+        return None
+    strip = img.crop((0, 0, PHOTO_W, min(clean, by))).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    flipped = strip.resize((PHOTO_W, by), Image.Resampling.BICUBIC)
+    blurred = flipped.filter(ImageFilter.GaussianBlur(28))
+    fade = Image.linear_gradient("L").resize(
+        (PHOTO_W, by)
+    )  # the join is the photo itself, the top is blurred
+    out = Image.new("RGB", img.size)
+    out.paste(Image.composite(flipped, blurred, fade), (0, 0))
+    out.paste(img.crop((0, 0, PHOTO_W, PHOTO_H - by)), (0, by))
+    buf = io.BytesIO()
+    out.save(buf, format="JPEG", quality=95, subsampling=0, comment=FRAMED)
+    return buf.getvalue()
+
+
 def lower_photo(photo: bytes, by: int, max_change: int = 26) -> bytes | None:
-    """A framed photo with its subject moved down: the plain background at its top edge (sky, wall, studio) is
-    continued upwards, so writing on the subject clears Snapchat's buttons. None when that edge is not plain,
-    because the join would show."""
+    """A framed photo with its subject moved down: the background at its top edge is continued upwards, so
+    writing on the subject clears Snapchat's buttons. A plain edge (sky, wall, studio) is stretched; a soft,
+    out-of-focus one is mirrored and blurred more the higher it goes, up to MIRROR_MAX pixels (a Jahez courier
+    lost his place to a logo over the name on his cap, 1 Jan 2027). None when the join would show."""
     by = min(max(by, 0), 400)
     img = Image.open(io.BytesIO(photo)).convert("RGB")
     if by == 0 or img.size != (PHOTO_W, PHOTO_H):
@@ -209,7 +239,7 @@ def lower_photo(photo: bytes, by: int, max_change: int = 26) -> bytes | None:
     steps = ImageChops.difference(row.crop((1, 0, 36, 1)), row.crop((0, 0, 35, 1)))
     grain = max(ImageStat.Stat(edge.convert("L").resize((270, 2), Image.Resampling.BOX)).stddev)
     if max(hi for _, hi in steps.getextrema()) > max_change or grain > 40:  # type: ignore[misc]
-        return None
+        return _mirrored_up(img, min(by, MIRROR_MAX))
     out = Image.new("RGB", img.size)
     out.paste(row.resize((PHOTO_W, by), Image.Resampling.BICUBIC), (0, 0))
     out.paste(img.crop((0, 0, PHOTO_W, PHOTO_H - by)), (0, by))
