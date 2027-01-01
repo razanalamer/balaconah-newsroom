@@ -242,7 +242,8 @@ class DesignReview(BaseModel):
     )
     unrelated: bool = Field(
         description="Rule 7: the picture has nothing to do with the story or its topic, or its mood "
-        "says the opposite of the news (a worried man on good news)."
+        "says the opposite of the news (a worried man on good news), or it is recognisably the ground, "
+        "colours or shirt of a club the copy does not name, standing for the clubs it does name."
     )
     poor_quality: bool = Field(
         description="Rule 17: blurry, pixelated, smeared by enlarging, badly compressed, dull, amateurish, "
@@ -467,7 +468,9 @@ class Designer:
             "The same goes for an outdated or museum object (a 1980s game console or phone), and a lone "
             "object cut out on white comes after any real scene with people or a place in use. "
             "A well-known building never stands for a different one (Diriyah's At-Turaif for someone's own "
-            "museum): readers would take it for the place in the story. "
+            "museum): readers would take it for the place in the story. Nor does one club's own ground, "
+            "seats in its colours or its banners stand for other clubs (Al Nassr's stadium on a story about "
+            "Al Fateh and Abha), even when the article itself used it: a ball, a pitch or the league's trophy does. "
             "Prefer the link's own pictures when they work (rule 6). Sharpness matters (rule 17): of two "
             "pictures that suit the story equally, the soft one always comes after the sharp one. But a soft "
             "picture of the very thing the news is about (the product launched, the building, the person) "

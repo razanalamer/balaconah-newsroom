@@ -30,6 +30,7 @@ from slack_sdk.errors import SlackApiError
 from sqlalchemy.orm import Session
 
 from newsroom.db.models import SnapPostRow
+from newsroom.snapchat.copydesk import house_style
 from newsroom.snapchat.design import SnapPost, build_html, load_settings, render_png
 from newsroom.snapchat.fetch import CappedClient
 from newsroom.snapchat.photos import UPLOAD_UPSCALE, PhotoError, prepare_logo, prepare_photo
@@ -447,7 +448,7 @@ def reply_with_design(client: WebClient, row: SnapPostRow, channel: str, thread_
             file=str(png),
             filename=png.name,
             title=row.headline[:250],
-            initial_comment=text,
+            initial_comment=house_style(text),
         )
 
 
@@ -530,7 +531,7 @@ def post_note(client: WebClient, channel: str, thread_ts: str, note: str) -> Non
     """Tell the team, in the post's thread, what it still needs (e.g. a picture). The post is already out,
     so a note that fails to send never stops the batch."""
     try:
-        client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=note)
+        client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=house_style(note))
     except Exception as exc:  # noqa: BLE001
         log.warning("snap.note_failed", ts=thread_ts, error=str(exc)[:200])
 
