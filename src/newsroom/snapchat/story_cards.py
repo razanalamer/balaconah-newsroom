@@ -18,7 +18,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 import httpx
 import structlog
@@ -31,7 +31,7 @@ from newsroom.llm import LLMProtocol
 from newsroom.snapchat import agent as ag
 from newsroom.snapchat import design as d
 from newsroom.snapchat import stories as st
-from newsroom.snapchat.photos import is_badge, looks_same, preview_jpeg, without_tile
+from newsroom.snapchat.photos import is_badge, looks_same, prepare_logo, preview_jpeg, without_tile
 
 log = structlog.get_logger()
 
@@ -508,13 +508,15 @@ class CardMaker:
                 resp = self.http.get(x.url, headers=ag.WIKI_HEADERS)
             except httpx.HTTPError:
                 continue
-            logo = (
-                ag.usable_logo(resp.content, resp.headers.get("content-type", ""), urlsplit(x.url).path)
-                if resp.status_code == 200
-                else None
-            )
-            if logo:
-                out.append(OldLogo(x.url, x.about, logo))
+            if resp.status_code != 200:
+                continue
+            try:  # not ``usable_logo``: it refuses white drawings on a coloured badge, and Claude looks here
+                svg = "svg" in resp.headers.get("content-type", "")
+                logo = prepare_logo(ag.svg_to_png(resp.content) if svg else resp.content)
+            except Exception as exc:  # noqa: BLE001 - one bad file is only skipped
+                log.info("snap.stories.old_logo_unusable", url=x.url[:120], error=str(exc)[:120])
+                continue
+            out.append(OldLogo(x.url, x.about, logo))
         log.info("snap.stories.old_logos", tried=len(wanted), usable=len(out))
         return out
 
