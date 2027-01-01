@@ -253,7 +253,8 @@ class DesignReview(BaseModel):
     logo_twice: bool = Field(
         default=False,
         description="Rule 26: the logo box repeats what the picture already shows big: the same company's "
-        "logo or name is the picture's main thing (a logo on a wall, ground or phone screen). False when it "
+        "logo or name is the picture's main thing (a logo on a wall, ground or phone screen), or is "
+        "printed on an advert, poster or graphic that fills the picture. False when it "
         "is only a detail of a scene, such as the name on a plane, shop front or product.",
     )
     misses_wish: bool = Field(
@@ -859,7 +860,8 @@ class Designer:
             got = self.review(
                 brief, photo, logo, own=True,
                 context="The picture is the company's own announcement artwork, shown whole over a blurred "
-                "copy of itself, on purpose (rule 21).",
+                "copy of itself, on purpose (rule 21). If it carries the company's own logo anywhere, "
+                "say logo_twice.",
             )  # fmt: skip
             if got is None or set(got[1]) - {"cut_or_hidden"}:
                 return None
