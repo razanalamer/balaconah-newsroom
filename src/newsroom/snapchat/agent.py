@@ -1398,8 +1398,11 @@ def off_tile(logo: bytes) -> bytes:
 def hard_to_read(logo: bytes) -> bool:
     """A logo that ends up tiny in the logo box: an icon on a tile, or one long thin line (Lucid's site has
     its bear and full name in a strip 13 times as wide as it is high)."""
-    with Image.open(io.BytesIO(logo)) as img:
-        return img.width > 10 * img.height or is_badge(logo)
+    try:
+        with Image.open(io.BytesIO(logo)) as img:
+            return img.width > 10 * img.height or is_badge(logo)
+    except OSError:
+        return False
 
 
 MAX_LOGO_CHECKS = 8  # each costs one small Claude call
