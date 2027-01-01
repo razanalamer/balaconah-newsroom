@@ -15,6 +15,7 @@ import contextlib
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
@@ -662,6 +663,7 @@ def snap_story(
     from newsroom.snapchat.fetch import CappedClient
     from newsroom.snapchat.slack import resolve_channel
     from newsroom.snapchat.stories import Job, JobKind, StoryError, due, load_stories
+    from newsroom.snapchat.story_cards import enough_logos
     from newsroom.snapchat.story_design import StoryDesigner
 
     env = get_env()
@@ -678,13 +680,16 @@ def snap_story(
             row = s.get(SnapStoryWeek, sunday)
             channel, ts = (str(row.slack_channel), str(row.slack_ts)) if row else ("", "")
         try:
-            with session_scope() as s:
-                sl.refresh_ideas(s, client, llm, cfg, sunday)
+            with (
+                CappedClient(timeout=25.0, follow_redirects=True, headers=BROWSER_HEADERS) as http,
+                session_scope() as s,
+            ):
+                sl.refresh_ideas(s, client, llm, cfg, sunday, partial(enough_logos, cfg=cfg, http=http))
         except Exception as exc:
             known = (
                 str(exc)
                 if isinstance(exc, StoryError)
-                else "تعذّر البحث عن أفكار جديدة. اضغطوا الزر مرة أخرى."
+                else "تعذر البحث عن أفكار جديدة. اضغطوا الزر مرة أخرى."
             )
             client.chat_postMessage(channel=channel, thread_ts=ts, text=known)
             typer.echo(REPLIED)
@@ -708,7 +713,9 @@ def snap_story(
     try:
         with session_scope() as s:
             if job == "ideas" and sunday is not None:
-                sl.send_ideas(s, client, llm, cfg, resolve_channel(env.slack_snapchat_channel), sunday)
+                to = resolve_channel(env.slack_snapchat_channel)
+                with CappedClient(timeout=25.0, follow_redirects=True, headers=BROWSER_HEADERS) as http:
+                    sl.send_ideas(s, client, llm, cfg, to, sunday, partial(enough_logos, cfg=cfg, http=http))
             elif job == "text":
                 sl.send_text(s, client, llm, cfg, story, now)
             elif job == "design":
@@ -716,7 +723,7 @@ def snap_story(
                     sl.send_design(s, client, StoryDesigner(llm, s, http, cfg), cfg, story, now)
     except Exception as exc:
         with session_scope() as s:
-            sl.failed(s, task, datetime.now(UTC), cfg, final=isinstance(exc, StoryError))
+            sl.failed(s, task, datetime.now(UTC), cfg, final=str(exc) if isinstance(exc, StoryError) else "")
         raise
     typer.echo(f"story job done: {job}")
 

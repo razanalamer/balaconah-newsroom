@@ -1,9 +1,10 @@
-"""Brand stories in Slack (ADR A53), as in the mock-up Razan approved on 27 Dec 2026.
+"""Brand stories in Slack (ADR A53, A67), as in the mock-ups Razan approved on 27 Dec 2026 and 1 Jan 2027.
 
-Sunday: one message with four ideas; the team picks two, and gets one reminder if it does not. The day
-before a story is published its text comes as a reply there, and nothing is designed until «اعتماد النص» is
-pressed. Then the design comes as a new message: all Snaps in one picture, sources and photo owners, and the
-full-size Snaps in its replies. A reply under any of these changes only the Snap it names.
+Sunday: one message with two ideas for each of the five lines and a suggested mix; the team changes what it
+wants and accepts, and gets one reminder if it does not. The last working day before a story is published its
+text comes as a reply there, and nothing is designed until «اعتماد النص» is pressed. Then the design comes as
+a new message: all Snaps in one picture, sources and photo owners, and the full-size Snaps in its replies. A
+line of a single Snap skips the text step. A reply under any of these changes only what it names.
 
 The words shown to the team are fixed here. ``stories`` decides and writes, ``story_design`` makes the
 pictures.
@@ -29,6 +30,7 @@ from sqlalchemy.orm import Session
 from newsroom.db.models import SnapStory, SnapStorySnap, SnapStoryWeek
 from newsroom.llm import LLMProtocol
 from newsroom.snapchat import stories as st
+from newsroom.snapchat import story_cards as sc
 from newsroom.snapchat import story_design as sd
 from newsroom.snapchat.photos import preview_jpeg
 from newsroom.snapchat.slack import AR_WEEKDAYS, _domain, _esc, _rtl, _with_file_retry
@@ -48,6 +50,7 @@ IDEAS_BLOCK = "story_ideas"
 OPTION_MAX = 75  # Slack's limit for a checkbox's title and description
 
 HOW_TO_EDIT = "للتعديل: اكتبوا رقم السنابة والتعديل المطلوب في رد هنا."
+HOW_TO_EDIT_CARD = "للتعديل: اكتبوا التعديل المطلوب في رد هنا."
 
 Blocks = list[dict[str, Any]]
 
@@ -78,14 +81,14 @@ def _cut(text: str) -> str:
 
 
 def story_title(story: SnapStory, cfg: StoryConfig) -> str:
-    return f"{cfg.line} · «{story.brand}»"
+    return f"{cfg.line(story.line).name} · «{story.brand}»"
 
 
 def day_phrase(day: date | None, today: date) -> str:
-    """«النشر غدًا الاثنين»."""
+    """«النشر غدا الاثنين»."""
     if day is None or day < today:
         return "النشر في أقرب وقت"
-    near = {0: "اليوم ", 1: "غدًا "}.get((day - today).days, "يوم ")
+    near = {0: "اليوم ", 1: "غدا "}.get((day - today).days, "يوم ")
     return f"النشر {near}{AR_WEEKDAYS[day.weekday()]}"
 
 
@@ -96,52 +99,69 @@ def snap_numbers(numbers: Sequence[int]) -> str:
 
 
 def count_snaps(n: int) -> str:
+    if n == 1:
+        return "سنابة واحدة"
     return f"{n} سنابات" if 3 <= n <= 10 else f"{n} سنابة"
 
 
 def ideas_blocks(
     week: SnapStoryWeek, ideas: Sequence[SnapStory], cfg: StoryConfig, picked: Sequence[SnapStory] = ()
 ) -> tuple[str, Blocks]:
-    title = "أي قصتين ننشر هذا الأسبوع؟"
-    need = len(cfg.schedule.publish_days)
+    title = "ماذا ننشر هذا الأسبوع؟"
     if picked:
-        days = " · ".join(
-            f"{AR_WEEKDAYS[s.publish_date.weekday()]}: «{_esc(s.brand)}»" for s in picked if s.publish_date
+        days = "\n".join(
+            f"✓ {AR_WEEKDAYS[s.publish_date.weekday()]}: {_esc(story_title(s, cfg))}"
+            for s in sorted(picked, key=lambda s: s.publish_date or date.max)
+            if s.publish_date
         )
-        listed = "\n".join(f"• {_esc(story_title(s, cfg))}: {_esc(s.hook)}" for s in ideas)
-        by = f" · اختارها <@{week.picked_by}>" if week.picked_by else ""
+        by = f"\nاعتمدها <@{week.picked_by}>" if week.picked_by else ""
         return title, [
-            _section(f"*{title}*\n{listed}"),
-            _section(f"*✓ {days}*{by}"),
-            _context("يصل نص كل قصة في الردود قبل نشرها بيوم."),
+            _section(f"*{title}*"),
+            _section(f"{days}{by}"),
+            _context("يصل نص كل قصة في الردود قبل نشرها بيوم، ومحتوى السبت يصل يوم الخميس."),
         ]
-    chosen = "قصتين" if need == 2 else f"{need} قصص"
-    options = [
-        {
-            "text": {"type": "plain_text", "text": _cut(f"{story_title(s, cfg)}")},
-            "description": {"type": "plain_text", "text": _cut(s.hook)},
-            "value": str(s.id),
+    suggested = st.suggestion(ideas, week.week, cfg)
+    saudi = sum(s.region == "local" for s in suggested)
+    mix = f"{_brands(saudi, 'سعودي')} و{_brands(len(suggested) - saudi, 'عالمي')}"
+    blocks: Blocks = [_section(f"*{title}*\nاختاروا فكرة واحدة لكل يوم. المحدد الآن هو اقتراحنا: {mix}.")]
+    for line in cfg.lines:
+        mine = [s for s in ideas if s.line == line.key]
+        name = f"*{AR_WEEKDAYS[st.WEEKDAYS.index(line.day)]}: {line.name}*"
+        if not mine:
+            blocks.append(_section(f"{name}\nلم أجد فكرة بمصدر موثوق لهذا الأسبوع."))
+            continue
+        options = {
+            s.id: {
+                "text": {"type": "plain_text", "text": _cut(f"«{s.brand}»")},
+                "description": {"type": "plain_text", "text": _cut(s.hook)},
+                "value": str(s.id),
+            }
+            for s in mine
         }
-        for s in ideas
-    ]
-    buttons = [
-        _button(PICK_ACTION, "اعتماد القصتين" if need == 2 else "اعتماد القصص", str(week.week), "primary")
-    ]
+        radio = {
+            "type": "radio_buttons",
+            "action_id": CHOICE_ACTION,
+            "options": list(options.values()),
+            "initial_option": next(options[s.id] for s in suggested if s.line == line.key),
+        }
+        # A new block id after «أفكار جديدة», or Slack would keep the old selection.
+        block_id = f"{IDEAS_BLOCK}:{line.key}:{week.refreshes}"
+        blocks += [_section(name), {"type": "actions", "block_id": block_id, "elements": [radio]}]
+    buttons = [_button(PICK_ACTION, "اعتماد اختيارات الأسبوع", str(week.week), "primary")]
     if week.refreshes < cfg.limits.refreshes:
         buttons.append(_button(NEW_IDEAS_ACTION, "أفكار جديدة", str(week.week)))
-    return title, [
-        _section(f"*{title}*\nاختاروا {chosen} من {len(ideas)}. القصص التي لا تُختار تبقى لأسابيع قادمة."),
-        {
-            "type": "actions",
-            "block_id": IDEAS_BLOCK,
-            "elements": [{"type": "checkboxes", "action_id": CHOICE_ACTION, "options": options}],
-        },
-        {"type": "actions", "elements": buttons},
-    ]
+    return title, [*blocks, {"type": "actions", "elements": buttons}]
+
+
+def _brands(n: int, kind: str) -> str:
+    """«3 براندات سعودية», «براند عالمي واحد»."""
+    if n == 1:
+        return f"براند {kind} واحد"
+    return f"{n} براندات {kind}ة"
 
 
 def text_blocks(story: SnapStory, cfg: StoryConfig, today: date) -> tuple[str, Blocks]:
-    title = f"نص قصة «{story.brand}» · {day_phrase(story.publish_date, today)}"
+    title = f"نص «{cfg.line(story.line).name}» · «{story.brand}» · {day_phrase(story.publish_date, today)}"
     lines = [f"*{s.position}.* " + "\n".join(_esc(p) for p in s.paragraphs) for s in story.snaps]
     blocks = [_section(f"*{_esc(title)}*\n{HOW_TO_EDIT}")]
     blocks += [_section("\n\n".join(lines[i : i + 4])) for i in range(0, len(lines), 4)]  # 3,000 a section
@@ -168,11 +188,11 @@ def _links(urls: Sequence[str]) -> str:
 
 def design_blocks(story: SnapStory, cfg: StoryConfig, today: date, file_id: str) -> tuple[str, Blocks]:
     title = f"{story_title(story, cfg)} · {day_phrase(story.publish_date, today)}"
-    n = len(story.snaps)
+    ready = f"قصة من {count_snaps(len(story.snaps))} جاهزة للنشر. تجدون السنابات بالترتيب داخل الردود."
+    if cfg.line(story.line).is_card:
+        ready = "سنابة واحدة جاهزة للنشر، وتجدونها بالحجم الكامل داخل الردود."
     blocks: Blocks = [
-        _section(
-            f"*{_esc(title)}*\nقصة من {count_snaps(n)} جاهزة للنشر. تجدون السنابات بالترتيب داخل الردود."
-        ),
+        _section(f"*{_esc(title)}*\n{ready}"),
         {"type": "image", "slack_file": {"id": file_id}, "alt_text": title[:2000]},
     ]
     credits = list(dict.fromkeys(s.photo_credit for s in story.snaps if s.photo_credit))
@@ -183,26 +203,30 @@ def design_blocks(story: SnapStory, cfg: StoryConfig, today: date, file_id: str)
     if story.to_confirm:
         blocks.append(_section(f"⚠️ للتأكد قبل النشر: {_esc(story.to_confirm)}"))
     if story.decision:
-        said = "✓ نُشرت" if story.decision == "published" else "✕ لن تُنشر"
-        by = f" · سجّله <@{story.decided_by}>" if story.decided_by else ""
+        said = "✓ نشرت" if story.decision == "published" else "✕ لن تنشر"
+        by = f" · سجله <@{story.decided_by}>" if story.decided_by else ""
         blocks += [
             _section(said + by),
             {"type": "actions", "elements": [_button(UNDO_ACTION, "تراجع", str(story.id))]},
         ]
     else:
         buttons = [
-            _button(PUBLISHED_ACTION, "✓ نُشرت", str(story.id), "primary"),
-            _button(REJECTED_ACTION, "✕ لن تُنشر", str(story.id), "danger"),
+            _button(PUBLISHED_ACTION, "✓ نشرت", str(story.id), "primary"),
+            _button(REJECTED_ACTION, "✕ لن تنشر", str(story.id), "danger"),
         ]
         blocks.append({"type": "actions", "elements": buttons})
     return title, blocks
 
 
 def chosen_ids(body: dict[str, Any]) -> list[int]:
-    """The ideas ticked when «اعتماد القصتين» was pressed."""
+    """What was selected, one idea per line, when «اعتماد اختيارات الأسبوع» was pressed."""
     values = (body.get("state") or {}).get("values") or {}
-    picked = ((values.get(IDEAS_BLOCK) or {}).get(CHOICE_ACTION) or {}).get("selected_options") or []
-    return [int(o["value"]) for o in picked]
+    picked = [
+        (block.get(CHOICE_ACTION) or {}).get("selected_option")
+        for block_id, block in values.items()
+        if block_id.startswith(IDEAS_BLOCK)
+    ]
+    return [int(o["value"]) for o in picked if o]
 
 
 # ── What the buttons do (fast, in the web service) ──────────────────────────────────────────────────
@@ -236,19 +260,25 @@ def pick(
     user: str,
     now: datetime,
 ) -> list[SnapStory]:
-    """The team's choice for the week, in publishing order."""
+    """The team's choice for the week. A line it did not name keeps the suggested idea."""
     row = session.get(SnapStoryWeek, week, with_for_update=True)  # two people may press at once
     if row is None or row.slack_ts is None:
         raise StoryError("لم أجد أفكار هذا الأسبوع.")
     if row.picked_at is not None:
-        raise StoryError("تم اختيار قصص هذا الأسبوع من قبل.")
+        raise StoryError("تم اعتماد اختيارات هذا الأسبوع من قبل.")
     ideas = offered(session, week)
     by_id = {s.id: s for s in ideas if s.status == "idea"}
-    chosen = [by_id[i] for i in dict.fromkeys(ids) if i in by_id]
-    need = len(cfg.schedule.publish_days)
-    if len(chosen) != need:
-        raise StoryError("اختاروا قصتين بالضبط." if need == 2 else f"اختاروا {need} قصص بالضبط.")
-    for story, day in zip(chosen, st.publish_dates(week, _today(now), need, cfg), strict=True):
+    named = [by_id[i] for i in dict.fromkeys(ids) if i in by_id]
+    if any(i not in by_id for i in ids):
+        raise StoryError("تغيرت الأفكار في الرسالة. اختاروا من الأفكار الحالية.")
+    if len({s.line for s in named}) != len(named):
+        raise StoryError("اختاروا فكرة واحدة فقط لكل يوم.")
+    by_line = {s.line: s for s in [*st.suggestion(ideas, week, cfg), *named]}
+    chosen = [by_line[line.key] for line in cfg.lines if line.key in by_line]
+    if not chosen:
+        raise StoryError("لم أجد أفكار هذا الأسبوع.")
+    days = st.publish_dates(week, _today(now), [s.line for s in chosen], cfg)
+    for story, day in zip(chosen, days, strict=True):
         story.status, story.publish_date, story.slack_channel = "picked", day, row.slack_channel
     row.picked_at, row.picked_by = now, user
     session.flush()
@@ -263,7 +293,7 @@ def ask_new_ideas(session: Session, cfg: StoryConfig, week: date) -> SnapStoryWe
     if row is None or row.slack_ts is None:
         raise StoryError("لم أجد أفكار هذا الأسبوع.")
     if row.picked_at is not None:
-        raise StoryError("تم اختيار قصص هذا الأسبوع من قبل.")
+        raise StoryError("تم اعتماد اختيارات هذا الأسبوع من قبل.")
     if row.refreshes >= cfg.limits.refreshes:
         raise StoryError("وصلنا إلى الحد الأسبوعي للأفكار الجديدة. اختاروا من الأفكار الحالية.")
     row.refreshes += 1
@@ -296,7 +326,7 @@ def decide(
     user: str,
     now: datetime,
 ) -> SnapStory:
-    """«نُشرت», «لن تُنشر», or None for «تراجع»."""
+    """«نشرت», «لن تنشر», or None for «تراجع»."""
     story = session.get(SnapStory, story_id)
     if story is None or not story.design_ts or not story.overview_file_id:
         raise StoryError("لم أجد هذه القصة.")
@@ -311,7 +341,7 @@ def decide(
 
 def _next(row: SnapStory, status: str) -> None:
     """Move a story to its next step, which starts with fresh tries."""
-    row.status, row.attempts, row.tried_at = status, 0, None
+    row.status, row.attempts, row.tried_at, row.failure = status, 0, None, ""
 
 
 def retry(session: Session, value: str) -> None:
@@ -333,10 +363,12 @@ def report_given_up(
     for row in st.given_up(session, now, cfg):
         thread: str | None = None
         if isinstance(row, SnapStoryWeek):
-            text, value = "تعذّر عليّ تجهيز أفكار قصص هذا الأسبوع.", f"week:{row.week}"
+            text, value = "تعذر علي تجهيز أفكار قصص هذا الأسبوع.", f"week:{row.week}"
         else:
-            part = "تصميم" if row.status == "approved" else "نص"
-            text, value = f"تعذّر عليّ تجهيز {part} قصة «{row.brand}».", f"story:{row.id}"
+            part = "تصميم " if row.status == "approved" else "نص "
+            if cfg.line(row.line).is_card:
+                part = ""
+            text, value = f"تعذر علي تجهيز {part}{story_title(row, cfg)}. {row.failure}", f"story:{row.id}"
             week = session.get(SnapStoryWeek, row.week) if row.week else None
             thread = week.slack_ts if week else None
         blocks = [
@@ -371,8 +403,9 @@ def claim(session: Session, job: Job, now: datetime, cfg: StoryConfig, force: bo
     return True
 
 
-def failed(session: Session, job: Job, now: datetime, cfg: StoryConfig, final: bool) -> None:
-    """Let a failed job run again in ten minutes, or give up at once when trying again cannot help."""
+def failed(session: Session, job: Job, now: datetime, cfg: StoryConfig, final: str = "") -> None:
+    """``final`` is a reason that trying again cannot change; the team is told it. Let any other failed
+    job run again in ten minutes."""
     row = (
         session.get(SnapStory, job.story_id)
         if job.story_id is not None
@@ -383,15 +416,23 @@ def failed(session: Session, job: Job, now: datetime, cfg: StoryConfig, final: b
     if row is not None:
         row.tried_at = now - st.RETRY_AFTER + timedelta(minutes=0 if final else 10)
         row.attempts = cfg.limits.tries if final else row.attempts
+        if isinstance(row, SnapStory):
+            row.failure = final
 
 
 def send_ideas(
-    session: Session, client: WebClient, llm: LLMProtocol, cfg: StoryConfig, channel: str, week: date
+    session: Session,
+    client: WebClient,
+    llm: LLMProtocol,
+    cfg: StoryConfig,
+    channel: str,
+    week: date,
+    usable: st.IdeaCheck,
 ) -> SnapStoryWeek:
     row = session.get(SnapStoryWeek, week)
     if row is None:
         raise StoryError("لم أجد أفكار هذا الأسبوع.")
-    ideas = st.weekly_ideas(session, llm, cfg, week)
+    ideas = st.weekly_ideas(session, llm, cfg, week, usable=usable)
     text, blocks = ideas_blocks(row, ideas, cfg)
     resp = client.chat_postMessage(channel=channel, text=text, blocks=blocks)
     row.slack_channel, row.slack_ts = str(resp["channel"]), str(resp["ts"])
@@ -401,13 +442,18 @@ def send_ideas(
 
 
 def refresh_ideas(
-    session: Session, client: WebClient, llm: LLMProtocol, cfg: StoryConfig, week: date
+    session: Session,
+    client: WebClient,
+    llm: LLMProtocol,
+    cfg: StoryConfig,
+    week: date,
+    usable: st.IdeaCheck,
 ) -> SnapStoryWeek:
     """Other ideas in the same message, after «أفكار جديدة»."""
-    ideas = st.weekly_ideas(session, llm, cfg, week, fresh=True)
+    ideas = st.weekly_ideas(session, llm, cfg, week, fresh=True, usable=usable)
     row = session.get(SnapStoryWeek, week, with_for_update=True)
     if row is None or row.picked_at is not None:  # someone picked while the search ran
-        raise StoryError("تم اختيار قصص هذا الأسبوع من قبل.")
+        raise StoryError("تم اعتماد اختيارات هذا الأسبوع من قبل.")
     _update(client, row.slack_channel, row.slack_ts, ideas_blocks(row, ideas, cfg))
     session.commit()
     return row
@@ -423,7 +469,9 @@ def remind(session: Session, client: WebClient, week: date, now: datetime) -> No
         channel=str(row.slack_channel),
         thread_ts=str(row.slack_ts),
         reply_broadcast=True,
-        text=_rtl("تذكير: لم تُختر قصص هذا الأسبوع بعد. اختاروها من الرسالة الأصلية ليصل نص القصة الأولى."),
+        text=_rtl(
+            "تذكير: لم تعتمد اختيارات هذا الأسبوع بعد. اعتمدوها من الرسالة الأصلية ليصل نص القصة الأولى."
+        ),
     )
 
 
@@ -460,9 +508,16 @@ def send_design(
     now: datetime,
 ) -> None:
     story = session.get(SnapStory, story_id)
-    if story is None or not story.snaps:
+    if story is None:
         raise StoryError("لم أجد هذه القصة.")
-    designer.design(story)
+    if cfg.line(story.line).is_card:
+        if not story.snaps:
+            maker = sc.CardMaker(designer.llm, session, designer.http, cfg)
+            maker.make(story, lambda s: designer.render(sd.views_of(s, cfg))[0])
+    elif not story.snaps:
+        raise StoryError("لم أجد نص هذه القصة.")
+    else:
+        designer.design(story)
     session.commit()  # as above: keep the pictures if Slack fails
     pngs = designer.render(sd.views_of(story, cfg))
     file_id = _upload_overview(client, story, pngs)
@@ -481,14 +536,20 @@ def send_design(
     _next(story, "designed")
     story.design_ts, story.overview_file_id = str(resp["ts"]), file_id
     session.commit()  # the message is out: whatever happens next, it is never sent again
+    card = cfg.line(story.line).is_card
     comment = f"السنابات بترتيب النشر، من 1 إلى {len(pngs)}\n{HOW_TO_EDIT}"
+    if card:
+        comment = f"السنابة بالحجم الكامل.\n{HOW_TO_EDIT_CARD}"
     try:
         _attach(client, story, dict(enumerate(pngs, start=1)), comment)
     except Exception as exc:  # noqa: BLE001 - once more, then tell the team
         log.warning("snap.stories.attach_failed", story=story.id, error=str(exc)[:200])
         _attach(client, story, dict(enumerate(pngs, start=1)), comment)
     weak = [s.position for s in story.snaps if s.needs_picture]
-    if weak:
+    if card and not story.logos:
+        note = f"لم أجد شعار «{story.brand}». أرفقوه في رد هنا وسأضعه على السنابة."
+        client.chat_postMessage(channel=channel, thread_ts=story.design_ts, text=_rtl(note))
+    elif weak:
         note = (
             f"{snap_numbers(weak)}: تحتاج صورة أنسب. أرفقوا الصورة في رد هنا مع رقم السنابة وسأضعها مكانها."
         )
@@ -572,8 +633,8 @@ def handle_reply(
         return plan.action
     if plan.action == "new_ideas" and week is not None:
         ask_new_ideas(session, cfg, week.week)
-        refresh_ideas(session, client, llm, cfg, week.week)
-        say("وضعت أفكارًا جديدة في الرسالة الأصلية.")
+        refresh_ideas(session, client, llm, cfg, week.week, partial(sc.enough_logos, cfg=cfg, http=http))
+        say("وضعت أفكار جديدة في الرسالة الأصلية.")
         return plan.action
     number = plan.story or (1 if len(stories) == 1 else 0)
     story = stories[number - 1] if 1 <= number <= len(stories) else None
@@ -584,7 +645,7 @@ def handle_reply(
         designer = sd.StoryDesigner(llm, session, http, cfg, render)
         say(edit_snaps(session, client, designer, cfg, story, plan.edits, pictures, now))
     else:
-        say(plan.reply.strip() or "اكتبوا رقم السنابة والتعديل المطلوب، مثل: «السنابة 3: غيّروا الصورة».")
+        say(plan.reply.strip() or "اكتبوا رقم السنابة والتعديل المطلوب، مثل: «السنابة 3: غيروا الصورة».")
     return plan.action
 
 
@@ -601,23 +662,27 @@ def edit_snaps(
     """Change only the Snaps that were named; returns the answer for the team."""
     designed = story.status == "designed"
     by_number = {s.position: s for s in story.snaps}
-    if designed and any(s.photo is None for s in story.snaps):
+    card = cfg.line(story.line).is_card
+    if designed and not card and any(s.photo is None for s in story.snaps):
         raise StoryError("انتهت مدة حفظ صور هذه القصة، ولا يمكن تعديل تصميمها.")
     changed: list[int] = []
     notes: list[str] = []
     for edit in edits:
-        snap = by_number.get(edit.snap)
+        snap = by_number.get(1 if card else edit.snap)
         if snap is None:
             notes.append(f"القصة من {count_snaps(len(by_number))}، ولا توجد سنابة رقم {edit.snap}.")
             continue
-        done, note = _edit_one(designer, story, snap, edit, pictures, designed)
+        if card:
+            done, note = _edit_card(story, snap, edit, pictures, cfg)
+        else:
+            done, note = _edit_one(designer, story, snap, edit, pictures, designed)
         changed += [snap.position] if done and snap.position not in changed else []
         notes += [note] if note else []
     session.flush()
     if not changed:
         return "\n".join(notes) or "لم يتغير شيء. اكتبوا رقم السنابة والنص الجديد كما تريدونه."
     changed.sort()
-    answer = f"تم تعديل {snap_numbers(changed)}، والباقي كما هو."
+    answer = "تم تعديل السنابة." if card else f"تم تعديل {snap_numbers(changed)}، والباقي كما هو."
     if designed:
         pngs = designer.render(sd.views_of(story, cfg))
         old, story.overview_file_id = story.overview_file_id, _upload_overview(client, story, pngs)
@@ -672,6 +737,33 @@ def _edit_one(
                 f"أبقيت صورة السنابة رقم {edit.snap}، لأن الصور الأخرى أضعف منها. أرفقوا صورة في رد هنا "
                 "مع رقم السنابة وسأضعها مكانها."
             )
+    return done, note
+
+
+def _edit_card(
+    story: SnapStory, snap: SnapStorySnap, edit: st.SnapEdit, pictures: Sequence[bytes], cfg: StoryConfig
+) -> tuple[bool, str]:
+    """As above for a line of one Snap: its pieces keep their number and order, and pictures are logos."""
+    done, note = False, ""
+    words = st.clean_paragraphs(edit.paragraphs)
+    if words and words != list(snap.paragraphs):
+        if len(words) == len(snap.paragraphs):
+            snap.paragraphs, done = words, True
+        else:
+            note = "لم أفهم أي سطر تقصدون. اكتبوا السطر كما هو الآن ثم السطر الجديد."
+    if edit.picture == "attached":
+        image = pictures[edit.attached - 1] if 1 <= edit.attached <= len(pictures) else None
+        if image is None:
+            return done, "لم يصلني الشعار. أرفقوه في رد هنا."
+        note = sc.set_logo(story, image, edit.year, cfg) or note
+        done = done or not note
+    elif edit.picture == "remove" or edit.new_year:
+        note = (
+            sc.change_logo(story, edit.year, "" if edit.picture == "remove" else edit.new_year, cfg) or note
+        )
+        done = done or not note
+    elif edit.picture == "other":
+        note = "أرفقوا الشعار الذي تريدونه في رد هنا وسأضعه على السنابة."
     return done, note
 
 

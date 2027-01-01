@@ -541,7 +541,7 @@ def build_app(
 
     @app.action(CHOICE_ACTION)
     def ticked(ack: Ack) -> None:
-        ack()  # the choice is read when «اعتماد القصتين» is pressed
+        ack()  # the choice is read when «اعتماد اختيارات الأسبوع» is pressed
 
     def story_click(body: dict[str, Any], client: WebClient, act: Callable[[Session, str, str], Any]) -> bool:
         """Run one button's work; a refusal or an error is told only to whoever pressed it."""
@@ -554,7 +554,7 @@ def build_app(
             text = str(exc)
         except Exception as exc:  # noqa: BLE001
             log.error("snap.stories.click_failed", error=str(exc)[:300])
-            text = "لم يُحفظ الاختيار. حاولوا مرة أخرى."
+            text = "لم يحفظ الاختيار. حاولوا مرة أخرى."
         channel = str(body.get("channel", {}).get("id", ""))
         thread = str((body.get("message") or {}).get("thread_ts") or "") or None
         client.chat_postEphemeral(channel=channel, user=user, text=text, thread_ts=thread)
