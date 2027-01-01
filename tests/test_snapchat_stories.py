@@ -856,6 +856,15 @@ def test_logopedia_sections_give_each_logo_its_years() -> None:
     ]
 
 
+def test_logopedia_list_of_logos_is_read_first() -> None:
+    toc = "{{ImageTOC\n||1893-1898\n|Shop 1898.svg|1898–1903\n|Shop (2011).png|2011–present}}\n"
+    assert sc.timeline_files(toc + WIKITEXT) == [
+        ("1898–1903", "Shop 1898.svg"),
+        ("2011–present", "Shop (2011).png"),
+    ]
+    assert sc._spread(range(30), 4) == [0, 10, 19, 29]
+
+
 def wiki(files: int) -> httpx.Client:
     """Logopedia with one page of ``files`` logos; Commons has nothing."""
 

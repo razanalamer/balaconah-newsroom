@@ -121,20 +121,36 @@ class OldLogo:
     image: bytes = b""
 
 
-_HEADING = re.compile(r"^==\s*([^=].*?)\s*==\s*$", re.M)
+_HEADING = re.compile(r"^={2,4}\s*([^=].*?)\s*={2,4}\s*$", re.M)
+_TOC = re.compile(r"\{\{ImageTOC(.*?)\}\}", re.S | re.I)
 _FILE = re.compile(r"([^|\[\]\n{}=:<>/]+?\.(?:svg|png|jpe?g|webp|gif))\b", re.I)
 _YEAR = re.compile(r"(?:1[89]|20)\d\d")
 
 
 def timeline_files(wikitext: str) -> list[tuple[str, str]]:
-    """(years, file) of each section of a Logopedia page that is about a period; the section's first file."""
-    parts = _HEADING.split(wikitext)
+    """(years, file) of a brand's logos on its Logopedia page. Most pages start with the whole list
+    («|Shop 1971.svg|1971–1987»); otherwise each section about a period gives its first file."""
     out = []
+    for toc in _TOC.findall(wikitext):
+        for line in toc.split("\n"):
+            file, _, years = line.strip().lstrip("|").partition("|")
+            if _FILE.fullmatch(file.strip()) and _YEAR.search(years):
+                out.append((years.strip(), file.strip()))
+    if out:
+        return out
+    parts = _HEADING.split(wikitext)
     for title, body in zip(parts[1::2], parts[2::2], strict=True):
         found = _FILE.search(body)
         if _YEAR.search(title) and found:
             out.append((re.sub(r"<[^>]*>|'''?", "", title), found.group(1).strip()))
     return out
+
+
+def _spread[T](items: Sequence[T], most: int) -> list[T]:
+    """At most ``most`` of them, evenly over the years, with the first and the last."""
+    if len(items) <= most:
+        return list(items)
+    return [items[round(i * (len(items) - 1) / (most - 1))] for i in range(most)]
 
 
 def old_logos(name: str, http: httpx.Client) -> list[OldLogo]:
@@ -150,6 +166,7 @@ def old_logos(name: str, http: httpx.Client) -> list[OldLogo]:
         if title:
             page = {"action": "parse", "page": title, "prop": "wikitext", "redirects": 1, "format": "json"}
             files = timeline_files(str(_json(http, LOGOPEDIA, page)["parse"]["wikitext"]["*"]))
+            files = _spread(files, MAX_CANDIDATES)
             urls = _file_urls(http, LOGOPEDIA, [f for _, f in files])
             out += [OldLogo(urls[_title(f)], f"{y}; {f}") for y, f in files if _title(f) in urls]
     except (httpx.HTTPError, ValueError, LookupError, AttributeError) as exc:
@@ -259,7 +276,8 @@ def card_html(story: SnapStory, cfg: st.StoryConfig, scale: float = 1.0) -> str:
 
 
 def _rich(text: str) -> str:
-    safe = d.ltr_numbers(html.escape(d.clean_text(text), quote=False))
+    joined = re.sub(r"(?<=\d) (?=\w)", "\u00a0", d.clean_text(text))  # «30 سنة» stays on one line
+    safe = d.ltr_numbers(html.escape(joined, quote=False))
     return re.sub(r"\*(.+?)\*", r"<em>\1</em>", safe)
 
 
