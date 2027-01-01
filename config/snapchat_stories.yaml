@@ -4,6 +4,7 @@
 enabled: true              # false stops the weekly ideas and everything after them
 
 schedule:                  # Riyadh time
+  first_week: 2027-01-10   # no ideas message before this Sunday (Razan, 1 Jan 2027)
   ideas_day: sun
   send_at: "10:00"         # ideas on Sunday; a story's text on the last working day before it is published
   remind_at: "17:00"       # one reminder on the same day when nobody picked; the bot never picks by itself
