@@ -101,7 +101,7 @@ limits:
 used_brands:               # told or designed by hand, so never offered again in the same line; with the day it was
                            # published, the brand also rests in the other lines
   - {line: how, brand: الخطوط السعودية, brand_en: Saudia, published: 2026-12-28}
-  - {line: how, brand: Lamborghini, brand_en: Lamborghini}
+  - {line: how, brand: Lamborghini, brand_en: Lamborghini, published: 2026-12-30}
   - {line: number, brand: Snapchat, brand_en: Snapchat, published: 2027-01-01}
   - {line: how, brand: البيك, brand_en: ALBAIK}
   - {line: turn, brand: البيك, brand_en: ALBAIK}
