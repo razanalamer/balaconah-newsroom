@@ -1,27 +1,96 @@
-# The brand-stories line of the Snapchat bot (ADR A53). Format, wording and delivery approved by Razan on
-# 27 Dec 2026; change them here with her OK, never in code.
+# The brand-stories lines of the Snapchat bot (ADR A53, five lines since A68). Names, days, format, wording and
+# delivery approved by Razan on 27 Dec 2026 and 1 Jan 2027; change them here with her OK, never in code.
 
 enabled: true              # false stops the weekly ideas and everything after them
 
-line: كيف بدأت؟            # how a brand began; the orange tag on Snap 1. Other lines are not automated yet
-
 schedule:                  # Riyadh time
   ideas_day: sun
-  send_at: "10:00"         # ideas on Sunday; a story's text the day before it is published
+  send_at: "10:00"         # ideas on Sunday; a story's text on the last working day before it is published
   remind_at: "17:00"       # one reminder on the same day when nobody picked; the bot never picks by itself
   send_until: "20:00"      # never a first message late at night (after a restart or a merge)
-  publish_days: [mon, wed]
+  rest_days: [fri, sat]    # nothing is sent for approval on these: Saturday's Snap comes on Thursday
+
+mix:                       # Saudi brands among the week's five: 3, the next week 2, and so on
+  saudi: [3, 2]
+
+lines:                     # one a week each. kind story = several Snaps, text approved before the design;
+                           # number and journey = one Snap, text and design together
+  - key: how
+    name: كيف بدأت؟
+    day: mon
+    kind: story
+    min_snaps: 5
+    max_snaps: 10
+    brief: >-
+      how the brand BEGAN: the founder, the first shop, the first product, the first customer, the accident
+      that started it. The origin of a logo, a famous product or a later turning point is not this line,
+      unless it is part of the beginning itself.
+    example: |-
+      1. *«الخطوط السعودية»* / بطائرة واحدة فقط.. *وكانت هدية!*
+      2. التقى الملك «عبدالعزيز» بالرئيس الأمريكي «روزفلت» على متن سفينة حربية في فبراير 1945. / وأهداه «روزفلت» في العام نفسه *طائرة من طراز «DC-3».*
+      3. ركبها الملك «عبدالعزيز» *لأول مرة* في 30 سبتمبر 1945، وسافر بها من عفيف إلى الطائف. / ثم قرر شراء *طائرتين إضافيتين.*
+      4. وكان الملك يجلس في رحلاته *بجانب الطيار*، وعلى وجهه *ابتسامة كبيرة.* / هذا ما رواه طياره «جو غرانت».
+      9. واختاروا تاريخ *30 سبتمبر* للكشف عنها، لأنه ذكرى أول رحلة للملك «عبدالعزيز». / من طائرة واحدة.. إلى أسطول يضم *أكثر من 140 طائرة.*
+  - key: number
+    name: أرقام بلكونة
+    day: tue
+    kind: number
+    brief: >-
+      ONE striking, current number about a brand that the reader knows and uses, with a dated source: the
+      brand itself, its annual report or an established newspaper. A number that makes people say «معقول؟»
+      and that one short sentence explains. Never a share price or a dull revenue figure.
+  - key: turn
+    name: نقطة تحول
+    day: wed
+    kind: story
+    min_snaps: 5
+    max_snaps: 10
+    brief: >-
+      ONE decisive event that changed the brand: a communication crisis and how the brand handled it, a
+      product that failed, a change of name or owner, a bold decision that saved it. The story has a before,
+      the event, and what came out of it. Fair to the brand: only what reliable sources report.
+    example: |-
+      1. *«البيك»* / كيف غير اسمه بعد أن قلده 400 مطعم؟
+      2. في 1974، افتتح شكور أبو غزالة *أول مطعم بروست* في السعودية، في حي الشرفية بجدة. / وكان اسمه «بروست».
+      3. في البداية، كان الدجاج المقلي جديد على الناس، والزبائن قليلين. / وكان شكور يتساءل: *لماذا لا يأتي الناس إلى المطعم؟*
+      6. وانتشر التقليد. في جدة وحدها، *400 مطعم بروست* تستخدم العلامة نفسها، والزبائن لا يفرقون بين الأصلي والمقلد.
+      7. فقرر الأخوان *البدء بهوية جديدة،* ورسم إحسان شخصية «الكوكو» بقبعتها المعروفة.
+      9. انطلق الاسم الجديد في 1986، وهذه المرة *بعلامة تجارية مسجلة.* / واليوم شعار «البيك» مسجل في أكثر من 85 دولة.
+  - key: logo
+    name: قصة شعار
+    day: thu
+    kind: story
+    min_snaps: 4
+    max_snaps: 6
+    brief: >-
+      the story behind ONE logo or symbol: who drew it, where the idea came from, what it means. Told by the
+      brand or its designer, not a popular myth. The hook and the line under the brand's name on Snap 1 say
+      the word «شعار», so that everyone knows from the start that this is about the logo.
+    opening_word: شعار
+    example: |-
+      1. *«Ferrari»* / كيف انتقل شعار الحصان من طائرة حربية إلى سياراتها؟
+      2. في الحرب العالمية الأولى، كان الطيار الإيطالي «فرانشيسكو باراكا» يضع على طائرته *رسمة حصان.* / وبعد وفاته، صار من أبطال بلاده.
+      4. ويروي «إنزو» أن والدة الطيار قالت له: *ضع حصان ابني على سياراتك، سيجلب لك الحظ.*
+      6. وفي 1947، ظهر الحصان على *أول سيارة تحمل اسم «Ferrari»،* وبقي شعارها حتى اليوم.
+  - key: journey
+    name: رحلة شعار
+    day: sat
+    kind: journey
+    min_logos: 4
+    max_logos: 6
+    brief: >-
+      how ONE brand's logo changed over the years, shown side by side. The brand must have had at least 4
+      clearly different logos.
 
 limits:
-  ideas: 4                 # shown in one message; the team picks one per publish day
-  carried_ideas: 2         # at most this many were already offered in an earlier week
+  ideas_per_line: 2        # one Saudi and one international; the team picks one per line
   max_offers: 3            # an idea nobody picked after this many weeks is dropped
   refreshes: 3             # times a week «أفكار جديدة» can be pressed
-  min_snaps: 5
-  max_snaps: 10
+  brand_rest_days: 60      # a brand told in one line waits this long before another line offers it
   max_snap_chars: 190      # what fits on one Snap in the approved type size
-  idea_searches: 6         # paid web searches ($10 per 1,000) per ideas message
+  idea_searches: 15        # paid web searches ($10 per 1,000) per ideas message
   story_searches: 10       # and per story
+  card_searches: 5         # and per «أرقام بلكونة» or «رحلة شعار»
   page_reads: 8            # pages opened in full per story
   design_rounds: 3         # finished designs reviewed, as for the news posts (rule 3)
   pictures: 48             # pictures compared per story
@@ -29,17 +98,29 @@ limits:
   tries: 3                 # a job that keeps failing is reported in the channel after this many
   photo_retention_days: 14 # pictures kept this long for edits; the text stays
 
-used_brands:               # told before this table existed, so never offered again
-  - {brand: الخطوط السعودية, brand_en: Saudia}
+used_brands:               # told or designed by hand, so never offered again in the same line; with the day it is
+                           # published, the brand also rests in the other lines, and its line is taken that
+                           # week, so no ideas are offered for it
+  - {line: how, brand: الخطوط السعودية, brand_en: Saudia, published: 2026-12-28}
+  - {line: how, brand: Lamborghini, brand_en: Lamborghini, published: 2026-12-30}
+  - {line: number, brand: Snapchat, brand_en: Snapchat, published: 2027-01-01}
+  - {line: how, brand: البيك, brand_en: ALBAIK}
+  - {line: turn, brand: البيك, brand_en: ALBAIK, published: 2027-01-06, region: local}
+  - {line: logo, brand: Ferrari, brand_en: Ferrari, published: 2027-01-07}
+  - {line: journey, brand: Shell, brand_en: Shell, published: 2027-01-09}
+  - {line: journey, brand: Google, brand_en: Google, published: 2027-01-01}
+  - {line: journey, brand: المراعي, brand_en: Almarai}
 
-starter_ideas:             # beginnings only; offered first, before any new search
-  - {brand: البيك, brand_en: ALBAIK, region: local,
-     hook: "مطعم واحد في مستودع قديم بجدة عام 1974"}
-  - {brand: LEGO, brand_en: LEGO, region: international,
-     hook: "ورشة نجار دنماركي تحولت إلى أشهر مكعبات في العالم"}
-  - {brand: أرامكو, brand_en: Aramco, region: local,
+starter_ideas:             # offered first, before any new search
+  - {line: how, brand: أرامكو, brand_en: Aramco, region: local,
      hook: "سنوات من البحث، ثم تدفق النفط من البئر رقم 7"}
-  - {brand: Nike, brand_en: Nike, region: international,
-     hook: "أحذية كان المؤسس يبيعها من صندوق سيارته"}
-  - {brand: IKEA, brand_en: IKEA, region: international,
+  - {line: how, brand: IKEA, brand_en: IKEA, region: international,
      hook: "شاب سويدي عمره 17 سنة بدأ ببيع الأقلام"}
+  - {line: how, brand: LEGO, brand_en: LEGO, region: international,
+     hook: "ورشة نجار دنماركي تحولت إلى أشهر مكعبات في العالم"}
+  - {line: how, brand: Nike, brand_en: Nike, region: international,
+     hook: "أحذية كان المؤسس يبيعها من صندوق سيارته"}
+  - {line: turn, brand: Samsung, brand_en: Samsung, region: international,
+     hook: "هاتف احترقت بطارياته، فأوقفت الشركة بيعه"}
+  - {line: logo, brand: الخطوط السعودية, brand_en: Saudia, region: local,
+     hook: "شعار من السبعينات عاد في 2023"}
