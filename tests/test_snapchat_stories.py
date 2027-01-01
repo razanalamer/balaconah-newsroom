@@ -698,7 +698,16 @@ def test_real_render_is_a_full_size_snap() -> None:
 def test_foreign_names_take_qaf_and_a_tractor_is_haratha() -> None:
     line = "كان «فيروتشيو لامبورغيني» *ميكانيكيًا*، قبل «غوغل»، ورد عليه غاضبًا"
     assert st.clean_paragraphs([line]) == [
-        "كان «فيروتشيو لامبورقيني» *ميكانيكيًا*، قبل «قوقل»، ورد عليه غاضبًا"
+        "كان «فيروتشيو لامبورقيني» *ميكانيكيا*، قبل «قوقل»، ورد عليه غاضبا"
     ]
     assert st.snap_problems(2, ["وصنع *الجرارات* الزراعية"], CFG.limits)
     assert not st.snap_problems(2, ["وصنع *الحراثات* الزراعية"], CFG.limits)
+
+
+def test_no_tanween_or_shadda_in_a_story() -> None:
+    line = "قلّده 400 مطعم، وكان *جديدًا* على الناس"
+    assert st.clean_paragraphs([line], keep_tanween=True) == ["قلده 400 مطعم، وكان *جديدًا* على الناس"]
+    assert any("جديدًا" in p for p in st.snap_problems(2, [line], CFG.limits))
+    assert st.clean_paragraphs([line]) == ["قلده 400 مطعم، وكان *جديدا* على الناس"]
+    assert not st.snap_problems(2, ["كان الدجاج المقلي *جديد* على الناس"], CFG.limits)
+    assert not st.MARKS.search(st.unmarked("أُهديت للملك، وجرّبها أيضًا"))

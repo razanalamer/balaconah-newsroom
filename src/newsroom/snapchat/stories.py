@@ -244,10 +244,10 @@ def pool(session: Session, cfg: StoryConfig) -> list[SnapStory]:
 
 def _story(idea: Idea) -> SnapStory:
     return SnapStory(
-        brand=saudi_spelling(clean_text(idea.brand)).strip("«» "),
+        brand=saudi_spelling(unmarked(clean_text(idea.brand))).strip("«» "),
         brand_en=idea.brand_en.strip(),
         region=idea.region,
-        hook=saudi_spelling(clean_text(idea.hook)).rstrip("."),
+        hook=saudi_spelling(unmarked(clean_text(idea.hook))).rstrip("."),
         source_urls=list(idea.source_urls),
         status="idea",
         times_offered=0,
@@ -353,15 +353,19 @@ COPY_RULES = """COPY RULES (Razan's; every one is standing)
 - Sentences built the Arabic way, never translated English: «واختاروا تاريخ 30 سبتمبر للكشف عنها», not
   «واختاروا للكشف عنها 30 سبتمبر».
 - NEVER the "not X, but Y" turn, and never the word «بل» or «وإنما»: say directly what happened.
-- Always clear which thing and who did it: «الطائرة التي أُهديت للملك», not «الطائرة»; «وأهداه «روزفلت»»,
+- Always clear which thing and who did it: «الطائرة التي أهديت للملك», not «الطائرة»; «وأهداه «روزفلت»»,
   not «وأهدي له». A name that a reader may not know gets a word that explains it («طياره «جو غرانت»»).
 - Names of people and brands in «». Well-known international brands in English letters. «الخطوط السعودية»,
   never «السعودية» alone for the airline.
 - A foreign name or word written in Arabic takes «ق» for the hard "g", as Saudis say it, never «غ»:
   «لامبورقيني», «قوقل», «هامبرقر» (Balaconah's editorial guide).
 - No word that means something bad in Saudi slang: a tractor is «حراثة», never «جرار».
-- Western digits (1974), and light grammar: «ترخيص أولي» over «ترخيصًا أوليًا», «لمدة طويلة» over
-  «طويلًا». A brand's look is «الهوية», not «الشكل».
+- No tanween, no shadda and no other marks: they make the text feel forced. Choose words that read well
+  without them: «كان الدجاج المقلي جديد على الناس», never «جديدًا»; «بعلامة مسجلة» over «سجلوها رسميًا»;
+  «لمدة طويلة» over «طويلًا»; «قلده 400 مطعم», never «قلّده».
+- A question or a short line must be complete on its own: «لماذا لا يأتي الناس إلى المطعم؟», not «لماذا لا
+  يدخل الناس؟», which leaves the reader asking where.
+- Western digits (1974). A brand's look is «الهوية», not «الشكل».
 - True to the source: no exaggeration, no guess, no invented quote, number or date."""
 
 STORY_ROLE = """You tell how brands began on the Snapchat account of Balaconah (بلكونة), a Saudi media brand
@@ -388,7 +392,7 @@ THE STORY RAZAN APPROVED, AS THE STANDARD (line «كيف بدأت؟»)
    في العام نفسه *طائرة من طراز «DC-3».*
 3. ركبها الملك «عبدالعزيز» *لأول مرة* في 30 سبتمبر 1945، وسافر بها من عفيف إلى الطائف. / ثم قرر شراء
    *طائرتين إضافيتين.*
-4. وكان الملك يجلس غالبًا *بجانب الطيار* في رحلاته، وعلى وجهه *ابتسامة كبيرة.* / هذا ما رواه طياره «جو
+4. وكان الملك يجلس في رحلاته *بجانب الطيار*، وعلى وجهه *ابتسامة كبيرة.* / هذا ما رواه طياره «جو
    غرانت».
 9. واختاروا تاريخ *30 سبتمبر* للكشف عنها، لأنه ذكرى أول رحلة للملك «عبدالعزيز». / من طائرة واحدة.. إلى
    أسطول يضم *أكثر من 140 طائرة.*
@@ -468,6 +472,8 @@ def write_story(session: Session, llm: LLMProtocol, cfg: StoryConfig, story: Sna
         if unsourced:
             numbers = "، ".join(str(n) for n in unsourced)
             text.to_confirm = f"{text.to_confirm} لم أجد مصدرًا مؤكدًا للسنابة رقم {numbers}.".strip()
+    for snap in text.snaps:  # a tanween that the second writing still has
+        snap.paragraphs = clean_paragraphs(snap.paragraphs)
     return text
 
 
@@ -503,13 +509,28 @@ def fact_problems(session: Session, llm: LLMProtocol, notes: str, text: StoryTex
 def tidy(text: StoryText, found: Research) -> StoryText:
     """Western digits, single spaces, no manual line breaks, and only sources the search returned."""
     for snap in text.snaps:
-        snap.paragraphs = clean_paragraphs(snap.paragraphs)
+        snap.paragraphs = clean_paragraphs(snap.paragraphs, keep_tanween=True)
         snap.source_urls = known_urls(snap.source_urls, found.urls)
     text.snaps = [s for s in text.snaps if s.paragraphs]
     return text
 
 
-def clean_paragraphs(paragraphs: Sequence[str]) -> list[str]:
+TANWEEN = "\u064b"  # «ً», as in «جديدًا»
+MARKS = re.compile("[\u064b-\u0652\u0670]")  # tanween, shadda and the short vowels
+
+
+def unmarked(text: str) -> str:
+    """Razan, 1 Jan 2027: tanween and shadda make the text feel forced."""
+    return MARKS.sub("", text)
+
+
+def clean_paragraphs(paragraphs: Sequence[str], *, keep_tanween: bool = False) -> list[str]:
+    """``keep_tanween`` leaves «ً» for ``snap_problems`` to see: «جديدًا» must be reworded to «جديد», while
+    «غالبًا» only loses its mark."""
+    if keep_tanween:
+        paragraphs = [TANWEEN.join(unmarked(x) for x in p.split(TANWEEN)) for p in paragraphs]
+    else:
+        paragraphs = [unmarked(p) for p in paragraphs]
     cleaned = (saudi_spelling(clean_text(p.replace("|", " "))) for p in paragraphs)
     # An asterisk without its pair would be printed as it is.
     return [p if p.count("*") % 2 == 0 else p.replace("*", "") for p in cleaned if p.strip("* ")]
@@ -549,6 +570,8 @@ def snap_problems(n: int, paragraphs: Sequence[str], limits: StoryLimits) -> lis
         out.append(f"Snap {n} has dialect: {', '.join(words)}.")
     if words := bad_slang_words(whole):
         out.append(f"Snap {n} uses {', '.join(words)}, bad slang for Saudis: a tractor is «حراثة».")
+    if words := [w.strip(".,،؛:!؟«»()") for w in whole.split() if TANWEEN in w]:
+        out.append(f"Snap {n} has tanween ({', '.join(words)}): reword it so that none is needed.")
     for p in paragraphs:
         parts = p.split("*")
         for i in range(1, len(parts), 2):  # the orange phrases
