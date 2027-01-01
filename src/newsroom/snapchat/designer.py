@@ -156,7 +156,8 @@ class PicturePlan(BaseModel):
         default_factory=list,
         description="2 or 3 concrete, photogenic things or places that illustrate this story when no news "
         "picture works, best first, each named exactly as its English Wikipedia article: FIFA World Cup "
-        "Trophy, Keffiyeh, Hamad International Airport. Not people, companies' offices or abstract ideas.",
+        "Trophy, Keffiyeh, Hamad International Airport. Not people, companies' offices or abstract ideas, "
+        "and not a city, skyline or famous tower unless the news is about that place.",
     )
 
 
@@ -172,8 +173,20 @@ class Look(BaseModel):
         default=False,
         description="True when nobody would stop scrolling for it (rule 17), however sharp and relevant: its "
         "main thing is a box, sign, banner, stand, leaflet or podium, people's backs, people standing about "
-        "or sitting in rows, a handshake, an empty room or corner, a messy or badly lit snapshot. False for "
+        "or sitting in rows, a handshake, an empty room or corner, a messy or badly lit snapshot, or a shot "
+        "so dark or so close that at a glance on a phone you can't tell what it shows. False for "
         "a clear moment, face, product, place or scene that is good to look at.",
+    )
+    logo_only: bool = Field(
+        default=False,
+        description="True when it is a flat logo file or graphic: a logo or name on a plain ground with "
+        "nothing else. False for a photo, also one of a sign or of a phone showing the company's app.",
+    )
+    artwork: bool = Field(
+        default=False,
+        description="True when it is the announcement itself as the company in the news designed it: its "
+        "launch or campaign artwork, advert or poster about this very news. False for a photo, a logo, a "
+        "news outlet's graphic and a long infographic or document whose text is too small to read.",
     )
     problem: str = Field(default="", description="If not usable: the rule number and why, in a few words.")
     frame: Literal["crop", "whole"] = Field(
@@ -227,14 +240,25 @@ class DesignReview(BaseModel):
         description="Rule 14: clearly an AI-generated picture, and AI imagery is not the story. "
         "False if unsure."
     )
-    unrelated: bool = Field(description="Rule 7: the picture has nothing to do with the story or its topic.")
+    unrelated: bool = Field(
+        description="Rule 7: the picture has nothing to do with the story or its topic, or its mood "
+        "says the opposite of the news (a worried man on good news)."
+    )
     poor_quality: bool = Field(
-        description="Rule 17: blurry, pixelated, smeared by enlarging, badly compressed, dull, amateurish or "
-        "mostly empty. Judge sharpness on image 3, which shows the picture at its real size."
+        description="Rule 17: blurry, pixelated, smeared by enlarging, badly compressed, dull, amateurish, "
+        "mostly empty, or so dark or cropped so close that at a glance nobody can tell what it shows. "
+        "Judge sharpness on image 3, which shows the picture at its real size."
     )
     wrong_logo: bool = Field(
         description="Rules 28 and 29: the logo box shows another company's logo, or a distorted or "
         "unreadable one. False when there is no logo box."
+    )
+    logo_twice: bool = Field(
+        default=False,
+        description="Rule 26: the logo box repeats what the picture already shows big: the same company's "
+        "logo or name is the picture's main thing (a logo on a wall, ground or phone screen), or is "
+        "printed on an advert, poster or graphic that fills the picture. False when it "
+        "is only a detail of a scene, such as the name on a plane, shop front or product.",
     )
     misses_wish: bool = Field(
         default=False,
@@ -248,7 +272,8 @@ class DesignReview(BaseModel):
     fix: Literal["none", "move_crop", "lower_subject", "other_picture"] = Field(
         description="none = approve as it is. move_crop = the same picture works with another crop centre "
         "(give focus_x, focus_y). lower_subject = the subject sits too high (writing or a head under the "
-        "buttons) and the background above it is plain: that background is continued upwards and the "
+        "buttons) and the background above it is plain or softly out of focus, with nothing touching the "
+        "top edge: that background is continued upwards and the "
         "subject moves down (give lower_by). other_picture = this picture cannot work."
     )
     lower_by: int = Field(
@@ -292,6 +317,7 @@ class Designed:
     logo: bytes | None
     note: str = ""  # told to the team in the post's thread
     attempts: int = 0
+    logo_in_photo: bool = False  # the picture itself shows the logo big, so there is no logo box
 
     @property
     def is_card(self) -> bool:
@@ -352,6 +378,7 @@ class Designer:
         self.design_config = design or load_design()
         self.limits = self.design_config.limits
         self.render = render or render_design
+        self.site_photos: dict[str | None, list[str]] = {}
 
     # The three judgements ---------------------------------------------------------------------------
 
@@ -371,8 +398,10 @@ class Designer:
             task = (
                 "Two searches found nothing to publish. TASK: plan one last, easy search. Choose simple "
                 "things that stand for the topic and that free photo libraries surely have in high quality: "
-                "a payment terminal for a payments story, a football stadium for a club, the Riyadh "
-                "skyline for a Saudi authority, a laptop for software. Short, plain English searches of 1 to "
+                "a payment terminal for a payments story, a football stadium for a club, shopping bags "
+                "for a rule about shops, a laptop for software. For an authority, show what the news is "
+                "about in people's lives, never a skyline or a famous tower. "
+                "Short, plain English searches of 1 to "
                 "3 words, no brand or company names, and scenes that have an English Wikipedia article. "
                 "Prefer a scene in use today (gamers at their computers) to an object (a game controller)."
             )
@@ -393,8 +422,9 @@ class Designer:
             return PicturePlan(kind="event", must_show="", picture_is_news=False, searches=[])
 
     def compare(
-        self, brief: Brief, plan: PicturePlan, pool: Sequence[Candidate], rejected: list[str] | None = None
-    ) -> tuple[Queue, bool]:
+        self, brief: Brief, plan: PicturePlan, pool: Sequence[Candidate], rejected: list[str] | None = None,
+        artworks: list[Candidate] | None = None,
+    ) -> tuple[Queue, bool]:  # fmt: skip
         """The usable pictures, best first, each with its framing; and whether the best is good enough.
         What is wrong with the others is added to ``rejected``."""
         if not pool:
@@ -442,9 +472,14 @@ class Designer:
             "pictures that suit the story equally, the soft one always comes after the sharp one. But a soft "
             "picture of the very thing the news is about (the product launched, the building, the person) "
             "stays ahead of a sharper general one. "
+            "The picture's mood must fit the news: no worried or sad face, damage or emptiness on good news. "
             "Mark every dull picture as dull, also the link's own: when only dull ones are here, better ones "
             "are searched for, and an attractive general picture of the topic is preferred to a dull one of "
-            "the event. Rank the usable ones, best first."
+            "the event. Mark a picture that is only a logo as logo_only: the post has its own logo box. "
+            "When the only fault is that writing or a head sits in the top strip and the background above it "
+            "is plain or softly out of focus, the picture is usable: its ground is continued upwards "
+            "later and the subject moves down. "
+            "Rank the usable ones, best first."
         )
         try:
             got = self._ask([*blocks, _text(task)], Comparison)
@@ -456,9 +491,18 @@ class Designer:
         for n in dict.fromkeys(got.ranking):
             look = looks.get(n)
             if 1 <= n <= len(pool) and look is not None and look.usable:
+                wanted = bool(brief.wish) or plan.picture_is_news or plan.kind == "logo"
+                if look.logo_only and not wanted:
+                    if not pool[n - 1].own:  # the company's checked logo, big on the template, is better
+                        look.problem = "only a logo, not a picture"
+                        look.usable = False
+                        continue
+                    look = look.model_copy(update={"dull": True})
                 if brief.wish or plan.picture_is_news:  # what they asked for, or the news itself
                     look = look.model_copy(update={"dull": False})
                 queue.append((pool[n - 1], look))
+        if artworks is not None:
+            artworks += [c for n, c in enumerate(pool, start=1) if c.own and n in looks and looks[n].artwork]
         if rejected is not None:
             rejected += [look.problem for look in got.looks if not look.usable and look.problem]
         log.info(
@@ -503,7 +547,9 @@ class Designer:
             "TASK: image 1 is the finished design; image 2 is its top strip, enlarged, which Snapchat's "
             "buttons cover; image 3 is the middle of the picture at its real size, to judge sharpness. "
             "Look at the design as a demanding art director and check every rule (rule 3). A missing "
-            "logo box is solved elsewhere: it is never a reason for another picture. A searched picture may "
+            "logo box is solved elsewhere: it is never a reason for another picture. Neither is a box that "
+            "repeats or covers the picture's own big logo: say logo_twice, judge the rest as if the box were "
+            "not there, and the box is left out. A searched picture may "
             "show another product or place of the same company, or the thing or place the story is about "
             "without the company itself (rule 7), when it is recent and attractive: that is not unrelated. "
             "The Holy Mosques and the Kaaba never illustrate a commercial story (immodest: true). Passers-by "
@@ -638,7 +684,9 @@ class Designer:
                 lists.append(spa)
                 break
         # The company's or authority's own site: official, large and free of other outlets' logos.
-        lists.append(ag.site_photo_urls(brief.domain, self.http)[:4])
+        if brief.domain not in self.site_photos:  # read once per story, not in every round
+            self.site_photos = {brief.domain: ag.company_photo_urls(brief.domain, self.http)}
+        lists.insert(0, self.site_photos[brief.domain][:10])
         turns = [u for group in zip_longest(*lists) for u in group if u]
         if web:  # the whole web, first: half of what is compared comes from it
             seen_as = brief.wish or plan.must_show or topic
@@ -695,7 +743,8 @@ class Designer:
             brief.own_urls, own=True, upscale=brief.own_upscale, small_ok=plan.picture_is_news, brief=brief
         )
         rejected: list[str] = []
-        queue, good = self.compare(brief, plan, own, rejected)
+        artworks: list[Candidate] = []  # the company's own announcement: whole, before any stand-in card
+        queue, good = self.compare(brief, plan, own, rejected, artworks)
         rounds, seen = 0, set[str]()
         web_round = 1 if brief.wish else 2  # the team asked for a picture: the whole web at once
         spare: Designed | None = None
@@ -758,7 +807,14 @@ class Designer:
                 return Designed(photo, cand.url, None, NOTE_NO_LOGO, attempts)
             if not broken:
                 lost_logo = brief.logo is not None and logo is None
-                approved = Designed(photo, cand.url, logo, NOTE_NO_LOGO if lost_logo else "", attempts)
+                # «يكرر الشعار في خانة الشركة وفي الصورة الرئيسية» (Razan, 1 Jan 2027)
+                twice = review.logo_twice or look.logo_only
+                if twice and logo is not None:
+                    log.info("snap.design.logo_already_shown", headline=brief.headline[:80])
+                approved = Designed(
+                    photo, cand.url, None if twice else logo,
+                    NOTE_NO_LOGO if lost_logo and not twice else "", attempts, logo_in_photo=twice,
+                )  # fmt: skip
                 if review.fix != "other_picture":
                     weak = cand.soft or look.dull
                     if not weak or rounds >= (MAX_ROUNDS if cand.blurry or look.dull else MAX_ROUNDS - 1):
@@ -795,7 +851,32 @@ class Designer:
             return replace(spare, attempts=attempts)
         if near is not None:  # better than answering that nothing could be done (27 Dec 2026)
             return replace(near, attempts=attempts)
+        for art in artworks[:2]:
+            if (shown := self.whole_artwork(brief, art, attempts)) is not None:
+                return shown
         return self.fallback(replace(brief, logo=logo), plan, attempts)
+
+    def whole_artwork(self, brief: Brief, art: Candidate, attempts: int) -> Designed | None:
+        """The company's launch artwork whole over a blurred copy of itself (rule 21), when no crop of it and
+        no photo worked: stc's own picture of its new app made way for its logo, shown twice (1 Jan 2027)."""
+        if brief.tweet_card is not None:
+            return None
+        try:
+            photo = frame_photo(ag.with_poster(art.raw))
+        except (OSError, PhotoError):
+            return None
+        for logo in dict.fromkeys([brief.logo, None]):
+            got = self.review(
+                brief, photo, logo, own=True,
+                context="The picture is the company's own announcement artwork, shown whole over a blurred "
+                "copy of itself, on purpose (rule 21). If it carries the company's own logo anywhere, "
+                "say logo_twice.",
+            )  # fmt: skip
+            if got is None or set(got[1]) - {"cut_or_hidden"}:
+                return None
+            if not got[1] and not (got[0].logo_twice and logo):
+                return Designed(photo, art.url, logo, "", attempts + 1, logo_in_photo=logo is None)
+        return None
 
     def design_poster(self, brief: Brief) -> Designed | None:
         """Rule 30: the work's official poster or cover, whole, over a blurred copy of itself. None when no

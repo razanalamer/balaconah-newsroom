@@ -14,7 +14,6 @@ import io
 import re
 import time
 from collections.abc import Callable, Sequence
-from functools import partial
 from typing import Any, Literal
 
 import httpx
@@ -27,7 +26,7 @@ from sqlalchemy.orm import Session
 from newsroom.config import Config
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
-from newsroom.snapchat.copydesk import sharpen
+from newsroom.snapchat.copydesk import house_style, sharpen
 from newsroom.snapchat.designer import CARD_MAX_H, CARD_MAX_W, NOTE_REBRAND, Brief, Designer
 from newsroom.snapchat.photos import (
     PHOTO_H,
@@ -352,7 +351,7 @@ def revise_post(
     elif (
         plan.logo_company and row.company_logo is None and plan.photo != "first"
     ):  # before the design, so the review sees it
-        check = partial(ag.logo_is, deps.llm, session, story=plan.headline)
+        check = ag.LogoJudge(deps.llm, session, plan.headline, plan.caption)
         row.company_logo = ag.checked_logo(
             plan.logo_company, plan.logo_domain or None, deps.library, deps.http, check
         )
@@ -421,7 +420,7 @@ def revise_post(
         row.photo = closer or row.photo
     if plan.done and plan.photo in ("attached", "other", "whole") and row.photo == before:
         plan.not_done(NOTE_SAME_PICTURE)  # never «✅ غيّرت الصورة» over the same picture (Razan, 22 Dec 2026)
-    row.headline, row.caption = plan.headline.strip(), plan.caption.strip()
+    row.headline, row.caption = house_style(plan.headline.strip()), house_style(plan.caption.strip())
     return plan
 
 
@@ -464,7 +463,7 @@ def named_logos(
 ) -> tuple[list[bytes], list[str]]:
     """The logos the team named, and the names of those that can't be found. A logo file the team sent is
     used as it is: the bot asked for McCann's («أرسلوه في رد هنا وسأضيفه») with no way to use it."""
-    check = partial(ag.logo_is, deps.llm, session, story=plan.headline)
+    check = ag.LogoJudge(deps.llm, session, plan.headline, plan.caption)
     found: list[bytes] = []
     missing: list[str] = []
     for wish in plan.logos[:4]:

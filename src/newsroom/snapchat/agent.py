@@ -22,12 +22,11 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
-from functools import partial
 from html import unescape
-from itertools import islice
+from itertools import chain, islice, zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlencode, urljoin, urlparse, urlunparse
@@ -60,6 +59,7 @@ from newsroom.snapchat.photos import (
     logo_row,
     prepare_logo,
     prepare_photo,
+    without_tile,
 )
 from newsroom.snapchat.slack import OutgoingPost
 
@@ -343,10 +343,11 @@ HOW TO WRITE (Arabic, Balaconah style)
   «ما انعلن», «يصل إلى الرياض» not «وصل الرياض». Words you put in someone's mouth follow the same rule.
 - NEVER the "not X, but Y" style, and never the word «بل» (Razan, 27 Dec 2026, a standing rule): say directly
   what happened, without first denying something else. Not «لم تكتفِ بالرعاية، بل أطلقت منتجًا»; write
-  «أطلقت منتجًا إلى جانب الرعاية».
+  «أطلقت منتج إلى جانب الرعاية».
 - Light means simple: short everyday words that every Arab reader knows, and among correct wordings the
-  simplest one. Avoid heavy tanween («ترخيص أولي», not «ترخيصًا أوليًا») by choosing a phrase that
-  reads easily, and never "correct" the team's simpler wording into a formal one.
+  simplest one. Never write tanween or shadda marks, and never the tanween form of a word (Razan, 1 Jan
+  2027: they make the text feel forced): «جديد» not «جديدًا», «ترخيص أولي» not «ترخيصًا أوليًا», «كل يوم»
+  not «يوميًا». Never "correct" the team's simpler wording into a formal one.
   Put «شركة» before a company name when the name alone reads as a common Arabic word (e.g. شركة «منزل»).
 - caption: ONE sentence, 1-2 lines (~110 characters max), adding the key detail (number, date, place, who).
   Don't end a caption with a number followed by a period.
@@ -471,6 +472,24 @@ def tweet_author(url: str, http: httpx.Client) -> str:
     if not account:
         return name
     return f"{name} (@{account})" if name else f"@{account}"
+
+
+def tweet_avatar(url: str, http: httpx.Client) -> bytes | None:
+    """The profile picture of a tweet's author: on a brand's own account, its current logo."""
+    m = _TWEET.match(url or "")
+    if not m:
+        return None
+    try:
+        resp = http.get(f"https://api.fxtwitter.com/{m.group(1)}/status/{m.group(2)}")
+        author = (resp.json().get("tweet") or {}).get("author") or {} if resp.status_code == 200 else {}
+        small = str(author.get("avatar_url") or "")
+        if not small:
+            return None
+        img = http.get(re.sub(r"_(?:normal|bigger|200x200)(?=\.\w+$)", "_400x400", small))
+        kind = img.headers.get("content-type", "")
+        return usable_logo(img.content, kind, small) if img.status_code == 200 else None
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
 
 
 def tweet_photos(url: str, http: httpx.Client) -> list[str]:
@@ -1023,6 +1042,24 @@ def site_logos(domain: str, http: httpx.Client) -> Iterator[bytes]:
             yield logo
 
 
+def site_icon(domain: str, http: httpx.Client) -> bytes | None:
+    """The icon a site gives to phones (180 px): the company's mark when its page has no logo we can read."""
+    try:
+        page = http.get(_home(domain), headers=BROWSER_HEADERS)
+        links = [_attrs(t) for t in _LINK.findall(page.text)] if page.status_code == 200 else []
+        named = [a["href"] for a in links if "apple-touch-icon" in a.get("rel", "") and a.get("href")]
+        for u in [*named[:2], "/apple-touch-icon.png"]:
+            resp = http.get(urljoin(str(page.url), u), headers=BROWSER_HEADERS)
+            kind = resp.headers.get("content-type", "")
+            if resp.status_code == 200 and kind.startswith("image") and (
+                logo := usable_logo(resp.content, kind, u)
+            ):  # fmt: skip
+                return logo
+    except (httpx.HTTPError, httpx.InvalidURL):
+        pass
+    return None
+
+
 # Runs in the page: its likely logos, best first. A drawing takes the colours the page gives it.
 _FIND_LOGOS = """(brand) => {
   const home = new Set([location.origin, location.origin + '/', location.href]);
@@ -1223,7 +1260,8 @@ def commons_logo(name: str, http: httpx.Client) -> bytes | None:
 class LogoCheck(BaseModel):
     is_the_logo: bool = Field(
         description="True only when the image is the logo (wordmark or symbol) of the named company itself: "
-        "not another brand's logo, a product, a screenshot, a banner or a photo."
+        "not another brand's logo, a product, a screenshot, a banner or a photo. Also false when a reader "
+        "would not recognise it at a glance: a bare silhouette of a logo that has colours, or a part of it."
     )
 
 
@@ -1236,7 +1274,8 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story
         f" The name comes from a news story, Saudi Arabia first: «{story}». Say yes only for the "
         "logo of the body in that story, not of another one with a similar name or in another country. Any "
         "current version of it is right: Arabic or English, the symbol alone, with a tagline, in one colour, "
-        "the parent brand's logo for its regional office, or an agency network's logo for a member agency "
+        "the parent brand's logo for its regional office, branch, park or service, or an agency "
+        "network's logo for a member agency "
         "that has the network's name in its own (BBDO's for Impact BBDO)."
         if story
         else ""
@@ -1264,6 +1303,108 @@ def logo_is(llm: LLMProtocol, session: Session, logo: bytes, name: str, *, story
     return check.is_the_logo
 
 
+class CompanyLeads(BaseModel):
+    """Where to look a company up. The editor mostly gives a bare name, and the bot then had only that to
+    search with: PHD's and Anomaly's logos are on their own sites, which it never opened (1 Jan 2027)."""
+
+    domains: list[str] = Field(
+        description="Up to 3 website domains that are, or most likely are, the company's own, best first, "
+        "e.g. phdmedia.com. Its parent's or group's comes last. Empty when you have no idea."
+    )
+    names: list[str] = Field(
+        description="Up to 4 other names it is known by, best first: its official English and Arabic names, "
+        "the name of its Wikipedia article, its short name, and the parent brand whose logo it carries (Six "
+        "Flags for Six Flags Qiddiya City). Real names only, never one spelled out by you."
+    )
+
+
+@dataclass
+class LogoJudge:
+    """Claude's two judgements about a story's logos: is this its logo, and where else could it be found."""
+
+    llm: LLMProtocol
+    session: Session
+    story: str  # the headline
+    caption: str = ""
+    source: str = ""  # the link: a company's own tweet carries its current logo
+    known: dict[str, CompanyLeads] = field(default_factory=dict)
+
+    def __call__(self, logo: bytes, name: str) -> bool:
+        return logo_is(self.llm, self.session, logo, name, story=self.story)
+
+    def leads(self, name: str) -> CompanyLeads:
+        if name not in self.known:
+            try:
+                self.known[name] = self.llm.parse(
+                    agent="snapchat_photo_check",
+                    system=["You help a Saudi news publisher find a company's logo and official pictures."],
+                    user=[
+                        {
+                            "type": "text",
+                            "text": f"STORY: {self.story}\n{self.caption}\nSOURCE: {self.source}\n\n"
+                            f"Where can the logo of «{name}», the one in this story, be found?",
+                        }
+                    ],
+                    output_model=CompanyLeads,
+                    session=self.session,
+                    run_id=None,
+                )
+            except Exception as exc:  # noqa: BLE001 - the plain search still works without them
+                log.warning("snap.agent.leads_failed", name=name[:80], error=str(exc)[:200])
+                self.known[name] = CompanyLeads(domains=[], names=[])
+            log.info("snap.agent.leads", name=name[:80], **self.known[name].model_dump())
+        return self.known[name]
+
+    def complete(self, pick: SnapPick) -> None:
+        """Give every company of the story its website when the editor left it out: its logo and its own
+        pictures are both there."""
+        if pick.company_name_en and not pick.company_domain:
+            pick.company_domain = next(iter(self.leads(pick.company_name_en).domains), None)
+        for c in pick.companies[:4]:
+            c.domain = c.domain or next(iter(self.leads(c.name_en).domains), None)
+
+
+def led_logos(
+    leads: CompanyLeads, tried: str | None, library: LogoLibrary, http: httpx.Client
+) -> Iterator[bytes]:
+    """Logos under the company's other names and on its other likely websites."""
+    names, badges = leads.names[:4], list[bytes]()
+    for n in names:
+        if (known := library.find(n, None)) is not None:
+            yield known
+        if (arab := wasmenia_logo(n, http)) is not None:
+            yield arab
+    for d in [d for d in leads.domains[:3] if d != tried]:
+        for logo in chain(islice(site_logos(d, http), 2), rendered_logos(names[0] if names else "", d, http)):
+            if is_badge(logo):
+                badges.append(logo)
+            else:
+                yield logo
+        badges += filter(None, [site_icon(d, http)])
+    for n in names[:3]:
+        for look_up in (wikipedia_logo, wikidata_logo):
+            if (wiki := look_up(n, http)) is not None:
+                yield wiki
+    yield from badges
+
+
+def off_tile(logo: bytes) -> bytes:
+    """An app icon's or profile picture's mark without its coloured tile, which made it tiny in the logo box;
+    the icon itself when the mark can't be taken off cleanly."""
+    bare = without_tile(logo) if is_badge(logo) else None
+    return (bare and usable_logo(bare, "image/png", "")) or logo
+
+
+def hard_to_read(logo: bytes) -> bool:
+    """A logo that ends up tiny in the logo box: an icon on a tile, or one long thin line (Lucid's site has
+    its bear and full name in a strip 13 times as wide as it is high)."""
+    try:
+        with Image.open(io.BytesIO(logo)) as img:
+            return img.width > 10 * img.height or is_badge(logo)
+    except OSError:
+        return False
+
+
 MAX_LOGO_CHECKS = 8  # each costs one small Claude call
 
 
@@ -1281,9 +1422,24 @@ def checked_logo(
         return logo_for(name, domain, library, http)
     # One wrong find is not the end: until 24 Dec 2026 a rejected logo from the company's site stopped the
     # search, though Wikipedia had the right one.
-    for logo in islice(found_logos(name, domain, library, http), MAX_LOGO_CHECKS):
-        if is_logo(logo, name or domain or ""):
-            return logo
+    wanted, seen, icon = name or domain or "", set[bytes](), None
+    sources: list[Callable[[], Iterable[bytes]]] = [lambda: found_logos(name, domain, library, http)]
+    if isinstance(is_logo, LogoJudge) and name:
+        judge = is_logo
+        sources.append(lambda: led_logos(judge.leads(name), domain, library, http))
+        sources.append(lambda: filter(None, [tweet_avatar(judge.source, http)]))
+    for source in sources:
+        for logo in islice(source(), MAX_LOGO_CHECKS):
+            if logo in seen or (icon is not None and hard_to_read(logo)):
+                continue
+            seen.add(logo)
+            if not is_logo(logo, wanted):
+                continue
+            if not hard_to_read(logo):
+                return logo
+            icon = logo  # an app icon or profile picture: only when no proper logo turns up
+    if icon is not None:
+        return off_tile(icon)
     log.info("snap.agent.no_logo", name=name, domain=domain)
     return None
 
@@ -1319,7 +1475,7 @@ def find_logo(
             except PhotoError:
                 return None
         return None
-    if not pick.single_company:
+    if not (pick.single_company or pick.company_name_en):  # «Anomaly» was named, yet never looked up
         return None
     return one(pick.company_name_en, pick.company_domain)
 
@@ -1485,6 +1641,62 @@ def site_photo_urls(domain: str | None, http: httpx.Client) -> list[str]:
     return page_images(page.text, str(page.url)) if page.status_code == 200 else []
 
 
+# Runs in the page: its large pictures, and the links to pages that hold more of them.
+_FIND_PHOTOS = """() => {
+  const urls = [];
+  for (const el of document.querySelectorAll('img')) {
+    if ((el.naturalWidth || 0) >= 900 && (el.naturalHeight || 0) >= 500) urls.push(el.currentSrc || el.src);
+  }
+  for (const el of document.querySelectorAll('section, div, header, a, figure, li')) {
+    if (el.clientWidth < 300 || el.clientHeight < 200) continue;
+    const m = getComputedStyle(el).backgroundImage.match(/url\\(["']?(https?:[^"')]+)/);
+    if (m) urls.push(m[1]);
+  }
+  const pages = [...document.querySelectorAll('a[href]')].filter(a => a.host === location.host
+    && /media|press|news|galler|project|about|destination|product|أخبار|إعلام|مشاريع|منتجات/i
+      .test(a.pathname + ' ' + a.textContent)).map(a => a.href.split('#')[0]);
+  return [[...new Set(urls)], [...new Set(pages)].filter(u => u !== location.href)];
+}"""
+
+
+def company_photo_urls(domain: str | None, http: httpx.Client) -> list[str]:
+    """Official photos from the company's own site, as a browser shows it: its homepage and two pages more
+    (media centre, projects). Roshn has beautiful ones there, while the bot chose dark roofs from a news
+    site; and many sites load theirs with a script, so the page's source has none (1 Jan 2027)."""
+    if not domain:
+        return []
+    from playwright.sync_api import Error, sync_playwright
+
+    shown: list[list[str]] = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                executable_path=os.environ.get("CHROMIUM_EXECUTABLE") or None, args=list(LEAN_CHROMIUM_ARGS)
+            )
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 900})
+                page.route(
+                    "**/*",
+                    lambda r: r.abort() if r.request.resource_type in ("media", "font") else r.continue_(),
+                )
+                left = [_home(domain)]
+                while left and len(shown) < 3:
+                    page.goto(left.pop(0), wait_until="domcontentloaded", timeout=15_000)
+                    page.wait_for_timeout(1500)
+                    page.mouse.wheel(0, 2500)  # pictures further down load when they come into view
+                    page.wait_for_timeout(1000)
+                    urls, pages = page.evaluate(_FIND_PHOTOS)
+                    shown.append([u for u in urls if u.startswith("http") and not _SITE_ICON.search(u)])
+                    left = left or ([] if len(shown) > 1 else pages[:2])
+            finally:
+                browser.close()
+    except Error as exc:
+        log.info("snap.agent.site_photos_failed", domain=domain, error=str(exc)[:120])
+    found = [u for group in zip_longest(*shown, site_photo_urls(domain, http)) for u in group if u]
+    log.info("snap.agent.site_photos", domain=domain, found=len(found))
+    return list(dict.fromkeys(found))
+
+
 def with_poster(poster: bytes) -> bytes:
     """The official poster alone as the post's photo (Razan, 19 Dec 2026: never on top of another photo,
     where it hid a face). It is shown whole, low in the photo area, over a blurred copy of itself, so
@@ -1584,7 +1796,7 @@ def _prepare_pick(
     by_ref: dict[int, RawItemIn],
 ) -> Prepared | None:
     """One chosen story as a finished post, or None when it cannot be used."""
-    from newsroom.snapchat.copydesk import saudi_spelling, sharpen
+    from newsroom.snapchat.copydesk import house_style, sharpen
     from newsroom.snapchat.designer import Brief
 
     item = by_ref.get(pick.ref)
@@ -1613,7 +1825,7 @@ def _prepare_pick(
         return None
     if author := tweet_author(article, deps.http):
         story = f"Posted on X by {author}:\n{story}"
-    headline, caption = saudi_spelling(pick.headline.strip()), saudi_spelling(pick.caption.strip())
+    headline, caption = house_style(pick.headline.strip()), house_style(pick.caption.strip())
     rebrand = pick.rebrand or is_rebrand_headline(headline)
     if not rebrand:  # a rebrand's headline is fixed
         headline, caption = sharpen(deps.llm, session, system, headline, caption, story)
@@ -1632,7 +1844,9 @@ def _prepare_pick(
     if rebrand:  # Razan's rebrand template, with the source's own logos (19 Dec 2026)
         designed = design_rebrand(designer, brief, photo_urls, deps, session)
     else:
-        check = partial(logo_is, deps.llm, session, story=brief.headline)
+        check = LogoJudge(deps.llm, session, headline, caption, article)
+        check.complete(pick)
+        brief.domain = pick.company_domain
         missing: list[str] = []
         brief.logo = find_logo(pick, deps.library, deps.http, check, missing)
         if pick.title_work:
@@ -1657,7 +1871,7 @@ def _prepare_pick(
         ),
         pick=pick,
         photo_url=designed.photo_url,
-        logo_found=logo is not None or rebrand or designed.photo_url == "logo-card",
+        logo_found=logo is not None or designed.logo_in_photo or rebrand or designed.photo_url == "logo-card",
     )
     log.info(
         "snap.agent.ready",
