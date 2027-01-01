@@ -179,8 +179,8 @@ class Look(BaseModel):
     )
     logo_only: bool = Field(
         default=False,
-        description="True when the picture is a logo rather than a photo: a company's or app's logo or name "
-        "on a plain ground, a wall or a phone's screen, with nothing else worth looking at.",
+        description="True when it is a flat logo file or graphic: a logo or name on a plain ground with "
+        "nothing else. False for a photo, also one of a sign or of a phone showing the company's app.",
     )
     artwork: bool = Field(
         default=False,
