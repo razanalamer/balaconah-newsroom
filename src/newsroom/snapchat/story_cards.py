@@ -1,4 +1,4 @@
-"""The one-Snap lines of the brand stories (ADR A67): «أرقام بلكونة» and «رحلة شعار».
+"""The one-Snap lines of the brand stories (ADR A68): «أرقام بلكونة» and «رحلة شعار».
 
 «أرقام بلكونة» is one striking number on Balaconah's blue, with the brand's own mark drawn as many times as
 the number says when that can be shown, or once and large. «رحلة شعار» is one brand's logos over the years,

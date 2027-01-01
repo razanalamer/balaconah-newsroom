@@ -818,7 +818,7 @@ def test_no_tanween_or_shadda_in_a_story() -> None:
     assert not st.MARKS.search(st.unmarked("أُهديت للملك، وجرّبها أيضًا"))
 
 
-# ── The one-Snap lines (A67) ────────────────────────────────────────────────────────────────────────
+# ── The one-Snap lines (A68) ────────────────────────────────────────────────────────────────────────
 
 
 def logo_png(seed: int, colours: Sequence[str] = ("#00704a",)) -> bytes:

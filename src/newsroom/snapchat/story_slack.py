@@ -1,4 +1,4 @@
-"""Brand stories in Slack (ADR A53, A67), as in the mock-ups Razan approved on 27 Dec 2026 and 1 Jan 2027.
+"""Brand stories in Slack (ADR A53, A68), as in the mock-ups Razan approved on 27 Dec 2026 and 1 Jan 2027.
 
 Sunday: one message with two ideas for each of the five lines and a suggested mix; the team changes what it
 wants and accepts, and gets one reminder if it does not. The last working day before a story is published its

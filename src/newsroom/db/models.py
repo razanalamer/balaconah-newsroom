@@ -270,7 +270,7 @@ class SnapStory(Base):
 
     __tablename__ = "snap_stories"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    line: Mapped[str] = mapped_column(Text, default="how")  # how | number | turn | logo | journey (A67)
+    line: Mapped[str] = mapped_column(Text, default="how")  # how | number | turn | logo | journey (A68)
     brand: Mapped[str] = mapped_column(Text)
     brand_en: Mapped[str] = mapped_column(Text, default="")
     region: Mapped[str] = mapped_column(Text)  # local | international
@@ -307,7 +307,7 @@ class SnapStory(Base):
 
 
 class SnapStoryLogo(Base):
-    """A logo on a one-Snap story: the brand's mark of «أرقام بلكونة», or one year of «رحلة شعار» (A67)."""
+    """A logo on a one-Snap story: the brand's mark of «أرقام بلكونة», or one year of «رحلة شعار» (A68)."""
 
     __tablename__ = "snap_story_logos"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

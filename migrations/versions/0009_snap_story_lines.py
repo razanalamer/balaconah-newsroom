@@ -1,4 +1,4 @@
-"""Five lines of brand stories, two of them a single Snap with the brand's logos (ADR A67).
+"""Five lines of brand stories, two of them a single Snap with the brand's logos (ADR A68).
 
 Revision ID: 0009
 Revises: 0008

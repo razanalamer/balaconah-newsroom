@@ -1,4 +1,4 @@
-# The brand-stories lines of the Snapchat bot (ADR A53, five lines since A67). Names, days, format, wording and
+# The brand-stories lines of the Snapchat bot (ADR A53, five lines since A68). Names, days, format, wording and
 # delivery approved by Razan on 27 Dec 2026 and 1 Jan 2027; change them here with her OK, never in code.
 
 enabled: true              # false stops the weekly ideas and everything after them

@@ -1,4 +1,4 @@
-"""Brand stories for Snapchat: finding ideas, writing the text, and changing it on request (ADR A53, A67).
+"""Brand stories for Snapchat: finding ideas, writing the text, and changing it on request (ADR A53, A68).
 
 Five lines, one a week each (``config/snapchat_stories.yaml``). «كيف بدأت؟», «نقطة تحول» and «قصة شعار» are
 stories of several full-screen Snaps, whose text is approved by the team before anything is designed: this
@@ -24,7 +24,8 @@ from zoneinfo import ZoneInfo
 
 import structlog
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic.config import JsonDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -718,7 +719,16 @@ def store_text(story: SnapStory, text: StoryText) -> None:
 # ── Replies ─────────────────────────────────────────────────────────────────────────────────────────
 
 
+def _every_field(schema: JsonDict) -> None:
+    """The API refuses a schema with many optional fields (28 Dec 2026), so Claude fills in all of them."""
+    properties = schema["properties"]
+    assert isinstance(properties, dict)
+    schema["required"] = list(properties)
+
+
 class SnapEdit(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_every_field)
+
     snap: int = Field(description="The Snap's number.")
     paragraphs: list[str] = Field(
         description="All pieces of this Snap after the change, with *asterisks* kept around key phrases. "
@@ -746,6 +756,8 @@ class SnapEdit(BaseModel):
 
 
 class StoryReply(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_every_field)
+
     action: Literal["edit", "approve", "pick", "new_ideas", "praise", "answer"] = Field(
         description="edit = change Snaps. approve = the team approves the TEXT of a story. pick = it chooses "
         "ideas by number or name. new_ideas = it wants other ideas. praise = only a compliment. answer = a "

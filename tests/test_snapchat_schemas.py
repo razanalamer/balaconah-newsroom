@@ -9,12 +9,23 @@ import pytest
 from anthropic import transform_schema
 from pydantic import BaseModel
 
-from newsroom.snapchat import agent, copydesk, designer, rebrand, revise, stories, story_design, suggest
+from newsroom.snapchat import (
+    agent,
+    copydesk,
+    designer,
+    rebrand,
+    revise,
+    stories,
+    story_cards,
+    story_design,
+    suggest,
+)
 
+MODULES = (agent, copydesk, designer, rebrand, revise, stories, story_cards, story_design, suggest)
 MODELS = sorted(
     {
         m
-        for module in (agent, copydesk, designer, rebrand, revise, stories, story_design, suggest)
+        for module in MODULES
         for m in vars(module).values()
         if isinstance(m, type) and issubclass(m, BaseModel) and m.__module__ == module.__name__
     },
@@ -38,3 +49,7 @@ def test_the_api_accepts_the_schema(model: type[BaseModel]) -> None:
 
 def test_a_thread_edit_asks_for_every_field() -> None:
     assert optional_fields(transform_schema(revise.RevisionPlan.model_json_schema())) == 0
+
+
+def test_a_story_edit_asks_for_every_field() -> None:
+    assert optional_fields(transform_schema(stories.StoryReply.model_json_schema())) == 0
