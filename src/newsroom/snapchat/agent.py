@@ -1395,6 +1395,13 @@ def off_tile(logo: bytes) -> bytes:
     return (bare and usable_logo(bare, "image/png", "")) or logo
 
 
+def hard_to_read(logo: bytes) -> bool:
+    """A logo that ends up tiny in the logo box: an icon on a tile, or one long thin line (Lucid's site has
+    its bear and full name in a strip 13 times as wide as it is high)."""
+    with Image.open(io.BytesIO(logo)) as img:
+        return img.width > 10 * img.height or is_badge(logo)
+
+
 MAX_LOGO_CHECKS = 8  # each costs one small Claude call
 
 
@@ -1420,12 +1427,12 @@ def checked_logo(
         sources.append(lambda: filter(None, [tweet_avatar(judge.source, http)]))
     for source in sources:
         for logo in islice(source(), MAX_LOGO_CHECKS):
-            if logo in seen or (icon is not None and is_badge(logo)):
+            if logo in seen or (icon is not None and hard_to_read(logo)):
                 continue
             seen.add(logo)
             if not is_logo(logo, wanted):
                 continue
-            if not is_badge(logo):
+            if not hard_to_read(logo):
                 return logo
             icon = logo  # an app icon or profile picture: only when no proper logo turns up
     if icon is not None:
