@@ -317,6 +317,12 @@ def test_lines_without_a_sourced_idea_are_said_so_and_the_week_goes_on(session: 
     assert [s.line for s in chosen] == ["how", "turn"]
 
 
+def test_no_ideas_message_before_the_first_week(session: Session) -> None:
+    ten = datetime(2027, 1, 3, 7, 30, tzinfo=UTC)  # 10:30 in Riyadh
+    assert st.due(session, ten, CFG) == []
+    assert st.due(session, ten + timedelta(days=7), CFG) == [Job("ideas", week=date(2027, 1, 10))]
+
+
 def test_lines_already_made_by_hand_get_no_ideas_that_week(session: Session, slack: Any) -> None:
     week = date(2027, 1, 3)
     row = session.get(SnapStoryWeek, week_row(session, week))
