@@ -11,9 +11,11 @@ from newsroom.snapchat.copydesk import (
     SharperCopy,
     bad_slang_words,
     dialect_words,
+    house_style,
     not_but_words,
     saudi_spelling,
     sharpen,
+    tanween_words,
 )
 
 
@@ -106,6 +108,17 @@ def test_the_hard_g_is_written_with_qaf() -> None:
     assert saudi_spelling("شراكة مع غوتشي وبجوجل") == "شراكة مع قوتشي وبقوقل"
     for same in ("البرتغال تغلق باب التسجيل لغير الأعضاء", "«برغرايززر» في «جاهز»", "«Google» في الرياض"):
         assert saudi_spelling(same) == same
+
+
+def test_tanween_is_written_out_and_the_marks_never_appear() -> None:
+    """Razan, 1 Jan 2027: «قول جديد لا تقول جديدًا، التنوين والشدة تعطي تكلف للنص»."""
+    assert tanween_words("تطلق منتجًا جديداً يوميًا في جدة") == ["منتجًا", "جديداً", "يوميًا"]
+    assert tanween_words("تطلق منتج جديد في جدة") == []
+    assert house_style("يحوّل «غوغل» إلى متجرٍ") == "يحول «قوقل» إلى متجر"
+    assert house_style("تطلق منتجًا جديداً أيضًا يوميًا") == "تطلق منتج جديد أيضا يوميا"
+    desk = Desk(("«Nike» تطلق حذاءً جديدًا", "وصف"), ("«Nike» تطلق حذاء جديد", "وصف"))
+    assert run(desk)[0] == "«Nike» تطلق حذاء جديد"
+    assert len(desk.asked) == 2
 
 
 def test_a_tractor_is_never_called_jarrar() -> None:

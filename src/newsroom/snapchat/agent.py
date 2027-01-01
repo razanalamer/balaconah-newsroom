@@ -343,10 +343,11 @@ HOW TO WRITE (Arabic, Balaconah style)
   «ما انعلن», «يصل إلى الرياض» not «وصل الرياض». Words you put in someone's mouth follow the same rule.
 - NEVER the "not X, but Y" style, and never the word «بل» (Razan, 27 Dec 2026, a standing rule): say directly
   what happened, without first denying something else. Not «لم تكتفِ بالرعاية، بل أطلقت منتجًا»; write
-  «أطلقت منتجًا إلى جانب الرعاية».
+  «أطلقت منتج إلى جانب الرعاية».
 - Light means simple: short everyday words that every Arab reader knows, and among correct wordings the
-  simplest one. Avoid heavy tanween («ترخيص أولي», not «ترخيصًا أوليًا») by choosing a phrase that
-  reads easily, and never "correct" the team's simpler wording into a formal one.
+  simplest one. Never write tanween or shadda marks, and never the tanween form of a word (Razan, 1 Jan
+  2027: they make the text feel forced): «جديد» not «جديدًا», «ترخيص أولي» not «ترخيصًا أوليًا», «كل يوم»
+  not «يوميًا». Never "correct" the team's simpler wording into a formal one.
   Put «شركة» before a company name when the name alone reads as a common Arabic word (e.g. شركة «منزل»).
 - caption: ONE sentence, 1-2 lines (~110 characters max), adding the key detail (number, date, place, who).
   Don't end a caption with a number followed by a period.
@@ -1784,7 +1785,7 @@ def _prepare_pick(
     by_ref: dict[int, RawItemIn],
 ) -> Prepared | None:
     """One chosen story as a finished post, or None when it cannot be used."""
-    from newsroom.snapchat.copydesk import saudi_spelling, sharpen
+    from newsroom.snapchat.copydesk import house_style, sharpen
     from newsroom.snapchat.designer import Brief
 
     item = by_ref.get(pick.ref)
@@ -1813,7 +1814,7 @@ def _prepare_pick(
         return None
     if author := tweet_author(article, deps.http):
         story = f"Posted on X by {author}:\n{story}"
-    headline, caption = saudi_spelling(pick.headline.strip()), saudi_spelling(pick.caption.strip())
+    headline, caption = house_style(pick.headline.strip()), house_style(pick.caption.strip())
     rebrand = pick.rebrand or is_rebrand_headline(headline)
     if not rebrand:  # a rebrand's headline is fixed
         headline, caption = sharpen(deps.llm, session, system, headline, caption, story)

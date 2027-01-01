@@ -202,7 +202,7 @@ def test_full_run_never_drops_a_story_for_its_photo(monkeypatch: pytest.MonkeyPa
     )
     opts = ag.AgentOpts(posts_per_slot={"18:00": 5})
     out = ag.prepare_posts(FakeSession(), load_config(), opts, deps, "18:00", date(2026, 12, 19))  # type: ignore[arg-type]
-    heads = ["«كنتاكي» تطلق قائمة جديدة", "صورة صغيرة", "شركة «نيوكو» تجمع تمويلًا"]
+    heads = ["«كنتاكي» تطلق قائمة جديدة", "صورة صغيرة", "شركة «نيوكو» تجمع تمويل"]  # A66
     assert [p.post.headline for p in out] == heads  # the tiny-photo story is kept, on a name card
     assert cards == ["صورة صغيرة"]
     assert [p.logo_found for p in out] == [True, False, True]  # KFC from the library, NewCo from its site

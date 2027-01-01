@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from newsroom.config import Config
 from newsroom.db.models import SnapPostRow
 from newsroom.snapchat import agent as ag
-from newsroom.snapchat.copydesk import sharpen
+from newsroom.snapchat.copydesk import house_style, sharpen
 from newsroom.snapchat.designer import CARD_MAX_H, CARD_MAX_W, NOTE_REBRAND, Brief, Designer
 from newsroom.snapchat.photos import (
     PHOTO_H,
@@ -420,7 +420,7 @@ def revise_post(
         row.photo = closer or row.photo
     if plan.done and plan.photo in ("attached", "other", "whole") and row.photo == before:
         plan.not_done(NOTE_SAME_PICTURE)  # never «✅ غيّرت الصورة» over the same picture (Razan, 22 Dec 2026)
-    row.headline, row.caption = plan.headline.strip(), plan.caption.strip()
+    row.headline, row.caption = house_style(plan.headline.strip()), house_style(plan.caption.strip())
     return plan
 
 
