@@ -270,7 +270,7 @@ class SnapStory(Base):
 
     __tablename__ = "snap_stories"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    line: Mapped[str] = mapped_column(Text, default="how")  # «كيف بدأت؟», the only line so far
+    line: Mapped[str] = mapped_column(Text, default="how")  # how | number | turn | logo | journey (A68)
     brand: Mapped[str] = mapped_column(Text)
     brand_en: Mapped[str] = mapped_column(Text, default="")
     region: Mapped[str] = mapped_column(Text)  # local | international
@@ -294,11 +294,28 @@ class SnapStory(Base):
     decided_at: Mapped[datetime | None] = mapped_column(TZ)
     attempts: Mapped[int] = mapped_column(SmallInteger, default=0)  # of the current step
     tried_at: Mapped[datetime | None] = mapped_column(TZ)
+    failure: Mapped[str] = mapped_column(Text, default="")  # why the current step cannot be done
+    icons: Mapped[int] = mapped_column(SmallInteger, default=0)  # number: times the mark is drawn, 0 = once
     created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now(), onupdate=func.now())
     snaps: Mapped[list[SnapStorySnap]] = relationship(
         order_by="SnapStorySnap.position", cascade="all, delete-orphan"
     )
+    logos: Mapped[list[SnapStoryLogo]] = relationship(
+        order_by="SnapStoryLogo.position", cascade="all, delete-orphan"
+    )
+
+
+class SnapStoryLogo(Base):
+    """A logo on a one-Snap story: the brand's mark of «أرقام بلكونة», or one year of «رحلة شعار» (A68)."""
+
+    __tablename__ = "snap_story_logos"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    story_id: Mapped[int] = mapped_column(ForeignKey("snap_stories.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(SmallInteger)
+    year: Mapped[str] = mapped_column(Text, default="")
+    image: Mapped[bytes] = mapped_column(LargeBinary)
+    source_url: Mapped[str | None] = mapped_column(Text)
 
 
 class SnapStorySnap(Base):

@@ -23,16 +23,17 @@ from slack_sdk.web import SlackResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from newsroom.db.models import SnapStory, SnapStoryWeek
+from newsroom.db.models import SnapStory, SnapStoryLogo, SnapStorySnap, SnapStoryWeek
 from newsroom.llm import Research
 from newsroom.snapchat import server
 from newsroom.snapchat import stories as st
+from newsroom.snapchat import story_cards as sc
 from newsroom.snapchat import story_design as sd
 from newsroom.snapchat import story_slack as sl
 from newsroom.snapchat.stories import Job, StoryError
 
 CFG = st.load_stories()
-SUNDAY = date(2027, 1, 3)
+SUNDAY = date(2027, 1, 10)  # the first week of the five lines: 3 Saudi brands and 2 international
 SITE = "https://brand.example/history"
 
 
@@ -123,21 +124,38 @@ def buttons(blocks: list[dict[str, Any]]) -> list[str]:
 
 
 def quick_render(views: Sequence[sd.SnapView]) -> list[bytes]:
-    return [v.photo for v in views]
+    return [v.photo or sd.plain_backdrop() for v in views]  # a one-Snap line has no photo
+
+
+LINES = [line.key for line in CFG.lines]
+
+
+def add_ideas(session: Session, suffix: str = "") -> None:
+    """A Saudi and an international idea for every line, so no search is needed."""
+    for line in LINES:
+        for region in ("local", "international"):
+            session.add(st._story(idea(f"{line}-{region}{suffix}", region=region, line=line)))
+    session.flush()
 
 
 def sent_ideas(session: Session, slack: Any) -> SnapStoryWeek:
+    bare = CFG.model_copy(update={"starter_ideas": []})
+    add_ideas(session)
     now = riyadh(SUNDAY, 10, 1)
     assert sl.claim(session, Job("ideas", week=SUNDAY), now, CFG)
-    return sl.send_ideas(session, slack, FakeLLM(), CFG, "C1", SUNDAY)
+    return sl.send_ideas(session, slack, FakeLLM(), bare, "C1", SUNDAY, lambda _: True)
+
+
+def picked(session: Session, slack: Any, at: datetime) -> dict[str, SnapStory]:
+    """The week's suggestion, accepted as it is."""
+    sent_ideas(session, slack)
+    return {s.line: s for s in sl.pick(session, slack, CFG, SUNDAY, [], "U1", at)}
 
 
 def written_story(session: Session, slack: Any, n: int = 6) -> SnapStory:
     """A story whose text is in Slack, waiting for approval."""
-    week = sent_ideas(session, slack)
-    ids = [s.id for s in sl.offered(session, SUNDAY)[:2]]
     now = riyadh(SUNDAY, 11)
-    story = sl.pick(session, slack, CFG, week.week, ids, "U1", now)[0]
+    story = picked(session, slack, now)["how"]
     llm = FakeLLM(StoryText=story_text(n), FactCheck=st.FactCheck(problems=[]))
     sl.send_text(session, slack, llm, CFG, story.id, now)
     return story
@@ -147,17 +165,21 @@ def written_story(session: Session, slack: Any, n: int = 6) -> SnapStory:
 
 
 def test_config_ideas_fit_slack_and_the_copy_rules() -> None:
-    assert CFG.schedule.publish_days == ["mon", "wed"] and CFG.limits.ideas == 4
-    for idea in CFG.starter_ideas:
-        assert len(idea.hook) <= sl.OPTION_MAX
-        assert not st.snap_problems(2, [idea.hook], CFG.limits)
+    assert LINES == ["how", "number", "turn", "logo", "journey"] and CFG.mix.saudi == [3, 2]
+    for starter in CFG.starter_ideas:
+        assert len(starter.hook) <= sl.OPTION_MAX
+        assert not st.snap_problems(2, [starter.hook], CFG.limits)
 
 
-def test_publish_dates() -> None:
-    assert st.week_of(date(2027, 1, 6), CFG) == SUNDAY == st.week_of(SUNDAY, CFG)
-    assert st.publish_dates(SUNDAY, SUNDAY, 2, CFG) == [date(2027, 1, 4), date(2027, 1, 6)]
-    # picked late, on Monday: Wednesday, then the day after
-    assert st.publish_dates(SUNDAY, date(2027, 1, 4), 2, CFG) == [date(2027, 1, 6), date(2027, 1, 7)]
+def test_publish_dates_and_review_days() -> None:
+    assert st.week_of(date(2027, 1, 13), CFG) == SUNDAY == st.week_of(SUNDAY, CFG)
+    days = [SUNDAY + timedelta(days=n) for n in (1, 2, 3, 4, 6)]
+    assert st.publish_dates(SUNDAY, SUNDAY, LINES, CFG) == days
+    # picked late, on Tuesday: what is still possible keeps its day, the others take the free ones
+    late = st.publish_dates(SUNDAY, date(2027, 1, 12), LINES, CFG)
+    assert late[2:] == days[2:] and late[:2] == [date(2027, 1, 15), date(2027, 1, 17)]
+    thursday = date(2027, 1, 14)
+    assert st.review_day(days[0], CFG) == SUNDAY and st.review_day(days[4], CFG) == thursday
 
 
 def test_ideas_go_out_once_on_sunday(session: Session, slack: Any) -> None:
@@ -173,7 +195,7 @@ def test_ideas_go_out_once_on_sunday(session: Session, slack: Any) -> None:
     assert not sl.claim(session, Job("ideas", week=SUNDAY), now + timedelta(minutes=5), CFG)
     # killed without an answer: tried again later
     assert st.due(session, now + st.RETRY_AFTER, CFG) == [Job("ideas", week=SUNDAY)]
-    sl.send_ideas(session, slack, FakeLLM(), CFG, "C1", SUNDAY)
+    sl.send_ideas(session, slack, FakeLLM(notes_urls=()), CFG, "C1", SUNDAY, lambda _: True)
     assert st.due(session, now + timedelta(hours=2), CFG) == []
 
 
@@ -193,38 +215,44 @@ def test_no_late_ideas_and_no_reminder_right_after_them(session: Session, slack:
     assert st.due(session, riyadh(SUNDAY, 20), CFG) == []  # e.g. merged on a Sunday night
     late = riyadh(SUNDAY, 18)
     assert sl.claim(session, Job("ideas", week=SUNDAY), late, CFG)
-    sl.send_ideas(session, slack, FakeLLM(), CFG, "C1", SUNDAY)
+    sl.send_ideas(session, slack, FakeLLM(notes_urls=()), CFG, "C1", SUNDAY, lambda _: True)
     assert st.due(session, late + timedelta(minutes=5), CFG) == []
     assert st.due(session, late + timedelta(hours=3), CFG) == [Job("remind", week=SUNDAY)]
 
 
 def test_text_comes_the_day_before_and_design_after_approval(session: Session, slack: Any) -> None:
-    week = sent_ideas(session, slack)
-    ids = [s.id for s in sl.offered(session, SUNDAY)[:2]]
-    first, second = sl.pick(session, slack, CFG, week.week, ids, "U1", riyadh(SUNDAY, 11))
-    assert (first.publish_date, second.publish_date) == (date(2027, 1, 4), date(2027, 1, 6))
-    assert st.due(session, riyadh(SUNDAY, 11), CFG) == [Job("text", story_id=first.id)]
+    now = riyadh(SUNDAY, 11)
+    stories = picked(session, slack, now)
+    first, week = stories["how"], session.get(SnapStoryWeek, SUNDAY)
+    assert week is not None and first.publish_date == date(2027, 1, 11)
+    assert st.due(session, now, CFG) == [Job("text", story_id=first.id)]
 
     llm = FakeLLM(StoryText=story_text(), FactCheck=st.FactCheck(problems=[]))
-    sl.send_text(session, slack, llm, CFG, first.id, riyadh(SUNDAY, 11))
+    sl.send_text(session, slack, llm, CFG, first.id, now)
     message = slack.of("chat_postMessage")[-1]
     assert message["thread_ts"] == week.slack_ts and buttons(message["blocks"]) == [sl.APPROVE_ACTION]
+    assert "نص «كيف بدأت؟» · «how-local» · النشر غدا الاثنين" in message["text"]
     assert st.due(session, riyadh(SUNDAY, 23), CFG) == []  # nothing is designed before the approval
 
     sl.approve_text(session, slack, CFG, first.id, "U2", riyadh(SUNDAY, 12))
     assert st.due(session, riyadh(SUNDAY, 12), CFG) == [Job("design", story_id=first.id)]
     with pytest.raises(StoryError):
         sl.approve_text(session, slack, CFG, first.id, "U3", riyadh(SUNDAY, 12))
-    tuesday = date(2027, 1, 5)
-    assert Job("text", story_id=second.id) not in st.due(session, riyadh(tuesday, 9), CFG)
-    assert Job("text", story_id=second.id) in st.due(session, riyadh(tuesday, 10), CFG)
+    first.status = "designed"
+    # a one-Snap line has no text step, and Saturday's Snap comes on Thursday
+    ids = {k: v.id for k, v in stories.items()}
+    seen = {n: st.due(session, riyadh(SUNDAY + timedelta(days=n), 10), CFG) for n in range(5)}
+    assert seen[0] == [] and seen[1] == [Job("design", story_id=ids["number"])]
+    assert Job("text", story_id=ids["turn"]) in seen[2] and Job("text", story_id=ids["logo"]) in seen[3]
+    journey = Job("design", story_id=ids["journey"])
+    assert journey not in seen[3] and journey in seen[4]
 
 
 def test_failing_job_is_reported_once_and_can_be_retried(session: Session, slack: Any) -> None:
     now, job = riyadh(SUNDAY, 10), Job("ideas", week=SUNDAY)
     for _ in range(CFG.limits.tries):
         assert sl.claim(session, job, now, CFG)
-        sl.failed(session, job, now, CFG, final=False)
+        sl.failed(session, job, now, CFG)
         now += timedelta(minutes=11)
     assert st.due(session, now, CFG) == []
     sl.report_given_up(session, slack, "C1", now, CFG)
@@ -238,70 +266,160 @@ def test_failing_job_is_reported_once_and_can_be_retried(session: Session, slack
 # ── Ideas ───────────────────────────────────────────────────────────────────────────────────────────
 
 
-def idea(brand: str, en: str = "", region: str = "local", urls: Sequence[str] = (SITE,)) -> st.Idea:
-    return st.Idea(brand=brand, brand_en=en, region=region, hook="بداية", source_urls=list(urls))  # type: ignore[arg-type]
+def idea(
+    brand: str, en: str = "", region: str = "local", urls: Sequence[str] = (SITE,), line: str = "how"
+) -> st.Idea:
+    return st.Idea(
+        line=line,  # type: ignore[arg-type]
+        brand=brand,
+        brand_en=en,
+        region=region,  # type: ignore[arg-type]
+        hook="بداية",
+        source_urls=list(urls),
+    )
 
 
-def test_starter_ideas_first_then_unpicked_ones_with_new_ones(session: Session, slack: Any) -> None:
-    llm = FakeLLM(IdeaList=st.IdeaList(ideas=[idea("كودو", "Kudu"), idea("IKEA", "IKEA", "international")]))
-    first = st.weekly_ideas(session, llm, CFG, SUNDAY_ROW(session, SUNDAY))
-    assert [s.brand for s in first] == ["البيك", "LEGO", "أرامكو", "Nike"] and llm.researched == 0
-    for s in first[:2]:
-        s.status = "picked"
-    second = st.weekly_ideas(session, llm, CFG, SUNDAY_ROW(session, SUNDAY + timedelta(days=7)))
-    assert [s.brand for s in second] == ["أرامكو", "Nike", "IKEA", "كودو"] and llm.researched == 1
-
-
-def SUNDAY_ROW(session: Session, week: date) -> date:  # noqa: N802
+def week_row(session: Session, week: date) -> date:
     session.add(SnapStoryWeek(week=week))
     session.flush()
     return week
 
 
-def test_new_ideas_never_repeat_a_brand_or_invent_a_source(session: Session) -> None:
+def test_every_line_gets_a_saudi_and_an_international_idea(session: Session, slack: Any) -> None:
+    """Starter ideas first, one search for everything that is missing, and a journey only with its logos."""
+    found = [
+        idea(f"{line}-{region}-{n}", region=region, line=line)
+        for line in LINES
+        for region in ("local", "international")
+        for n in range(2)
+    ]
+    llm = FakeLLM(IdeaList=st.IdeaList(ideas=found))
+    offered = st.weekly_ideas(
+        session, llm, CFG, week_row(session, SUNDAY), usable=lambda s: s.brand != "journey-local-0"
+    )
+    assert llm.researched == 1 and [s.offer_position for s in offered] == list(range(1, 11))
+    for n, line in enumerate(LINES):
+        pair = offered[2 * n : 2 * n + 2]
+        assert {s.line for s in pair} == {line} and {s.region for s in pair} == {"local", "international"}
+    names = [s.brand for s in offered]
+    assert names[:2] == ["أرامكو", "IKEA"] and "Samsung" in names and "journey-local-1" in names
+    ask = llm.asked[0][1]
+    assert "LINE number «أرقام بلكونة»" in ask and "LINE how" not in ask and "Snapchat" in ask
+
+
+def test_lines_without_a_sourced_idea_are_said_so_and_the_week_goes_on(session: Session, slack: Any) -> None:
+    llm = FakeLLM(notes_urls=())  # the search is closed: only the starter ideas are left
+    assert sl.claim(session, Job("ideas", week=SUNDAY), riyadh(SUNDAY, 10), CFG)
+    sl.send_ideas(session, slack, llm, CFG, "C1", SUNDAY, lambda _: True)
+    said = str(slack.of("chat_postMessage")[0]["blocks"])
+    assert said.count("لم أجد فكرة بمصدر موثوق") == 3  # «الخطوط السعودية» rests and llm.asked == []
+    chosen = sl.pick(session, slack, CFG, SUNDAY, [], "U1", riyadh(SUNDAY, 11))
+    assert [s.line for s in chosen] == ["how", "turn"]
+
+
+def test_lines_already_made_by_hand_get_no_ideas_that_week(session: Session, slack: Any) -> None:
+    week = date(2027, 1, 3)
+    row = session.get(SnapStoryWeek, week_row(session, week))
+    found = [
+        idea("Jarir", "Jarir", "local", line="number"),
+        idea("Netflix", "Netflix", "international", line="number"),
+        idea("Samsung", "Samsung", "international", line="turn"),
+    ]
+    llm = FakeLLM(IdeaList=st.IdeaList(ideas=found))
+    offered = st.weekly_ideas(session, llm, CFG, week)
+    assert {s.line for s in offered} == {"how", "number"} and len(offered) == 4
+    assert "LINE turn" not in llm.asked[0][1] and "LINE journey" not in llm.asked[0][1]
+    picked = st.suggestion(offered, week, CFG)  # «البيك» is this week's other Saudi brand
+    assert sorted(s.region for s in picked) == ["international", "local"]
+    assert row is not None
+    text = json.dumps(sl.ideas_blocks(row, offered, CFG)[1], ensure_ascii=False)
+    assert all(f"«{b}» جاهزة من قبل." in text for b in ("البيك", "Ferrari", "Shell"))
+    assert "لم أجد فكرة" not in text and "براند سعودي واحد وبراند عالمي واحد" in text
+
+
+def test_suggestion_mixes_saudi_and_international_and_repeats_no_brand(session: Session) -> None:
+    add_ideas(session)
+    ideas = list(session.scalars(select(SnapStory).order_by(SnapStory.id)))
+    for week, saudi in ((SUNDAY, 3), (SUNDAY + timedelta(7), 2), (SUNDAY + timedelta(14), 3)):
+        got = st.suggestion(ideas, week, CFG)
+        assert [s.line for s in got] == LINES and sum(s.region == "local" for s in got) == saudi
+    for s in ideas:
+        if s.region == "local" and s.line in ("how", "turn"):
+            s.brand = "البيك"
+    names = [s.brand for s in st.suggestion(ideas, SUNDAY, CFG)]
+    assert len(set(names)) == 5
+
+
+def test_a_brand_rests_before_another_line_tells_it(session: Session) -> None:
+    session.add(SnapStory(line="how", brand="Nike", region="international", hook="x", status="designed",
+                          publish_date=SUNDAY - timedelta(days=20)))  # fmt: skip
+    session.flush()
+    resting = st._resting(session, CFG, SUNDAY)
+    assert "nike" in resting and {"saudia", "google", "snapchat"} <= resting  # the last three by hand
+    assert not st._resting(session, CFG, SUNDAY + timedelta(days=60))
+
+
+def test_new_ideas_never_repeat_a_brand_in_its_line_or_invent_a_source(session: Session) -> None:
     session.add_all(st._story(i) for i in CFG.starter_ideas)
     session.flush()
     found = [
         idea("شركة البيك", "Al Baik"), idea("lego", ""), idea("السعودية", "SAUDIA"),
         idea("كودو", "Kudu", urls=["https://made.up/page"]), idea("جرير", "Jarir", urls=[SITE + "/?utm=1"]),
+        idea("جرير", "Jarir", line="logo"),
     ]  # fmt: skip
-    got = st.find_ideas(session, FakeLLM(IdeaList=st.IdeaList(ideas=found)), CFG, 2)
-    assert [(s.brand, s.source_urls) for s in got] == [("جرير", [SITE])]
+    missing: Any = [(CFG.line("how"), "local")]
+    got = st.find_ideas(session, FakeLLM(IdeaList=st.IdeaList(ideas=found)), CFG, missing)
+    assert [(s.line, s.brand, s.source_urls) for s in got] == [
+        ("how", "جرير", [SITE]),
+        ("logo", "جرير", [SITE]),
+    ]
 
 
 def test_new_ideas_button_replaces_what_is_shown(session: Session, slack: Any) -> None:
     sent_ideas(session, slack)
     shown = {s.id for s in sl.offered(session, SUNDAY)}
-    fresh = [idea(f"علامة{i}", f"Brand{i}", "international") for i in range(3)]
+    add_ideas(session, "-new")
+    bare = CFG.model_copy(update={"starter_ideas": []})
     sl.ask_new_ideas(session, CFG, SUNDAY)
-    sl.refresh_ideas(session, slack, FakeLLM(IdeaList=st.IdeaList(ideas=fresh)), CFG, SUNDAY)
+    sl.refresh_ideas(session, slack, FakeLLM(), bare, SUNDAY, lambda _: True)
     now_shown = sl.offered(session, SUNDAY)
-    assert len(now_shown) == 4 and not shown & {s.id for s in now_shown}
+    assert len(now_shown) == 10 and not shown & {s.id for s in now_shown}
     with pytest.raises(StoryError):  # an idea from the replaced list
-        sl.pick(session, slack, CFG, SUNDAY, sorted(shown)[:2], "U1", riyadh(SUNDAY, 11))
+        sl.pick(session, slack, CFG, SUNDAY, sorted(shown)[:1], "U1", riyadh(SUNDAY, 11))
     for _ in range(CFG.limits.refreshes - 1):
         sl.ask_new_ideas(session, CFG, SUNDAY)
     with pytest.raises(StoryError):
         sl.ask_new_ideas(session, CFG, SUNDAY)
 
 
-def test_pick_needs_exactly_two_and_happens_once(session: Session, slack: Any) -> None:
+def radios(blocks: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    found = [b for b in blocks if b.get("block_id", "").startswith(sl.IDEAS_BLOCK)]
+    return {b["block_id"]: b["elements"][0] for b in found}
+
+
+def test_the_week_is_accepted_once_with_the_changes_the_team_made(session: Session, slack: Any) -> None:
     week = sent_ideas(session, slack)
-    message = slack.of("chat_postMessage")[0]
-    boxes = message["blocks"][1]["elements"][0]
-    assert len(boxes["options"]) == 4 and buttons(message["blocks"]) == [sl.PICK_ACTION, sl.NEW_IDEAS_ACTION]
-    body = {
-        "state": {"values": {sl.IDEAS_BLOCK: {sl.CHOICE_ACTION: {"selected_options": boxes["options"][1:3]}}}}
-    }
-    ids = sl.chosen_ids(body)
+    blocks = slack.of("chat_postMessage")[0]["blocks"]
+    choices = radios(blocks)
+    assert len(choices) == 5 and buttons(blocks) == [sl.PICK_ACTION, sl.NEW_IDEAS_ACTION]
+    assert "3 براندات سعودية و2 براندات عالمية" in str(blocks)
+    for radio in choices.values():
+        assert radio["initial_option"] in radio["options"] and len(radio["options"]) == 2
+    state = {key: {sl.CHOICE_ACTION: {"selected_option": r["initial_option"]}} for key, r in choices.items()}
+    changed = next(iter(choices))  # Monday's other idea
+    state[changed][sl.CHOICE_ACTION]["selected_option"] = next(
+        o for o in choices[changed]["options"] if o != choices[changed]["initial_option"]
+    )
+    ids = sl.chosen_ids({"state": {"values": state}})
+    both = [int(o["value"]) for o in choices[changed]["options"]]
     now = riyadh(SUNDAY, 11)
-    for wrong in ([], ids[:1], [*ids, int(boxes["options"][0]["value"])], [ids[0], ids[0]]):
+    for wrong in (both, [999_999]):
         with pytest.raises(StoryError):
             sl.pick(session, slack, CFG, week.week, wrong, "U1", now)
     chosen = sl.pick(session, slack, CFG, week.week, ids, "U1", now)
-    assert [s.id for s in chosen] == ids
+    assert [s.id for s in chosen] == ids and [s.line for s in chosen] == LINES
     done = slack.of("chat_update")[-1]["blocks"]
-    assert buttons(done) == [] and "الاثنين: «LEGO» · الأربعاء: «أرامكو»" in done[1]["text"]["text"]
+    assert buttons(done) == [] and f"✓ الاثنين: كيف بدأت؟ · «{chosen[0].brand}»" in str(done)
     with pytest.raises(StoryError):
         sl.pick(session, slack, CFG, week.week, ids, "U2", now)
 
@@ -311,16 +429,23 @@ def test_pick_needs_exactly_two_and_happens_once(session: Session, slack: Any) -
 
 def test_text_rules_checked_by_code() -> None:
     good = story_text()
-    assert st.text_problems(good, CFG) == []
-    assert "needs 5 to 10" in st.text_problems(story_text(4), CFG)[0]
+    assert st.text_problems(good, CFG, CFG.line("how")) == []
+    assert "needs 5 to 10" in st.text_problems(story_text(4), CFG, CFG.line("how"))[0]
     bad = story_text()
     bad.snaps[1].paragraphs = ["لم يكن مطعمًا، بل مستودعًا"]
     bad.snaps[2].paragraphs = ["و*كانت* البداية صعبة عشان المال"]
     bad.snaps[3].source_urls = []
     bad.snaps[4].paragraphs = ["كلمة " * 60]
-    said = " ".join(st.text_problems(bad, CFG))
+    said = " ".join(st.text_problems(bad, CFG, CFG.line("how")))
     for part in ("بل", "cut a word", "dialect", "names no page", "characters"):
         assert part in said
+
+
+def test_a_logo_story_says_so_from_its_first_snap() -> None:
+    line, text = CFG.line("logo"), story_text()
+    assert any("«شعار»" in p for p in st.text_problems(text, CFG, line))
+    text.snaps[0].paragraphs[1] = "كيف انتقل شعار الحصان من طائرة حربية إلى سياراتها؟"
+    assert st.text_problems(text, CFG, line) == []
 
 
 def test_story_is_corrected_once_after_the_fact_check(session: Session) -> None:
@@ -332,7 +457,7 @@ def test_story_is_corrected_once_after_the_fact_check(session: Session) -> None:
     text = st.write_story(session, llm, CFG, story)
     assert llm.count("StoryText") == 2 and llm.count("FactCheck") == 1
     assert "Snap 4: no date" in llm.asked[-1][1] and "Snap 3 names no page" in llm.asked[-1][1]
-    assert text.snaps[1].paragraphs == ["افتُتح في عام 1974 في جدة"]
+    assert text.snaps[1].paragraphs == ["افتتح في عام 1974 في جدة"]
     assert "3" in text.to_confirm  # still without a source: the team is told
     fine = FakeLLM(StoryText=story_text(), FactCheck=st.FactCheck(problems=[]))
     st.write_story(session, fine, CFG, story)
@@ -343,6 +468,15 @@ def test_a_story_too_short_is_refused(session: Session) -> None:
     llm = FakeLLM(StoryText=story_text(3), FactCheck=st.FactCheck(problems=[]))
     with pytest.raises(StoryError):
         st.write_story(session, llm, CFG, st._story(CFG.starter_ideas[0]))
+
+
+def test_a_story_is_never_written_without_sources(session: Session) -> None:
+    story = st._story(CFG.starter_ideas[0])
+    with pytest.raises(StoryError, match="مصدر"):  # the search found nothing: Claude is not asked to write
+        st.write_story(session, FakeLLM(notes_urls=()), CFG, story)
+    llm = FakeLLM(("https://extendad.com",), StoryText=story_text(), FactCheck=st.FactCheck(problems=[]))
+    with pytest.raises(StoryError, match="مصدر"):
+        st.write_story(session, llm, CFG, story)
 
 
 # ── The template ────────────────────────────────────────────────────────────────────────────────────
@@ -474,14 +608,14 @@ def test_design_message_and_decisions(session: Session, slack: Any) -> None:
     story = designed_story(session, slack)
     message = slack.of("chat_postMessage")[-1]
     said = str(message["blocks"])
-    assert "thread_ts" not in message and "النشر غدًا الاثنين" in message["text"]
+    assert "thread_ts" not in message and "النشر غدا الاثنين" in message["text"]
     assert "قصة من 6 سنابات" in said and "الصور: saudipedia.com" in said and "brand.example" in said
     files = slack.of("files_upload_v2")[-1]
     assert files["thread_ts"] == story.design_ts
     assert files["names"] == [f"story-{story.id}-{n:02d}.png" for n in range(1, 7)]
     assert st.due(session, riyadh(SUNDAY, 13), CFG) == []
 
-    now = riyadh(date(2027, 1, 4), 20)
+    now = riyadh(date(2027, 1, 11), 20)
     sl.decide(session, slack, CFG, story.id, "published", "U1", now)
     assert story.decision == "published" and buttons(slack.of("chat_update")[-1]["blocks"]) == [
         sl.UNDO_ACTION
@@ -573,17 +707,14 @@ def test_other_picture_keeps_the_old_one_when_none_is_better(session: Session, s
 
 def test_pick_by_reply(session: Session, slack: Any) -> None:
     week = sent_ideas(session, slack)
-    said = reply(
-        session,
-        slack,
-        FakeLLM(StoryReply=st.StoryReply(action="pick", picks=[4, 1])),
-        week.slack_ts,
-        "Nike ثم البيك",
-    )
-    picked = session.scalars(
-        select(SnapStory).where(SnapStory.status == "picked").order_by(SnapStory.publish_date)
-    )
-    assert [s.brand for s in picked] == ["Nike", "البيك"] and "«Nike»" in said[0]
+    other = next(
+        s for s in sl.offered(session, SUNDAY)
+        if s.line == "turn" and s not in st.suggestion(sl.offered(session, SUNDAY), SUNDAY, CFG)
+    )  # fmt: skip
+    llm = FakeLLM(StoryReply=st.StoryReply(action="pick", picks=[other.offer_position or 0]))
+    said = reply(session, slack, llm, week.slack_ts, "الأربعاء الثاني والباقي مثل ما هو")
+    got = session.scalars(select(SnapStory).where(SnapStory.status == "picked")).all()
+    assert len(got) == 5 and other in got and f"«{other.brand}»" in said[0]
 
 
 def test_other_threads_are_not_stories(session: Session, slack: Any) -> None:
@@ -593,8 +724,8 @@ def test_other_threads_are_not_stories(session: Session, slack: Any) -> None:
 
 def test_old_pictures_are_dropped_and_edits_say_so(session: Session, slack: Any) -> None:
     story = designed_story(session, slack)
-    assert sl.prune_story_photos(session, 14, date(2027, 1, 18)) == 0
-    assert sl.prune_story_photos(session, 14, date(2027, 1, 19)) == 6
+    assert sl.prune_story_photos(session, 14, date(2027, 1, 25)) == 0
+    assert sl.prune_story_photos(session, 14, date(2027, 1, 26)) == 6
     with pytest.raises(StoryError):
         reply(session, slack, FakeLLM(StoryReply=edit(2, ["x"])), story.design_ts, "سناب 2")
 
@@ -653,15 +784,17 @@ def test_buttons_run_the_whole_week(session: Session, slack: Any, service: Any) 
     press, jobs = service
     week = sent_ideas(session, slack)
     ideas = sl.offered(session, SUNDAY)
-    press(sl.PICK_ACTION, str(SUNDAY))
-    assert slack.calls[-1][0] == "chat_postEphemeral" and slack.calls[-1][1]["user"] == "U1"  # nothing ticked
+
+    def state(*chosen: SnapStory) -> dict[str, Any]:
+        picks = [{sl.CHOICE_ACTION: {"selected_option": {"value": str(s.id)}}} for s in chosen]
+        return {"values": {f"{sl.IDEAS_BLOCK}:{n}": p for n, p in enumerate(picks)}}
+
+    press(sl.PICK_ACTION, str(SUNDAY), state(ideas[0], ideas[1]))  # two ideas for one day
+    assert slack.calls[-1][0] == "chat_postEphemeral" and slack.calls[-1][1]["user"] == "U1"
     press(sl.NEW_IDEAS_ACTION, str(SUNDAY))
     assert jobs == [["story", "--job", "refresh", "--week", str(SUNDAY)]] and week.refreshes == 1
-
-    options = [{"value": str(s.id)} for s in ideas[:2]]
-    state = {"values": {sl.IDEAS_BLOCK: {sl.CHOICE_ACTION: {"selected_options": options}}}}
-    press(sl.PICK_ACTION, str(SUNDAY), state)
-    assert [s.status for s in ideas[:2]] == ["picked", "picked"] and ideas[0].slack_channel == "C1"
+    press(sl.PICK_ACTION, str(SUNDAY), state(*ideas[::2]))
+    assert {s.status for s in ideas[::2]} == {"picked"} and ideas[0].slack_channel == "C1"
 
     story = ideas[0]
     llm = FakeLLM(StoryText=story_text(), FactCheck=st.FactCheck(problems=[]))
@@ -698,7 +831,235 @@ def test_real_render_is_a_full_size_snap() -> None:
 def test_foreign_names_take_qaf_and_a_tractor_is_haratha() -> None:
     line = "كان «فيروتشيو لامبورغيني» *ميكانيكيًا*، قبل «غوغل»، ورد عليه غاضبًا"
     assert st.clean_paragraphs([line]) == [
-        "كان «فيروتشيو لامبورقيني» *ميكانيكيًا*، قبل «قوقل»، ورد عليه غاضبًا"
+        "كان «فيروتشيو لامبورقيني» *ميكانيكيا*، قبل «قوقل»، ورد عليه غاضبا"
     ]
     assert st.snap_problems(2, ["وصنع *الجرارات* الزراعية"], CFG.limits)
     assert not st.snap_problems(2, ["وصنع *الحراثات* الزراعية"], CFG.limits)
+
+
+def test_no_tanween_or_shadda_in_a_story() -> None:
+    line = "قلّده 400 مطعم، وكان *جديدًا* على الناس"
+    assert st.clean_paragraphs([line], keep_tanween=True) == ["قلده 400 مطعم، وكان *جديدًا* على الناس"]
+    assert any("جديدًا" in p for p in st.snap_problems(2, [line], CFG.limits))
+    assert st.clean_paragraphs([line]) == ["قلده 400 مطعم، وكان *جديدا* على الناس"]
+    assert not st.snap_problems(2, ["كان الدجاج المقلي *جديد* على الناس"], CFG.limits)
+    assert not st.MARKS.search(st.unmarked("أُهديت للملك، وجرّبها أيضًا"))
+
+
+# ── The one-Snap lines (A68) ────────────────────────────────────────────────────────────────────────
+
+
+def logo_png(seed: int, colours: Sequence[str] = ("#00704a",)) -> bytes:
+    img = Image.new("RGBA", (600, 600), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    for i, colour in enumerate(colours):
+        draw.ellipse((40 + 120 * i, 60, 260 + 120 * i, 540), fill=colour)
+    draw.rectangle((40, 40, 120 + seed * 70, 200 + seed * 40), fill=colours[0])
+    out = io.BytesIO()
+    img.save(out, format="PNG")
+    return out.getvalue()
+
+
+WIKITEXT = """{{Infobox}} [[File:Wrong.png]]
+==1971–1987==
+{{ImageTOC|x}}
+[[File:Shop 1971.svg|centre|200px]]
+===Variant===
+[[File:Variant.svg]]
+==1987&ndash;1992==
+{{LogoPage|img=Shop_1987.png}}
+==Trivia==
+[[File:Cup.png]]
+==2011–present==
+<gallery>
+Shop 2011.svg|main
+</gallery>"""
+
+
+def test_logopedia_sections_give_each_logo_its_years() -> None:
+    assert [(y[:4], f) for y, f in sc.timeline_files(WIKITEXT)] == [
+        ("1971", "Shop 1971.svg"),
+        ("1987", "Shop_1987.png"),
+        ("2011", "Shop 2011.svg"),
+    ]
+
+
+def test_logopedia_list_of_logos_is_read_first() -> None:
+    toc = "{{ImageTOC\n||1893-1898\n|Shop 1898.svg|1898–1903\n|Shop (2011).png|2011–present}}\n"
+    assert sc.timeline_files(toc + WIKITEXT) == [
+        ("1898–1903", "Shop 1898.svg"),
+        ("2011–present", "Shop (2011).png"),
+    ]
+    assert sc._spread(range(30), 4) == [0, 10, 19, 29]
+
+
+def wiki(files: int) -> httpx.Client:
+    """Logopedia with one page of ``files`` logos; Commons has nothing."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        q = request.url.params
+        if request.url.host == "static.example":
+            n = int(request.url.path.strip("/").split(".")[0])
+            return httpx.Response(200, content=logo_png(n), headers={"content-type": "image/png"})
+        if "fandom" not in request.url.host:
+            return httpx.Response(200, json={"query": {"categorymembers": []}})
+        if q.get("list") == "search":
+            return httpx.Response(200, json={"query": {"search": [{"title": "Shops"}, {"title": "Shop"}]}})
+        if q.get("action") == "parse":
+            assert q["page"] == "Shop"
+            text = "".join(
+                f"=={1950 + 10 * n}–{1960 + 10 * n}==\n[[File:Logo_{n}.png]]\n" for n in range(files)
+            )
+            return httpx.Response(200, json={"parse": {"wikitext": {"*": text}}})
+        pages = {
+            str(n): {"title": f"File:Logo {n}.png", "imageinfo": [{"url": f"https://static.example/{n}.png"}]}
+            for n in range(files)
+        }
+        return httpx.Response(200, json={"query": {"pages": pages}})
+
+    return httpx.Client(transport=httpx.MockTransport(answer))
+
+
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sc.ag, "WIKI_GAP_S", 0.0)
+
+
+def card_story(session: Session, line: str) -> SnapStory:
+    story = st._story(idea("المتجر", "Shop", line=line))
+    story.status, story.slack_channel, story.publish_date = "picked", "C1", SUNDAY + timedelta(days=2)
+    session.add(story)
+    session.flush()
+    return story
+
+
+def test_a_journey_is_offered_only_when_its_logos_exist(session: Session) -> None:
+    story = card_story(session, "journey")
+    assert sc.enough_logos(story, CFG, wiki(4)) and not sc.enough_logos(story, CFG, wiki(3))
+    story.line = "how"
+    assert sc.enough_logos(story, CFG, wiki(0))
+
+
+def journey_text(pictures: Sequence[int]) -> sc.JourneyText:
+    picks = [sc.LogoPick(picture=n, year=str(1940 + 10 * n)) for n in pictures]
+    picks[-1].year = sc.TODAY
+    return sc.JourneyText(
+        what="سلسلة متاجر",
+        sentence="تغير الشعار *أربع مرات* وبقي لونه الأخضر.",
+        logos=picks,
+        source_urls=[SITE],
+    )
+
+
+def send_card(
+    session: Session, slack: Any, llm: Any, story: SnapStory, http: httpx.Client
+) -> list[sd.SnapView]:
+    seen: list[sd.SnapView] = []
+
+    def render(views: Sequence[sd.SnapView]) -> list[bytes]:
+        seen.extend(views)
+        return [jpeg(1, (1080, 1920)) for _ in views]
+
+    made = sd.StoryDesigner(llm, session, http, CFG, render)
+    sl.send_design(session, slack, made, CFG, story.id, riyadh(SUNDAY + timedelta(days=1), 10))
+    return seen
+
+
+def test_journey_is_reviewed_and_sent_as_one_snap(session: Session, slack: Any) -> None:
+    story = card_story(session, "journey")
+    llm = FakeLLM(
+        JourneyText=[journey_text([4, 1, 2]), journey_text([1, 3, 2, 5]), journey_text([1, 2, 3, 5])],
+        FactCheck=st.FactCheck(problems=[]),
+        JourneyLook=[sc.JourneyLook(approved=False, problem="1960: cut"), sc.JourneyLook(approved=True)],
+    )
+    views = send_card(session, slack, llm, story, wiki(5))
+    assert "4 to 6 different logos" in str(llm.asked) and "1960: cut" in str(llm.asked)
+    assert [x.year for x in story.logos] == ["1950", "1960", "1970", "اليوم"] and story.status == "designed"
+    page = views[-1].card(1.0) if views[-1].card else ""
+    assert page.count('class="c"') == 4 and "رحلة شعار" in page and "سلسلة متاجر" in page
+    message = slack.of("chat_postMessage")[-1]
+    assert "سنابة واحدة جاهزة للنشر" in str(message["blocks"]) and "thread_ts" not in message
+    assert slack.of("files_upload_v2")[-1]["names"] == [f"story-{story.id}-01.png"]
+
+
+def test_a_journey_without_four_logos_is_refused_with_the_reason(session: Session, slack: Any) -> None:
+    story = card_story(session, "journey")
+    with pytest.raises(StoryError, match="4 شعارات") as error:
+        send_card(session, slack, FakeLLM(), story, wiki(3))
+    now = riyadh(SUNDAY, 12)
+    sl.failed(session, Job("design", story_id=story.id), now, CFG, final=str(error.value))
+    sl.report_given_up(session, slack, "C1", now, CFG)
+    assert "4 شعارات" in slack.of("chat_postMessage")[-1]["text"]
+
+
+def number_text(**changes: Any) -> sc.NumberText:
+    return sc.NumberText(number="+50", unit="مرة في اليوم", sentence="يزور السعوديون «المتجر»", icons=50,
+                         source="شركة «المتجر»، 2026", source_urls=[SITE]
+                         ).model_copy(update=changes)  # fmt: skip
+
+
+def test_number_needs_a_source_and_draws_the_mark(
+    session: Session, slack: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sc.ag, "checked_logo", lambda *_: logo_png(1))
+    story = card_story(session, "number")
+    llm = FakeLLM(NumberText=[number_text(source_urls=["https://made.up"]), number_text()],
+                  FactCheck=st.FactCheck(problems=[]))  # fmt: skip
+    views = send_card(session, slack, llm, story, wiki(0))
+    assert llm.count("NumberText") == 2 and story.source_urls == [SITE]
+    page = views[-1].card(1.0) if views[-1].card else ""
+    assert page.count('<div class="g">') == 1 and page.count("object-fit") >= 1 and page.count("<img") == 51
+    unsourced = FakeLLM(NumberText=lambda _: number_text(source_urls=[]), FactCheck=st.FactCheck(problems=[]))
+    with pytest.raises(StoryError, match="مصدر"):
+        send_card(session, slack, unsourced, card_story(session, "number"), wiki(0))
+
+
+def test_white_mark_is_only_for_logos_of_one_colour() -> None:
+    white = sc.white_mark(logo_png(1))
+    assert white is not None
+    with Image.open(io.BytesIO(white)) as img:
+        assert img.getpixel((150, 300)) == (255, 255, 255, 255)
+    assert sc.white_mark(logo_png(1, ("#ff0000", "#00aa00", "#0000ff"))) is None
+
+
+def test_edits_of_a_one_snap_story(session: Session, slack: Any) -> None:
+    story = card_story(session, "journey")
+    story.status, story.design_ts, story.overview_file_id = "designed", "500.1", "F0"
+    words = ["«المتجر»", "سلسلة متاجر", "تغير الشعار كثيرا"]
+    story.snaps = [SnapStorySnap(position=1, paragraphs=words, source_urls=[SITE], text_at="top")]
+    years = ["1950", "1960", "1970", "1980", sc.TODAY]
+    story.logos = [SnapStoryLogo(position=n, year=y, image=logo_png(n)) for n, y in enumerate(years, 1)]
+    session.flush()
+
+    def ask(text: str, pictures: Sequence[bytes] = (), **kw: Any) -> str:
+        change = edit(1, kw.pop("paragraphs", words), **kw)
+        return reply(session, slack, FakeLLM(StoryReply=change), "500.1", text, pictures)[0]
+
+    assert ask("غيروا الجملة", paragraphs=[*words[:2], "نص أبسط"]) == "تم تعديل السنابة."
+    words = list(story.snaps[0].paragraphs)
+    assert words[2] == "نص أبسط"
+    ask("احذفوا شعار 1960", picture="remove", year="1960")
+    ask("السنة الصحيحة 1975", year="1970", new_year="1975")
+    assert [x.year for x in story.logos] == ["1950", "1975", "1980", sc.TODAY]
+    assert "4 شعارات على الأقل" in ask("احذفوا 1950", picture="remove", year="1950")
+    ask("هذا شعار 1990", [logo_png(6)], picture="attached", attached=1, year="1990")
+    assert [x.year for x in story.logos] == ["1950", "1975", "1980", "1990", sc.TODAY]
+    assert [x.position for x in story.logos] == [1, 2, 3, 4, 5]
+
+
+@pytest.mark.skipif(not os.environ.get("CHROMIUM_EXECUTABLE"), reason="needs Chromium")
+def test_cards_are_drawn_inside_the_safe_area(session: Session) -> None:
+    story = card_story(session, "journey")
+    words = [
+        "«المتجر العائلي الكبير»",
+        "سلسلة متاجر سعودية",
+        "تغير الشعار *أربع مرات*، وبقي لونه *الأخضر* حتى اليوم.",
+    ]
+    story.snaps = [SnapStorySnap(position=1, paragraphs=words, text_at="top")]
+    story.logos = [SnapStoryLogo(position=n, year=str(1950 + n), image=logo_png(n)) for n in range(1, 7)]
+    (png,) = sd.render_story(sd.views_of(story, CFG))
+    with Image.open(io.BytesIO(png)) as img:
+        assert img.size == (1080, 1920)
+        ground = (237, 230, 216)
+        for y in (100, 1600, 1900):  # under Snapchat's own buttons there is nothing but the background
+            assert img.convert("RGB").getpixel((540, y)) == ground

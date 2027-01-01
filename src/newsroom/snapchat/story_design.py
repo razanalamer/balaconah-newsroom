@@ -21,6 +21,7 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import zip_longest
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
@@ -39,6 +40,7 @@ from newsroom.snapchat import suggest as sg
 from newsroom.snapchat.designer import AGENT, load_design
 from newsroom.snapchat.photos import MAX_PIXELS, UPLOAD_UPSCALE, dark_band_edges, looks_same, preview_jpeg
 from newsroom.snapchat.stories import StoryConfig
+from newsroom.snapchat.story_cards import card_html
 
 log = structlog.get_logger()
 
@@ -59,8 +61,8 @@ body{width:1080px;height:1920px;position:relative;overflow:hidden;direction:rtl;
 .logo{position:absolute;left:72px;bottom:160px;width:70px}
 .story{position:absolute;right:65px;left:65px;font-weight:600}
 .story.top{top:225px}.story.bottom{bottom:375px}
-.tag{display:inline-block;background:#f5511e;color:#fff;font-size:50px;font-weight:600;line-height:1;
-  padding:16px 24px 22px;margin-bottom:14px}
+.tag{display:inline-block;background:#f5511e;color:#fff;font-family:'snap-display';font-size:48px;
+  font-weight:700;line-height:1;padding:12px 26px 20px;margin-bottom:14px}
 p{line-height:1.3;margin-bottom:26px}p:last-child{margin:0}
 p>span{display:table;white-space:nowrap;margin-bottom:-1px;background:#ede6d8;color:#141821;
   padding:8px 22px 15px}
@@ -69,6 +71,8 @@ em{font-style:normal;font-weight:600;color:#d93d0c}
 BODY_PX, BRAND_PX, ANSWER_PX = 52, 92, 56
 # Tried in order until the text fits its area: (characters per line, type size).
 FITS = ((32, 1.0), (28, 1.0), (32, 0.88), (28, 0.88), (24, 0.88), (28, 0.75), (22, 0.75))
+CARD_FITS = ((0, 1.0), (0, 0.9), (0, 0.8), (0, 0.7), (0, 0.6))
+CARD_BOTTOM = 415  # a one-Snap line keeps room for its source line above the reply bar
 _WEAK_END = {
     "من",
     "في",
@@ -97,6 +101,7 @@ class SnapView:
     photo: bytes  # exactly 1080×1920
     at: str = "bottom"
     tag: str = ""  # Snap 1 only: the line's name
+    card: Callable[[float], str] | None = None  # a one-Snap line: its whole page at a given scale
 
 
 def wrap_lines(paragraph: str, limit: int) -> list[str]:
@@ -167,7 +172,8 @@ def snap_html(view: SnapView, limit: int = FITS[0][0], scale: float = 1.0) -> st
 
 _MEASURE = """() => {
   const box = document.querySelector('.story').getBoundingClientRect();
-  const widths = [...document.querySelectorAll('p>span,.tag')].map(e => e.getBoundingClientRect().width);
+  const lines = [...document.querySelectorAll('p>span,.tag,.n,.u')];
+  const widths = lines.map(e => e.getBoundingClientRect().width);
   return [box.top, box.bottom, Math.max(...widths)];
 }"""
 
@@ -184,11 +190,17 @@ def render_story(views: Sequence[SnapView]) -> list[bytes]:
         try:
             page = browser.new_page(viewport={"width": W, "height": H}, device_scale_factor=1)
             for view in views:
-                for limit, scale in FITS:
-                    page.set_content(snap_html(view, limit, scale), wait_until="load")
+                for limit, scale in CARD_FITS if view.card else FITS:
+                    page.set_content(
+                        view.card(scale) if view.card else snap_html(view, limit, scale), wait_until="load"
+                    )
                     page.evaluate("document.fonts.ready")
                     top, bottom, width = page.evaluate(_MEASURE)
-                    if top >= TOP - 1 and bottom <= H - BOTTOM + 1 and width <= W - 2 * SIDE:
+                    if (
+                        top >= TOP - 1
+                        and bottom <= H - (CARD_BOTTOM if view.card else BOTTOM) + 1
+                        and width <= W - 2 * SIDE
+                    ):
                         break
                 else:
                     log.warning("snap.stories.text_too_long", text=view.paragraphs)
@@ -215,6 +227,8 @@ def overview(pngs: Sequence[bytes], per_row: int = 5) -> bytes:
 
 def views_of(story: SnapStory, cfg: StoryConfig, only: Iterable[int] | None = None) -> list[SnapView]:
     """The Snaps as they are stored; every one must already have its picture."""
+    if cfg.line(story.line).is_card:
+        return [SnapView(list(s.paragraphs), b"", card=partial(card_html, story, cfg)) for s in story.snaps]
     wanted = None if only is None else set(only)
     return [
         view_of(story, s, cfg, s.photo or plain_backdrop())
@@ -224,7 +238,7 @@ def views_of(story: SnapStory, cfg: StoryConfig, only: Iterable[int] | None = No
 
 
 def view_of(story: SnapStory, snap: SnapStorySnap, cfg: StoryConfig, photo: bytes) -> SnapView:
-    tag = cfg.line if snap.position == 1 else ""
+    tag = cfg.line(story.line).name if snap.position == 1 else ""
     return SnapView(list(snap.paragraphs), photo, snap.text_at, tag)
 
 

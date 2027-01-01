@@ -209,7 +209,7 @@ CREATE TABLE snap_story_weeks (
 
 CREATE TABLE snap_stories (
   id              bigserial PRIMARY KEY,
-  line            text NOT NULL CHECK (line IN ('how', 'tale')),
+  line            text NOT NULL CHECK (line IN ('how', 'number', 'turn', 'logo', 'journey')),
   brand           text NOT NULL,                       -- as written on Snap 1
   brand_en        text NOT NULL DEFAULT '',
   region          text NOT NULL CHECK (region IN ('local', 'international')),
@@ -233,6 +233,8 @@ CREATE TABLE snap_stories (
   decided_at      timestamptz,
   attempts        smallint NOT NULL DEFAULT 0,         -- of the current step
   tried_at        timestamptz,
+  failure         text NOT NULL DEFAULT '',            -- why the current step cannot be done, for the team
+  icons           smallint NOT NULL DEFAULT 0,         -- «أرقام بلكونة»: times the mark is drawn, 0 = once
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now()
 );
@@ -252,6 +254,17 @@ CREATE TABLE snap_story_snaps (
   needs_picture   boolean NOT NULL DEFAULT false,      -- a stand-in was used, the team was told
   PRIMARY KEY (story_id, position)
 );
+
+-- Logos on the one-Snap lines: the brand's mark, or each year of «رحلة شعار».
+CREATE TABLE snap_story_logos (
+  id              bigserial PRIMARY KEY,
+  story_id        bigint NOT NULL REFERENCES snap_stories(id) ON DELETE CASCADE,
+  position        smallint NOT NULL,                   -- order on the Snap, oldest first
+  year            text NOT NULL DEFAULT '',            -- «1977» or «اليوم»; empty for «أرقام بلكونة»
+  image           bytea NOT NULL,
+  source_url      text
+);
+CREATE INDEX snap_story_logos_story ON snap_story_logos (story_id);
 
 -- ── Balaconah archive (for "already covered?" and voice examples) ────────
 CREATE TABLE balaconah_archive (
