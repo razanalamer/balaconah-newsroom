@@ -14,7 +14,6 @@ import io
 import re
 import time
 from collections.abc import Callable, Sequence
-from functools import partial
 from typing import Any, Literal
 
 import httpx
@@ -352,7 +351,7 @@ def revise_post(
     elif (
         plan.logo_company and row.company_logo is None and plan.photo != "first"
     ):  # before the design, so the review sees it
-        check = partial(ag.logo_is, deps.llm, session, story=plan.headline)
+        check = ag.LogoJudge(deps.llm, session, plan.headline, plan.caption)
         row.company_logo = ag.checked_logo(
             plan.logo_company, plan.logo_domain or None, deps.library, deps.http, check
         )
@@ -464,7 +463,7 @@ def named_logos(
 ) -> tuple[list[bytes], list[str]]:
     """The logos the team named, and the names of those that can't be found. A logo file the team sent is
     used as it is: the bot asked for McCann's («أرسلوه في رد هنا وسأضيفه») with no way to use it."""
-    check = partial(ag.logo_is, deps.llm, session, story=plan.headline)
+    check = ag.LogoJudge(deps.llm, session, plan.headline, plan.caption)
     found: list[bytes] = []
     missing: list[str] = []
     for wish in plan.logos[:4]:

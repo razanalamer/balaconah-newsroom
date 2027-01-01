@@ -156,7 +156,8 @@ class PicturePlan(BaseModel):
         default_factory=list,
         description="2 or 3 concrete, photogenic things or places that illustrate this story when no news "
         "picture works, best first, each named exactly as its English Wikipedia article: FIFA World Cup "
-        "Trophy, Keffiyeh, Hamad International Airport. Not people, companies' offices or abstract ideas.",
+        "Trophy, Keffiyeh, Hamad International Airport. Not people, companies' offices or abstract ideas, "
+        "and not a city, skyline or famous tower unless the news is about that place.",
     )
 
 
@@ -172,8 +173,14 @@ class Look(BaseModel):
         default=False,
         description="True when nobody would stop scrolling for it (rule 17), however sharp and relevant: its "
         "main thing is a box, sign, banner, stand, leaflet or podium, people's backs, people standing about "
-        "or sitting in rows, a handshake, an empty room or corner, a messy or badly lit snapshot. False for "
+        "or sitting in rows, a handshake, an empty room or corner, a messy or badly lit snapshot, or a shot "
+        "so dark or so close that at a glance on a phone you can't tell what it shows. False for "
         "a clear moment, face, product, place or scene that is good to look at.",
+    )
+    logo_only: bool = Field(
+        default=False,
+        description="True when the picture is a logo rather than a photo: a company's or app's logo or name "
+        "on a plain ground, a wall or a phone's screen, with nothing else worth looking at.",
     )
     problem: str = Field(default="", description="If not usable: the rule number and why, in a few words.")
     frame: Literal["crop", "whole"] = Field(
@@ -229,12 +236,19 @@ class DesignReview(BaseModel):
     )
     unrelated: bool = Field(description="Rule 7: the picture has nothing to do with the story or its topic.")
     poor_quality: bool = Field(
-        description="Rule 17: blurry, pixelated, smeared by enlarging, badly compressed, dull, amateurish or "
-        "mostly empty. Judge sharpness on image 3, which shows the picture at its real size."
+        description="Rule 17: blurry, pixelated, smeared by enlarging, badly compressed, dull, amateurish, "
+        "mostly empty, or so dark or cropped so close that at a glance nobody can tell what it shows. "
+        "Judge sharpness on image 3, which shows the picture at its real size."
     )
     wrong_logo: bool = Field(
         description="Rules 28 and 29: the logo box shows another company's logo, or a distorted or "
         "unreadable one. False when there is no logo box."
+    )
+    logo_twice: bool = Field(
+        default=False,
+        description="Rule 26: the logo box repeats what the picture already shows big: the same company's "
+        "logo or name is the picture's main thing (a logo on a wall, ground or phone screen). False when it "
+        "is only a detail of a scene, such as the name on a plane, shop front or product.",
     )
     misses_wish: bool = Field(
         default=False,
@@ -292,6 +306,7 @@ class Designed:
     logo: bytes | None
     note: str = ""  # told to the team in the post's thread
     attempts: int = 0
+    logo_in_photo: bool = False  # the picture itself shows the logo big, so there is no logo box
 
     @property
     def is_card(self) -> bool:
@@ -371,8 +386,10 @@ class Designer:
             task = (
                 "Two searches found nothing to publish. TASK: plan one last, easy search. Choose simple "
                 "things that stand for the topic and that free photo libraries surely have in high quality: "
-                "a payment terminal for a payments story, a football stadium for a club, the Riyadh "
-                "skyline for a Saudi authority, a laptop for software. Short, plain English searches of 1 to "
+                "a payment terminal for a payments story, a football stadium for a club, shopping bags "
+                "for a rule about shops, a laptop for software. For an authority, show what the news is "
+                "about in people's lives, never a skyline or a famous tower. "
+                "Short, plain English searches of 1 to "
                 "3 words, no brand or company names, and scenes that have an English Wikipedia article. "
                 "Prefer a scene in use today (gamers at their computers) to an object (a game controller)."
             )
@@ -444,7 +461,10 @@ class Designer:
             "stays ahead of a sharper general one. "
             "Mark every dull picture as dull, also the link's own: when only dull ones are here, better ones "
             "are searched for, and an attractive general picture of the topic is preferred to a dull one of "
-            "the event. Rank the usable ones, best first."
+            "the event. Mark a picture that is only a logo as logo_only: the post has its own logo box. "
+            "When the only fault is that writing or a head sits in the top strip and the ground above it is "
+            "plain, the picture is usable: its ground is continued upwards later and the subject moves down. "
+            "Rank the usable ones, best first."
         )
         try:
             got = self._ask([*blocks, _text(task)], Comparison)
@@ -456,6 +476,13 @@ class Designer:
         for n in dict.fromkeys(got.ranking):
             look = looks.get(n)
             if 1 <= n <= len(pool) and look is not None and look.usable:
+                wanted = bool(brief.wish) or plan.picture_is_news or plan.kind == "logo"
+                if look.logo_only and not wanted:
+                    if not pool[n - 1].own:  # the company's checked logo, big on the template, is better
+                        look.problem = "only a logo, not a picture"
+                        look.usable = False
+                        continue
+                    look = look.model_copy(update={"dull": True})
                 if brief.wish or plan.picture_is_news:  # what they asked for, or the news itself
                     look = look.model_copy(update={"dull": False})
                 queue.append((pool[n - 1], look))
@@ -758,7 +785,14 @@ class Designer:
                 return Designed(photo, cand.url, None, NOTE_NO_LOGO, attempts)
             if not broken:
                 lost_logo = brief.logo is not None and logo is None
-                approved = Designed(photo, cand.url, logo, NOTE_NO_LOGO if lost_logo else "", attempts)
+                # «يكرر الشعار في خانة الشركة وفي الصورة الرئيسية» (Razan, 1 Jan 2027)
+                twice = review.logo_twice or look.logo_only
+                if twice and logo is not None:
+                    log.info("snap.design.logo_already_shown", headline=brief.headline[:80])
+                approved = Designed(
+                    photo, cand.url, None if twice else logo,
+                    NOTE_NO_LOGO if lost_logo and not twice else "", attempts, logo_in_photo=twice,
+                )  # fmt: skip
                 if review.fix != "other_picture":
                     weak = cand.soft or look.dull
                     if not weak or rounds >= (MAX_ROUNDS if cand.blurry or look.dull else MAX_ROUNDS - 1):

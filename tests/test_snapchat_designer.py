@@ -567,3 +567,23 @@ def test_member_agency_carries_its_network_logo(monkeypatch: pytest.MonkeyPatch)
     http = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(404)))
     assert library.find("Impact BBDO", None) == library.find("BBDO", None)
     assert list(ag.found_logos("FP7 McCann", None, library, http)) == [library.find("McCann", None)]
+
+
+def test_a_logo_is_never_shown_in_the_box_and_in_the_picture(searches: list[str]) -> None:
+    """«يكرر الشعار في خانة الشركة وفي الصورة الرئيسية» (Razan, 1 Jan 2027)."""
+    logo = photo((10, 10, 10), 600, 200)
+    seen_twice = Director(DesignReview=lambda _kw: review(logo_twice=True))
+    out = designer(seen_twice).design(brief(own_urls=["https://own/1.jpg"], logo=logo))
+    assert out.logo is None and out.logo_in_photo and not out.note
+    plain = designer(Director()).design(brief(own_urls=["https://own/1.jpg"], logo=logo))
+    assert plain.logo == logo and not plain.logo_in_photo
+
+
+def test_a_searched_logo_is_not_a_picture(searches: list[str]) -> None:
+    def only_logos(kw: dict[str, Any]) -> dz.Comparison:
+        looks = [dz.Look(n=n, usable=True, logo_only=True) for n in range(1, shown(kw["user"]) + 1)]
+        return dz.Comparison(looks=looks, ranking=[look.n for look in looks], best_is_good_enough=True)
+
+    logo = photo((10, 10, 10), 600, 200)
+    out = designer(Director(Comparison=only_logos)).design(brief(logo=logo))
+    assert out.photo_url == "logo-card" and out.logo is None

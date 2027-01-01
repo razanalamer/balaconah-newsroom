@@ -780,3 +780,33 @@ def test_the_editor_sees_which_account_posted_the_news() -> None:
         assert ag.tweet_author("https://sabq.org/a", http) == ""
     with httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(500))) as http:
         assert ag.tweet_author(url, http) == "@Mobily"
+
+
+def test_a_bare_name_is_looked_up_on_the_companys_own_site(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PHD, Anomaly: the editor gives only the name, and the logo is on the company's site (1 Jan 2027)."""
+
+    class Knows:
+        def parse(self, **kw: Any) -> Any:
+            if kw["output_model"] is ag.CompanyLeads:
+                return ag.CompanyLeads(domains=["acme.com"], names=["Acme Group"])
+            return ag.LogoCheck(is_the_logo=True)
+
+    asked: list[str | None] = []
+
+    def found(name: str | None, domain: str | None, *_a: Any) -> Any:
+        asked.append(domain)
+        return iter([])
+
+    buf = io.BytesIO()
+    Image.new("RGB", (600, 200), (200, 30, 30)).save(buf, "PNG")
+    monkeypatch.setattr(ag, "found_logos", found)
+    monkeypatch.setattr(ag, "led_logos", lambda leads, *_a: iter([buf.getvalue()] if leads.names else []))
+    pick = ag.SnapPick(
+        ref=1, headline="h", caption="c", region="global", kind="business", single_company=False,
+        company_name_en="Acme",
+    )  # fmt: skip
+    judge = ag.LogoJudge(Knows(), None, "h")  # type: ignore[arg-type]
+    judge.complete(pick)
+    assert pick.company_domain == "acme.com"
+    assert ag.find_logo(pick, ag.LogoLibrary(), httpx.Client(), judge) == buf.getvalue()
+    assert asked == ["acme.com"]

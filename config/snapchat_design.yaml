@@ -40,7 +40,8 @@ rules:
     24: "The headline and caption stay clear of the screen edges (340px from the bottom, 65px from the sides). Balaconah's logo sits 185px from the bottom and the company's logo box is flush with the picture's left edge; both places are approved."
   logos:
     25: "A story about one company carries its real logo in a white box at the picture's bottom left."
-    26: "The logo box always shows, even when the logo is already visible in the picture. Exceptions: the new-identity template, and when the big logo is itself the picture."
+    # 26 narrowed on 1 Jan 2027 (Razan: the bot «يكرر الشعار في خانة الشركة وفي الصورة الرئيسية»).
+    26: "The logo box always shows, also when the logo is a detail of the scene (a plane, a shop front). It is left out when the picture's main thing is that same logo, so no logo appears twice, and on the new-identity template."
     27: "A story about two to four companies shows a row of big logos, each in its own box."
     28: "The logo must really belong to that company and be its current one."
     29: "Never stretch, recolour or redraw a logo; only scale it evenly."
