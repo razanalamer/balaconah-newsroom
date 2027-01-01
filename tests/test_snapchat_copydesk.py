@@ -124,3 +124,14 @@ def test_tanween_is_written_out_and_the_marks_never_appear() -> None:
 def test_a_tractor_is_never_called_jarrar() -> None:
     assert bad_slang_words("بدأت بصنع الجرارات وجرّار واحد") == ["الجرارات", "وجرار"]
     assert bad_slang_words("بدأت بصنع الحراثات، وتجري السباقات") == []
+
+
+def test_notes_in_the_thread_have_no_tanween() -> None:
+    """1 Jan 2027: the copy had none, but the bot still answered «أضفت شرحًا مختصرًا»."""
+    from unittest.mock import MagicMock
+
+    from newsroom.snapchat.slack import post_note
+
+    client = MagicMock()
+    post_note(client, "C1", "1.0", "أضفت إلى النص شرحًا مختصرًا.")
+    assert client.chat_postMessage.call_args.kwargs["text"] == "أضفت إلى النص شرح مختصر."
