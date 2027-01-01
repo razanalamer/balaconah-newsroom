@@ -587,3 +587,20 @@ def test_a_searched_logo_is_not_a_picture(searches: list[str]) -> None:
     logo = photo((10, 10, 10), 600, 200)
     out = designer(Director(Comparison=only_logos)).design(brief(logo=logo))
     assert out.photo_url == "logo-card" and out.logo is None
+
+
+def test_the_companys_own_artwork_is_shown_whole_before_a_logo_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    """stc's picture of its new app fitted no crop, and the post went out with the logo (31 Dec 2026)."""
+    monkeypatch.setattr(sg, "more_photo_urls", lambda *_a, **_kw: [])
+
+    def artwork(kw: dict[str, Any]) -> dz.Comparison:
+        return dz.Comparison(
+            looks=[dz.Look(n=1, usable=False, artwork=True, problem="23")],
+            ranking=[],
+            best_is_good_enough=False,
+        )
+
+    out = designer(Director(Comparison=artwork)).design(
+        brief(own_urls=["https://own/1.jpg"], logo=photo((10, 10, 10), 600, 200))
+    )
+    assert out.photo_url == "https://own/1.jpg" and not out.note and out.logo is not None

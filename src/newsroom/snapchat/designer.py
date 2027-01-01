@@ -182,6 +182,12 @@ class Look(BaseModel):
         description="True when the picture is a logo rather than a photo: a company's or app's logo or name "
         "on a plain ground, a wall or a phone's screen, with nothing else worth looking at.",
     )
+    artwork: bool = Field(
+        default=False,
+        description="True when it is the announcement itself as the company in the news designed it: its "
+        "launch or campaign artwork, advert or poster about this very news. False for a photo, a logo, a "
+        "news outlet's graphic and a long infographic or document whose text is too small to read.",
+    )
     problem: str = Field(default="", description="If not usable: the rule number and why, in a few words.")
     frame: Literal["crop", "whole"] = Field(
         default="crop",
@@ -410,8 +416,9 @@ class Designer:
             return PicturePlan(kind="event", must_show="", picture_is_news=False, searches=[])
 
     def compare(
-        self, brief: Brief, plan: PicturePlan, pool: Sequence[Candidate], rejected: list[str] | None = None
-    ) -> tuple[Queue, bool]:
+        self, brief: Brief, plan: PicturePlan, pool: Sequence[Candidate], rejected: list[str] | None = None,
+        artworks: list[Candidate] | None = None,
+    ) -> tuple[Queue, bool]:  # fmt: skip
         """The usable pictures, best first, each with its framing; and whether the best is good enough.
         What is wrong with the others is added to ``rejected``."""
         if not pool:
@@ -486,6 +493,8 @@ class Designer:
                 if brief.wish or plan.picture_is_news:  # what they asked for, or the news itself
                     look = look.model_copy(update={"dull": False})
                 queue.append((pool[n - 1], look))
+        if artworks is not None:
+            artworks += [c for n, c in enumerate(pool, start=1) if c.own and n in looks and looks[n].artwork]
         if rejected is not None:
             rejected += [look.problem for look in got.looks if not look.usable and look.problem]
         log.info(
@@ -530,7 +539,9 @@ class Designer:
             "TASK: image 1 is the finished design; image 2 is its top strip, enlarged, which Snapchat's "
             "buttons cover; image 3 is the middle of the picture at its real size, to judge sharpness. "
             "Look at the design as a demanding art director and check every rule (rule 3). A missing "
-            "logo box is solved elsewhere: it is never a reason for another picture. A searched picture may "
+            "logo box is solved elsewhere: it is never a reason for another picture. Neither is a box that "
+            "repeats or covers the picture's own big logo: say logo_twice, judge the rest as if the box were "
+            "not there, and the box is left out. A searched picture may "
             "show another product or place of the same company, or the thing or place the story is about "
             "without the company itself (rule 7), when it is recent and attractive: that is not unrelated. "
             "The Holy Mosques and the Kaaba never illustrate a commercial story (immodest: true). Passers-by "
@@ -722,7 +733,8 @@ class Designer:
             brief.own_urls, own=True, upscale=brief.own_upscale, small_ok=plan.picture_is_news, brief=brief
         )
         rejected: list[str] = []
-        queue, good = self.compare(brief, plan, own, rejected)
+        artworks: list[Candidate] = []  # the company's own announcement: whole, before any stand-in card
+        queue, good = self.compare(brief, plan, own, rejected, artworks)
         rounds, seen = 0, set[str]()
         web_round = 1 if brief.wish else 2  # the team asked for a picture: the whole web at once
         spare: Designed | None = None
@@ -829,7 +841,31 @@ class Designer:
             return replace(spare, attempts=attempts)
         if near is not None:  # better than answering that nothing could be done (27 Dec 2026)
             return replace(near, attempts=attempts)
+        for art in artworks[:2]:
+            if (shown := self.whole_artwork(brief, art, attempts)) is not None:
+                return shown
         return self.fallback(replace(brief, logo=logo), plan, attempts)
+
+    def whole_artwork(self, brief: Brief, art: Candidate, attempts: int) -> Designed | None:
+        """The company's launch artwork whole over a blurred copy of itself (rule 21), when no crop of it and
+        no photo worked: stc's own picture of its new app made way for its logo, shown twice (1 Jan 2027)."""
+        if brief.tweet_card is not None:
+            return None
+        try:
+            photo = frame_photo(ag.with_poster(art.raw))
+        except (OSError, PhotoError):
+            return None
+        for logo in dict.fromkeys([brief.logo, None]):
+            got = self.review(
+                brief, photo, logo, own=True,
+                context="The picture is the company's own announcement artwork, shown whole over a blurred "
+                "copy of itself, on purpose (rule 21).",
+            )  # fmt: skip
+            if got is None or set(got[1]) - {"cut_or_hidden"}:
+                return None
+            if not got[1] and not (got[0].logo_twice and logo):
+                return Designed(photo, art.url, logo, "", attempts + 1, logo_in_photo=logo is None)
+        return None
 
     def design_poster(self, brief: Brief) -> Designed | None:
         """Rule 30: the work's official poster or cover, whole, over a blurred copy of itself. None when no
