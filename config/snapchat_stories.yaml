@@ -98,15 +98,16 @@ limits:
   tries: 3                 # a job that keeps failing is reported in the channel after this many
   photo_retention_days: 14 # pictures kept this long for edits; the text stays
 
-used_brands:               # told or designed by hand, so never offered again in the same line; with the day it was
-                           # published, the brand also rests in the other lines
+used_brands:               # told or designed by hand, so never offered again in the same line; with the day it is
+                           # published, the brand also rests in the other lines, and its line is taken that
+                           # week, so no ideas are offered for it
   - {line: how, brand: الخطوط السعودية, brand_en: Saudia, published: 2026-12-28}
   - {line: how, brand: Lamborghini, brand_en: Lamborghini, published: 2026-12-30}
   - {line: number, brand: Snapchat, brand_en: Snapchat, published: 2027-01-01}
   - {line: how, brand: البيك, brand_en: ALBAIK}
-  - {line: turn, brand: البيك, brand_en: ALBAIK}
-  - {line: logo, brand: Ferrari, brand_en: Ferrari}
-  - {line: journey, brand: Shell, brand_en: Shell}
+  - {line: turn, brand: البيك, brand_en: ALBAIK, published: 2027-01-06, region: local}
+  - {line: logo, brand: Ferrari, brand_en: Ferrari, published: 2027-01-07}
+  - {line: journey, brand: Shell, brand_en: Shell, published: 2027-01-09}
   - {line: journey, brand: Google, brand_en: Google, published: 2027-01-01}
   - {line: journey, brand: المراعي, brand_en: Almarai}
 

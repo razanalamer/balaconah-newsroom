@@ -317,6 +317,26 @@ def test_lines_without_a_sourced_idea_are_said_so_and_the_week_goes_on(session: 
     assert [s.line for s in chosen] == ["how", "turn"]
 
 
+def test_lines_already_made_by_hand_get_no_ideas_that_week(session: Session, slack: Any) -> None:
+    week = date(2027, 1, 3)
+    row = session.get(SnapStoryWeek, week_row(session, week))
+    found = [
+        idea("Jarir", "Jarir", "local", line="number"),
+        idea("Netflix", "Netflix", "international", line="number"),
+        idea("Samsung", "Samsung", "international", line="turn"),
+    ]
+    llm = FakeLLM(IdeaList=st.IdeaList(ideas=found))
+    offered = st.weekly_ideas(session, llm, CFG, week)
+    assert {s.line for s in offered} == {"how", "number"} and len(offered) == 4
+    assert "LINE turn" not in llm.asked[0][1] and "LINE journey" not in llm.asked[0][1]
+    picked = st.suggestion(offered, week, CFG)  # «البيك» is this week's other Saudi brand
+    assert sorted(s.region for s in picked) == ["international", "local"]
+    assert row is not None
+    text = json.dumps(sl.ideas_blocks(row, offered, CFG)[1], ensure_ascii=False)
+    assert all(f"«{b}» جاهزة من قبل." in text for b in ("البيك", "Ferrari", "Shell"))
+    assert "لم أجد فكرة" not in text and "براند سعودي واحد وبراند عالمي واحد" in text
+
+
 def test_suggestion_mixes_saudi_and_international_and_repeats_no_brand(session: Session) -> None:
     add_ideas(session)
     ideas = list(session.scalars(select(SnapStory).order_by(SnapStory.id)))

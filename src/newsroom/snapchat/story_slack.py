@@ -122,11 +122,16 @@ def ideas_blocks(
         ]
     suggested = st.suggestion(ideas, week.week, cfg)
     saudi = sum(s.region == "local" for s in suggested)
-    mix = f"{_brands(saudi, 'سعودي')} و{_brands(len(suggested) - saudi, 'عالمي')}"
+    kinds = [(saudi, "سعودي"), (len(suggested) - saudi, "عالمي")]
+    mix = " و".join(_brands(n, kind) for n, kind in kinds if n)
     blocks: Blocks = [_section(f"*{title}*\nاختاروا فكرة واحدة لكل يوم. المحدد الآن هو اقتراحنا: {mix}.")]
+    by_hand = st.made_by_hand(week.week, cfg)
     for line in cfg.lines:
         mine = [s for s in ideas if s.line == line.key]
         name = f"*{AR_WEEKDAYS[st.WEEKDAYS.index(line.day)]}: {line.name}*"
+        if line.key in by_hand:
+            blocks.append(_section(f"{name}\n«{_esc(by_hand[line.key].brand)}» جاهزة من قبل."))
+            continue
         if not mine:
             blocks.append(_section(f"{name}\nلم أجد فكرة بمصدر موثوق لهذا الأسبوع."))
             continue

@@ -115,7 +115,8 @@ class UsedBrand(BaseModel):
 class ToldBrand(UsedBrand):
     """Told by hand, outside the bot."""
 
-    published: date | None = None
+    published: date | None = None  # may be a coming day: then its line is taken that week
+    region: Region = "international"
 
 
 class Idea(UsedBrand):
@@ -178,6 +179,12 @@ def publish_dates(week: date, picked_on: date, lines: Sequence[str], cfg: StoryC
         taken.add(day)
         days[i] = day
     return days
+
+
+def made_by_hand(week: date, cfg: StoryConfig) -> dict[LineKey, ToldBrand]:
+    """The lines of this week that already have something made outside the bot."""
+    end = week + timedelta(days=6)
+    return {b.line: b for b in cfg.used_brands if b.published and week <= b.published <= end}
 
 
 def review_day(publish: date, cfg: StoryConfig) -> date:
@@ -318,6 +325,7 @@ def suggestion(ideas: Sequence[SnapStory], week: date, cfg: StoryConfig) -> list
     by_line = [[s for s in ideas if s.line == line.key] for line in cfg.lines]
     counts = cfg.mix.saudi
     wanted = counts[((week - MIX_START).days // 7) % len(counts)]
+    wanted -= sum(b.region == "local" for b in made_by_hand(week, cfg).values())
 
     def cost(picked: Iterable[SnapStory]) -> tuple[int, int, int]:
         choice = list(picked)
@@ -347,11 +355,12 @@ def weekly_ideas(
     chosen: dict[LineKey, list[SnapStory]] = {line.key: [] for line in cfg.lines}
     resting = _resting(session, cfg, week)
     regions: tuple[Region, ...] = ("local", "international")
+    taken = made_by_hand(week, cfg)
 
     def take(ideas: Iterable[SnapStory], *, mixed: bool) -> None:
         for idea in ideas:
             mine = chosen[cfg.line(idea.line).key]
-            full = len(mine) >= cfg.limits.ideas_per_line
+            full = len(mine) >= cfg.limits.ideas_per_line or idea.line in taken
             if full or idea in mine or (mixed and any(m.region == idea.region for m in mine)):
                 continue
             if _keys(idea) & resting:
@@ -367,7 +376,8 @@ def weekly_ideas(
         (line, region)
         for line in cfg.lines
         for region in regions
-        if len(chosen[line.key]) < cfg.limits.ideas_per_line
+        if line.key not in taken
+        and len(chosen[line.key]) < cfg.limits.ideas_per_line
         and all(s.region != region for s in chosen[line.key])
     ]
     if missing:
