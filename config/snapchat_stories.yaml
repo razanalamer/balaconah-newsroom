@@ -29,12 +29,12 @@ limits:
   tries: 3                 # a job that keeps failing is reported in the channel after this many
   photo_retention_days: 14 # pictures kept this long for edits; the text stays
 
-used_brands:               # told before this table existed, so never offered again
+used_brands:               # told or designed by hand, so never offered again
   - {brand: الخطوط السعودية, brand_en: Saudia}
+  - {brand: Lamborghini, brand_en: Lamborghini}
+  - {brand: البيك, brand_en: ALBAIK}        # told as a turning point, with another angle
 
 starter_ideas:             # beginnings only; offered first, before any new search
-  - {brand: البيك, brand_en: ALBAIK, region: local,
-     hook: "مطعم واحد في مستودع قديم بجدة عام 1974"}
   - {brand: LEGO, brand_en: LEGO, region: international,
      hook: "ورشة نجار دنماركي تحولت إلى أشهر مكعبات في العالم"}
   - {brand: أرامكو, brand_en: Aramco, region: local,
