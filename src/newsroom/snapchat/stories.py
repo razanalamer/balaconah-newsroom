@@ -57,6 +57,7 @@ class StoryError(ValueError):
 
 
 class StorySchedule(BaseModel):
+    first_week: date  # no ideas message before it
     ideas_day: str
     send_at: time
     remind_at: time
@@ -205,7 +206,8 @@ def due(session: Session, now: datetime, cfg: StoryConfig) -> list[Job]:
     jobs: list[Job] = []
     week = week_of(today, cfg)
     row = session.get(SnapStoryWeek, week)
-    if today == week and cfg.schedule.send_at <= clock < cfg.schedule.send_until:
+    started = week >= cfg.schedule.first_week
+    if started and today == week and cfg.schedule.send_at <= clock < cfg.schedule.send_until:
         unsent = row is None or (row.slack_ts is None and _may_try(row, now, cfg))
         jobs += [Job("ideas", week=week)] if unsent else []
     if (
