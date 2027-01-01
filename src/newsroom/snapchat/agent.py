@@ -1260,7 +1260,8 @@ def commons_logo(name: str, http: httpx.Client) -> bytes | None:
 class LogoCheck(BaseModel):
     is_the_logo: bool = Field(
         description="True only when the image is the logo (wordmark or symbol) of the named company itself: "
-        "not another brand's logo, a product, a screenshot, a banner or a photo."
+        "not another brand's logo, a product, a screenshot, a banner or a photo. Also false when a reader "
+        "would not recognise it at a glance: a bare silhouette of a logo that has colours, or a part of it."
     )
 
 
