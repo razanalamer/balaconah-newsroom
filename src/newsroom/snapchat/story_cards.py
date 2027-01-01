@@ -457,9 +457,10 @@ class CardMaker:
         task = (
             f"{ask}TASK: write the Snap and choose {line.min_logos} to {line.max_logos} of these pictures. "
             "Each must be this brand's own main logo, whole, clean and clearly different from the others: no "
-            "photo of a sign, no event, product or anniversary logo, no second version from the same years. "
-            "Always the first logo that is known and the current one. Every year must be stated by the "
-            "picture's section or the notes."
+            "photo of a sign, no event, product or anniversary logo, no second version from the same years, "
+            "and nothing unsuitable for a conservative Saudi audience (an undressed figure, alcohol). Always "
+            "the first suitable logo and the current one. Every year must be stated by the picture's section "
+            "or the notes."
         )
         for _ in range(self.cfg.limits.design_rounds):
             t = self._ask([*pictures, _text(task)], JourneyText)

@@ -77,6 +77,7 @@ class StoryLine(BaseModel):
     kind: Literal["story", "number", "journey"]
     brief: str  # what belongs to this line, told to Claude
     example: str = ""  # Razan's approved text, as the standard
+    opening_word: str = ""  # Snap 1 must say it
     min_snaps: int = 1
     max_snaps: int = Field(default=1, le=10)  # Slack attaches at most 10 files to one message
     min_logos: int = 4
@@ -111,6 +112,12 @@ class UsedBrand(BaseModel):
     brand_en: str = ""
 
 
+class ToldBrand(UsedBrand):
+    """Told by hand, outside the bot."""
+
+    published: date | None = None
+
+
 class Idea(UsedBrand):
     line: LineKey = Field(description="The line this idea is for.")
     brand: str = Field(description="The name as Saudi readers know it: Arabic, or English for Nike, LEGO.")
@@ -129,7 +136,7 @@ class StoryConfig(BaseModel):
     mix: StoryMix
     lines: list[StoryLine]
     limits: StoryLimits
-    used_brands: list[UsedBrand] = Field(default_factory=list)
+    used_brands: list[ToldBrand] = Field(default_factory=list)
     starter_ideas: list[Idea] = Field(default_factory=list)
 
     def line(self, key: str) -> StoryLine:
@@ -384,7 +391,8 @@ def _resting(session: Session, cfg: StoryConfig, week: date) -> set[str]:
     """Brands told lately in any line: the same name every week would be dull."""
     since = week - timedelta(days=cfg.limits.brand_rest_days)
     lately = session.scalars(select(SnapStory).where(SnapStory.publish_date >= since))
-    return {k for s in lately for k in _keys(s)}
+    by_hand = [b for b in cfg.used_brands if b.published and b.published >= since]
+    return {k for s in (*lately, *by_hand) for k in _keys(s)}
 
 
 def find_ideas(
@@ -665,6 +673,8 @@ def plain(paragraph: str) -> str:
 def text_problems(text: StoryText, cfg: StoryConfig, line: StoryLine) -> list[str]:
     """The rules plain code can check."""
     limits, out = cfg.limits, list[str]()
+    if text.snaps and line.opening_word not in " ".join(text.snaps[0].paragraphs[1:]):
+        out.append(f"The line under the brand's name on Snap 1 must say «{line.opening_word}».")
     if not line.min_snaps <= len(text.snaps) <= line.max_snaps:
         out.append(f"The story has {len(text.snaps)} Snaps; it needs {line.min_snaps} to {line.max_snaps}.")
     for n, snap in enumerate(text.snaps, start=1):

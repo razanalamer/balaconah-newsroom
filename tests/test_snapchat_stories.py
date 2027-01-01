@@ -312,9 +312,9 @@ def test_lines_without_a_sourced_idea_are_said_so_and_the_week_goes_on(session: 
     assert sl.claim(session, Job("ideas", week=SUNDAY), riyadh(SUNDAY, 10), CFG)
     sl.send_ideas(session, slack, llm, CFG, "C1", SUNDAY, lambda _: True)
     said = str(slack.of("chat_postMessage")[0]["blocks"])
-    assert said.count("لم أجد فكرة بمصدر موثوق") == 2 and llm.asked == []
+    assert said.count("لم أجد فكرة بمصدر موثوق") == 3  # «الخطوط السعودية» rests and llm.asked == []
     chosen = sl.pick(session, slack, CFG, SUNDAY, [], "U1", riyadh(SUNDAY, 11))
-    assert [s.line for s in chosen] == ["how", "turn", "logo"]
+    assert [s.line for s in chosen] == ["how", "turn"]
 
 
 def test_suggestion_mixes_saudi_and_international_and_repeats_no_brand(session: Session) -> None:
@@ -335,7 +335,8 @@ def test_a_brand_rests_before_another_line_tells_it(session: Session) -> None:
                           publish_date=SUNDAY - timedelta(days=20)))  # fmt: skip
     session.flush()
     resting = st._resting(session, CFG, SUNDAY)
-    assert "nike" in resting and not st._resting(session, CFG, SUNDAY + timedelta(days=60))
+    assert "nike" in resting and {"saudia", "google", "snapchat"} <= resting  # the last three by hand
+    assert not st._resting(session, CFG, SUNDAY + timedelta(days=60))
 
 
 def test_new_ideas_never_repeat_a_brand_in_its_line_or_invent_a_source(session: Session) -> None:
@@ -418,6 +419,13 @@ def test_text_rules_checked_by_code() -> None:
     said = " ".join(st.text_problems(bad, CFG, CFG.line("how")))
     for part in ("بل", "cut a word", "dialect", "names no page", "characters"):
         assert part in said
+
+
+def test_a_logo_story_says_so_from_its_first_snap() -> None:
+    line, text = CFG.line("logo"), story_text()
+    assert any("«شعار»" in p for p in st.text_problems(text, CFG, line))
+    text.snaps[0].paragraphs[1] = "كيف انتقل شعار الحصان من طائرة حربية إلى سياراتها؟"
+    assert st.text_problems(text, CFG, line) == []
 
 
 def test_story_is_corrected_once_after_the_fact_check(session: Session) -> None:

@@ -64,9 +64,11 @@ lines:                     # one a week each. kind story = several Snaps, text a
     max_snaps: 6
     brief: >-
       the story behind ONE logo or symbol: who drew it, where the idea came from, what it means. Told by the
-      brand or its designer, not a popular myth.
+      brand or its designer, not a popular myth. The hook and the line under the brand's name on Snap 1 say
+      the word «شعار», so that everyone knows from the start that this is about the logo.
+    opening_word: شعار
     example: |-
-      1. *«Ferrari»* / حصان بدأت قصته على طائرة حربية
+      1. *«Ferrari»* / كيف انتقل شعار الحصان من طائرة حربية إلى سياراتها؟
       2. في الحرب العالمية الأولى، كان الطيار الإيطالي «فرانشيسكو باراكا» يضع على طائرته *رسمة حصان.* / وبعد وفاته، صار من أبطال بلاده.
       4. ويروي «إنزو» أن والدة الطيار قالت له: *ضع حصان ابني على سياراتك، سيجلب لك الحظ.*
       6. وفي 1947، ظهر الحصان على *أول سيارة تحمل اسم «Ferrari»،* وبقي شعارها حتى اليوم.
@@ -96,15 +98,16 @@ limits:
   tries: 3                 # a job that keeps failing is reported in the channel after this many
   photo_retention_days: 14 # pictures kept this long for edits; the text stays
 
-used_brands:               # told or designed by hand, so never offered again in the same line
-  - {line: how, brand: الخطوط السعودية, brand_en: Saudia}
+used_brands:               # told or designed by hand, so never offered again in the same line; with the day it was
+                           # published, the brand also rests in the other lines
+  - {line: how, brand: الخطوط السعودية, brand_en: Saudia, published: 2026-12-28}
   - {line: how, brand: Lamborghini, brand_en: Lamborghini}
-  - {line: number, brand: Snapchat, brand_en: Snapchat}
+  - {line: number, brand: Snapchat, brand_en: Snapchat, published: 2027-01-01}
   - {line: how, brand: البيك, brand_en: ALBAIK}
   - {line: turn, brand: البيك, brand_en: ALBAIK}
   - {line: logo, brand: Ferrari, brand_en: Ferrari}
   - {line: journey, brand: Shell, brand_en: Shell}
-  - {line: journey, brand: Google, brand_en: Google}
+  - {line: journey, brand: Google, brand_en: Google, published: 2027-01-01}
   - {line: journey, brand: المراعي, brand_en: Almarai}
 
 starter_ideas:             # offered first, before any new search
