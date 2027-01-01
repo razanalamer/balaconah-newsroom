@@ -48,6 +48,8 @@ Work in this order:
      attempt to sound local: it reads as fake. The pull comes from the story, never from slang.
    - SPELLING: a foreign name or word written in Arabic takes «ق» for the hard "g", as Saudis say it: «قوقل»،
      «لامبورقيني»، «هامبرقر», never «غ» or «ج». Words Arabic really says with «غ» stay («البرتغال»).
+   - NO TANWEEN, NO SHADDA: these marks make a post feel forced. «جديد», never «جديدًا», also where grammar
+     asks for it; or choose a phrase that needs none: «كل يوم» for «يوميًا».
    - SAUDI EAR: no word with a bad slang meaning in Saudi Arabia. A tractor is «حراثة», never «جرار».
    - DIRECT: never "not X, but Y" («ليس … بل»، «لم … بل»، «ليس مجرد … وإنما»): state the news itself.
    - SHORT: about 5 to 9 words, light grammar.
@@ -82,7 +84,7 @@ Examples, from posts the team did not like:
   Better: ستملك «stc» 96% من «أمنية» بعد شراء الحصة من مالكتها «Beyon» البحرينية
 Headlines the team published, which show the taste:
 - «أبشر» تتيح لك اختيار حروف وأرقام لوحة سيارتك
-- «مصرف الراجحي» يحوّل بطاقة مدى إلى خاتم
+- «مصرف الراجحي» يحول بطاقة مدى إلى خاتم
 - «النصر» يخطف كأس السوبر السعودي في الكويت
 - «آماد» صندوق سعودي للأفلام بـ375 مليون ريال
 Learn the way of thinking; never copy an example's words into another story.
@@ -134,6 +136,32 @@ _BAD_SLANG = re.compile(rf"{_PREFIX}(جرار(?:ات|ين|ان)?)(?!\w)")
 def saudi_spelling(text: str) -> str:
     """«غوغل» and «لامبورغيني» as Balaconah writes them: «قوقل», «لامبورقيني», also inside «»."""
     return _HARD_G_WORD.sub(lambda m: m.group(1) + _HARD_G[m.group(2)], text)
+
+
+# Razan, 1 Jan 2027: «قول جديد لا تقول جديدًا، التنوين والشدة تعطي تكلف للنص».
+_TANWEEN_WORD = re.compile(r"\w+(?:\u064b\u0627|\u0627\u064b|[\u064b-\u064d])(?!\w)")
+
+
+def tanween_words(text: str) -> list[str]:
+    """Words written with tanween, which makes a post feel forced: «جديدًا» for «جديد»."""
+    return _TANWEEN_WORD.findall(text)
+
+
+# These keep their «ا» when the mark goes: «أيضا», where «أيض» is no word.
+_KEEPS_ALEF = (
+    "أيض|جد|مع|دائم|غد|شكر|تقريب|قريب|مجان|أول|ثاني|ثالث|أخير|سابق|لاحق|مثل|فور|سويّ?|حالي|يومي|أسبوعي|شهري|سنوي"
+    "|رسمي|عالمي|محلي|نهائي|تلقائي|رقمي|إلكتروني|فعلي|مبدئي|مؤقت|خصوص|عموم|بعيد|كثير|قليل|صباح|مساء|عام"
+)
+_DROPS_ALEF = re.compile(
+    rf"(?<!\w)(?![وف]?(?:{_KEEPS_ALEF})(?:\u064b\u0627|\u0627\u064b))"
+    r"([\w\u0651]{3,})(?:\u064b\u0627|\u0627\u064b)(?!\w)"
+)
+
+
+def house_style(text: str) -> str:
+    """Balaconah's spelling, with no tanween or shadda: «منتجًا جديدًا» is «منتج جديد»."""
+    text = _DROPS_ALEF.sub(r"\1", text)
+    return saudi_spelling(re.sub(r"[\u064b-\u064d\u0651]", "", text))
 
 
 def bad_slang_words(text: str) -> list[str]:
@@ -199,6 +227,11 @@ def sharpen(
             faults.append(
                 f"It uses {'، '.join(slurs)}, which has a bad slang meaning in Saudi Arabia: write «حراثة»."
             )
+        if heavy := tanween_words(words):
+            faults.append(
+                f"It has tanween: {'، '.join(heavy)}. Write the word without it («جديد», not «جديدًا»), "
+                "or choose a phrase that needs none («كل يوم», not «يوميًا»)."
+            )
         if faults:
             log.info("snap.copy.rewrite", faults=faults, headline=got.headline[:90])
             got = write(
@@ -208,10 +241,10 @@ def sharpen(
             )
     except LLMError as exc:  # the draft is publishable: never lose a post for its polish
         log.warning("snap.copy.failed", error=str(exc)[:200])
-        return saudi_spelling(headline), saudi_spelling(caption)
-    new, line = saudi_spelling(got.headline.strip()), saudi_spelling(got.caption.strip())
+        return house_style(headline), house_style(caption)
+    new, line = house_style(got.headline.strip()), house_style(got.caption.strip())
     if not new or not line or len(new) > MAX_HEADLINE:
         log.info("snap.copy.kept_draft", headline=headline[:80], refused=new[:100])
-        return saudi_spelling(headline), saudi_spelling(caption)
+        return house_style(headline), house_style(caption)
     log.info("snap.copy.sharpened", before=headline[:90], after=new, options=got.options[:4])
     return new, line

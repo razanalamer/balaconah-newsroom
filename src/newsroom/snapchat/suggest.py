@@ -15,7 +15,6 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import date
-from functools import partial
 from html import unescape
 from itertools import zip_longest
 from typing import Any
@@ -591,7 +590,9 @@ def design_story(
         company_name_en=copy.company_name_en,
         company_domain=copy.company_domain,
     )
-    check = partial(ag.logo_is, deps.llm, session, story=pick.headline)
+    check = ag.LogoJudge(deps.llm, session, pick.headline, pick.caption, src.url)
+    check.complete(pick)
+    brief.domain = pick.company_domain
     missing: list[str] = []
     brief.logo = ag.find_logo(pick, deps.library, deps.http, check, missing)
     if copy.title_work:

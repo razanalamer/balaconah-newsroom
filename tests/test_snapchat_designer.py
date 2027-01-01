@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 import pytest
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from newsroom.llm import LLMError, Research
 from newsroom.snapchat import agent as ag
@@ -306,6 +306,20 @@ def test_a_subject_too_high_is_lowered_by_continuing_a_plain_background() -> Non
     assert lower_photo(buf.getvalue(), 200) is None
 
 
+def test_a_soft_background_is_continued_upwards_too() -> None:
+    """A Jahez courier lost his place to a logo over the name on his cap (1 Jan 2027)."""
+    img = Image.new("RGB", (PHOTO_W, PHOTO_H))
+    for x in range(PHOTO_W):  # lights far out of focus: no plain edge, nothing sharp either
+        img.paste((90 + 80 * (x // 135 % 2), 90, 60), (x, 0, x + 1, PHOTO_H))
+    img = img.filter(ImageFilter.GaussianBlur(40))
+    img.paste((230, 230, 230), (300, 60, 800, 900))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=95)
+    lower = lower_photo(buf.getvalue(), 180)
+    assert lower is not None
+    assert colour_at(lower, 550, 170)[2] < 110 and colour_at(lower, 550, 300)[2] > 200
+
+
 def test_the_lowered_picture_is_reviewed_again_before_it_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
     done = frame_photo(photo((90, 90, 20)))
     monkeypatch.setattr(dz, "lower_photo", lambda _photo, by: done if by == 180 else None)
@@ -567,3 +581,40 @@ def test_member_agency_carries_its_network_logo(monkeypatch: pytest.MonkeyPatch)
     http = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(404)))
     assert library.find("Impact BBDO", None) == library.find("BBDO", None)
     assert list(ag.found_logos("FP7 McCann", None, library, http)) == [library.find("McCann", None)]
+
+
+def test_a_logo_is_never_shown_in_the_box_and_in_the_picture(searches: list[str]) -> None:
+    """«يكرر الشعار في خانة الشركة وفي الصورة الرئيسية» (Razan, 1 Jan 2027)."""
+    logo = photo((10, 10, 10), 600, 200)
+    seen_twice = Director(DesignReview=lambda _kw: review(logo_twice=True))
+    out = designer(seen_twice).design(brief(own_urls=["https://own/1.jpg"], logo=logo))
+    assert out.logo is None and out.logo_in_photo and not out.note
+    plain = designer(Director()).design(brief(own_urls=["https://own/1.jpg"], logo=logo))
+    assert plain.logo == logo and not plain.logo_in_photo
+
+
+def test_a_searched_logo_is_not_a_picture(searches: list[str]) -> None:
+    def only_logos(kw: dict[str, Any]) -> dz.Comparison:
+        looks = [dz.Look(n=n, usable=True, logo_only=True) for n in range(1, shown(kw["user"]) + 1)]
+        return dz.Comparison(looks=looks, ranking=[look.n for look in looks], best_is_good_enough=True)
+
+    logo = photo((10, 10, 10), 600, 200)
+    out = designer(Director(Comparison=only_logos)).design(brief(logo=logo))
+    assert out.photo_url == "logo-card" and out.logo is None
+
+
+def test_the_companys_own_artwork_is_shown_whole_before_a_logo_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    """stc's picture of its new app fitted no crop, and the post went out with the logo (31 Dec 2026)."""
+    monkeypatch.setattr(sg, "more_photo_urls", lambda *_a, **_kw: [])
+
+    def artwork(kw: dict[str, Any]) -> dz.Comparison:
+        return dz.Comparison(
+            looks=[dz.Look(n=1, usable=False, artwork=True, problem="23")],
+            ranking=[],
+            best_is_good_enough=False,
+        )
+
+    out = designer(Director(Comparison=artwork)).design(
+        brief(own_urls=["https://own/1.jpg"], logo=photo((10, 10, 10), 600, 200))
+    )
+    assert out.photo_url == "https://own/1.jpg" and not out.note and out.logo is not None
