@@ -332,7 +332,7 @@ def test_story_is_corrected_once_after_the_fact_check(session: Session) -> None:
     text = st.write_story(session, llm, CFG, story)
     assert llm.count("StoryText") == 2 and llm.count("FactCheck") == 1
     assert "Snap 4: no date" in llm.asked[-1][1] and "Snap 3 names no page" in llm.asked[-1][1]
-    assert text.snaps[1].paragraphs == ["افتُتح في عام 1974 في جدة"]
+    assert text.snaps[1].paragraphs == ["افتتح في عام 1974 في جدة"]
     assert "3" in text.to_confirm  # still without a source: the team is told
     fine = FakeLLM(StoryText=story_text(), FactCheck=st.FactCheck(problems=[]))
     st.write_story(session, fine, CFG, story)
